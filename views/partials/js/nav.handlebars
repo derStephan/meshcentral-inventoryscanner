@@ -10,7 +10,7 @@
 
         var navTree = {
             devices: {
-                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'users', label: 'Local users', help: 'nav.users' }, { key: 'reset', label: 'PC reset', help: 'nav.reset' } ],
+                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'users', label: 'Local users', help: 'nav.users' }, { key: 'syslog', label: 'Logs & events', help: 'nav.syslog' }, { key: 'reset', label: 'PC reset', help: 'nav.reset' } ],
                 links: [ { href: base + '&action=deviceReport', label: 'Device report', help: 'nav.devreport' } ]
             },
             software: {
@@ -34,6 +34,7 @@
             devicelist: 'Devices', softwarelist: 'Installed Software (all devices)',
             updates: 'Software Updates (winget)', reset: 'Reset a Windows PC',
             users: 'Local Users & Profiles',
+            syslog: 'Logs & Events',
             deploy: 'Deploy Software', license: 'Software License Keys',
             assessment: 'Vulnerability Assessment',
             cpe: 'CPE Mapping Table', nvd: 'NVD Database',
@@ -44,6 +45,7 @@
             updates: function () { loadWgTab(); },
             deploy: function () { loadSwTab(); }, reset: function () { loadDrStatus(); },
             users: function () { loadUsersSection(); },
+            syslog: function () { loadSyslogSection(); },
             license: function () { loadLicenseSection(); }, asset: function () { loadAssetSection(); },
             cpe: function () { loadCpeTable(); }, nvd: function () { loadNvdLog(); }
         };

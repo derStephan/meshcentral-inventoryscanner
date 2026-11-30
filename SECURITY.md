@@ -217,6 +217,19 @@ Please report security vulnerabilities by opening an issue.
   Windows and Linux only, online devices only, one runcommands session per agent (every other engine's pump and
   dispatch skips a node with an `luPending` entry and vice versa), and the usual admin gate plus request header on
   all six routes.
+  **Logs & events (v5.8.0, issue #14)** is read-only by construction (`Get-WinEvent`, `journalctl`/`tail` of the
+  configured files - no write, no clear, no service call), but its payload is the first one that is *text from
+  foreign sources*: event messages and log lines can contain machine names, paths, user names and application
+  detail. They are therefore treated like the license keys - stored only in
+  `<datapath>/plugins/inventoryscanner/data/<node>/syslog.json`, served only to full site admins through
+  `sy_get`/`sy_search`/`sy_correlate`, never written to the plugin log (which records `collected N event(s)` and
+  nothing else; this engine's console channel is buffered for the marker but deliberately NOT mirrored into the
+  log), and never part of the asset push. The per-device custom log file list is admin input that reaches a
+  device, so it is validated like the license rules: absolute path only, no wildcard, no shell metacharacters
+  (`"`, backtick, `$`, `&`, `;`, `|`, `<`, `>`, quotes), at most five entries, and a list containing one bad path
+  is refused in full, naming the offenders - the generated script then only ever uses it as a `LiteralPath`
+  (Windows) or a quoted `tail --` argument (Linux). Bounded by design: 400 events / 14 days, 200 lines per file,
+  400 characters per message, 500 search hits, 50 correlation groups.
 
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked

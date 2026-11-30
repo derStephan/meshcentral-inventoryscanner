@@ -35,6 +35,9 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
 * **Local users** - list the local accounts of a device (administrators highlighted), add/change/disable/delete
   them, set one administrator password across many devices, and delete old user profiles permanently. Manual
   only, never scheduled, and the device refuses to lock itself out.
+* **Logs & events** - read the error/warning events of a device (Windows event logs, Linux journal/syslog) plus
+  up to five own log files per device, search the stored events across all devices, one location or one device,
+  and see which events appear on several devices at once. Read-only, stored on your server, schedule opt-in.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -133,7 +136,24 @@ uid 0) can only ever get a new password, never be disabled, renamed or deleted. 
 compared on the server, travel base64 in the one-shot script and are never stored, logged or shown again; this
 engine writes no transcript file on the device for exactly that reason. Two honest limits: a profile whose SID has
 no *local* account may belong to a **domain** user (look twice before deleting), and on Linux enable/disable is the
-password lock while a rename does not move the home directory.
+ password lock while a rename does not move the home directory.
+
+**Logs & events** (Windows and Linux) - reads the **error and warning events** of one device: on Windows the
+System, Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on Linux the
+journal at warning priority or, without journalctl, the error/warning lines of `/var/log/syslog` /
+`/var/log/messages`. Plus, per device, up to **five log files you configure yourself** (their last 200 lines
+each) - configured per device, not in a shared table, so one machine's paths never ship to every server.
+Reading is strictly read-only. The events are stored on this server, and then:
+- **Search** runs over the stored events of all devices, one location or one device - free text, level and
+  source/provider filter. No device is contacted for a search.
+- **Correlation** groups stored events by log, event id, level and message *shape* (digits replaced by `#`)
+  and shows the groups seen on **more than one device** - the hint that a problem is fleet-wide. It groups, it
+  does not diagnose: identical shapes can have different causes.
+- **Schedule** is opt-in (`0 = off`, the default): the identical read-only collection on every online
+  Windows/Linux device, like the license schedule.
+
+Event text can contain machine names, paths and user names; it stays on this server like the collected license
+keys, and the plugin log records counts only.
 
 **Device report** - the printable device inventory: host names, operating system and its support state, program and
 finding counts, one page per location.
@@ -342,6 +362,10 @@ as `unknown`: omitting is allowed, guessing is not.
   contain the script and therefore the password. Account and profile mutations are data-only operations
   validated server-side - the browser cannot send command text - and the device re-checks its own lockout
   guards before applying anything.
+* **Log and event text stays on your server.** The collected entries live in
+  `<datapath>/plugins/inventoryscanner/data/<node>/syslog.json`, are only ever read back by this plugin's own
+  search/correlation, and the plugin log records counts only. Custom log-file paths are stored per device and
+  validated (absolute path, no wildcards, no shell characters, at most five) before a device ever sees them.
 * Admin-only everywhere: every endpoint re-checks your site-administrator rights server-side, and every changing
   request - including a live *Scan & Review* - must come from the plugin's own page (a cross-site request is refused).
 * Deployed packages are verified by SHA-256 on the device before they run, and the verified bytes are the executed

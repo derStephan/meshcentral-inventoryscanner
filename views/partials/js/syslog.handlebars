@@ -1,0 +1,158 @@
+        // ---------- logs & events (v5.8.0, issue #14) ----------
+
+        var syApp = { devices: [], byId: {}, current: '', poll: null };
+
+        /** @brief Load device list + stored listing of the selected device for the syslog panel. */
+        function loadSyslogSection() {
+            post('sy_status', {}).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                syApp.devices = d.devices || [];
+                syApp.byId = {};
+                var scope = $('syScope');
+                var keepScope = scope ? scope.value : '';
+                var groups = {};
+                var ghtml = '<option value="">all devices</option>';
+                for (var i = 0; i < syApp.devices.length; i++) {
+                    var dv = syApp.devices[i];
+                    syApp.byId[dv.id] = dv;
+                    if (dv.group && !groups[dv.group]) { groups[dv.group] = 1; ghtml += '<option value="mesh:' + esc(dv.meshid) + '">location: ' + esc(dv.group) + '</option>'; }
+                }
+                for (var i2 = 0; i2 < syApp.devices.length; i2++) {
+                    ghtml += '<option value="' + esc(syApp.devices[i2].id) + '">device: ' + esc(syApp.devices[i2].given || syApp.devices[i2].host) + '</option>';
+                }
+                if (scope) { scope.innerHTML = ghtml; scope.value = keepScope; }
+                syRenderDeviceSelect();
+                syRenderInfo(d.running);
+                if (syApp.current) { syLoadCurrent(); }
+                syPollIfBusy(d);
+            }).catch(function (e) { showMsg('syMsg', 'Failed to load the device list: ' + e.message, false); });
+        }
+
+        function syRenderDeviceSelect() {
+            var sel = $('syDevice');
+            if (!sel) { return; }
+            var keep = syApp.current;
+            var html = '';
+            for (var i = 0; i < syApp.devices.length; i++) {
+                var d = syApp.devices[i];
+                html += '<option value="' + esc(d.id) + '"' + (d.id === keep ? ' selected' : '') + '>' +
+                    esc(d.given || d.host) + ' (' + esc(d.group) + ', ' + esc(d.platform) + (d.online ? '' : ', offline') + ')</option>';
+            }
+            sel.innerHTML = html || '<option value="">no Windows or Linux device</option>';
+            if (!keep && syApp.devices.length) { syApp.current = syApp.devices[0].id; sel.value = syApp.current; }
+            else if (keep) { sel.value = keep; syApp.current = keep; }
+        }
+
+        function syRenderInfo(running) {
+            var el = $('syDeviceInfo');
+            if (!el) { return; }
+            var d = syApp.byId[syApp.current];
+            if (!d) { el.innerHTML = 'No manageable device (Windows or Linux) is known to this server.'; return; }
+            el.innerHTML = esc(d.given || d.host) + ' &middot; ' + esc(d.os) + ' &middot; ' + (d.online ? 'online' : '<b>offline</b>') +
+                (d.custom ? ' &middot; ' + d.custom + ' own log file(s) configured' : '') +
+                (d.last ? (' &middot; collected ' + esc(d.last.time) + ': ' + d.last.events + ' event(s), ' + d.last.errors + ' error(s)' + (d.last.error ? ' (' + esc(d.last.error) + ')' : '')) : ' &middot; never collected') +
+                (running ? ' &middot; <b>a run is in flight</b>' : '');
+        }
+
+        /** @brief Read the stored events + configured paths of the selected device (no device traffic). */
+        function syLoadCurrent() {
+            if (!syApp.current) { return; }
+            post('sy_get', { nodeId: syApp.current }).then(function (d) {
+                var ta = $('syPaths');
+                if (ta) { ta.value = ((d.custom || []).join('\n')); }
+            }).catch(function (e) { showMsg('syMsg', 'Failed to read the stored events: ' + e.message, false); });
+        }
+
+        /** @brief Poll while a run is in flight, only while THIS view is open (v5.4.2 rule). */
+        var syPollTimer = null;
+        function syPollIfBusy(d) {
+            if (syPollTimer != null) { clearTimeout(syPollTimer); syPollTimer = null; }
+            var busy = (d && d.running) || (syApp.devices || []).some(function (x) { return x.pending; });
+            if (!busy) { return; }
+            syPollTimer = setTimeout(function () { syPollTimer = null; if (currentSub === 'syslog') { loadSyslogSection(); } }, 4000);
+        }
+
+        function syLevelBadge(lvl) {
+            var l = String(lvl || '').toLowerCase();
+            if (l === 'error' || l === 'critical') { return '<span class="sev sev-CRITICAL">' + esc(lvl) + '</span>'; }
+            if (l === 'warning') { return '<span class="sev sev-MEDIUM">' + esc(lvl) + '</span>'; }
+            return '<span class="hint">' + esc(lvl || '-') + '</span>';
+        }
+
+        function syDoSearch() {
+            var scope = $('syScope').value || '';
+            var body = { text: $('syText').value.trim(), level: $('syLevel').value, source: $('sySource').value.trim() };
+            if (scope.indexOf('mesh:') === 0) { body.meshId = scope.substring(5); }
+            else if (scope !== '') { body.nodeId = scope; }
+            post('sy_search', body).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                var hits = d.hits || [];
+                var html = '';
+                for (var j = 0; j < hits.length; j++) {
+                    var h = hits[j];
+                    html += '<tr><td class="hint">' + esc(h.time ? fmtLocal(h.time) : '-') + '</td>' +
+                        '<td>' + esc(h.device || '') + '</td><td>' + syLevelBadge(h.lvl) + '</td>' +
+                        '<td class="hint">' + esc(h.src || '') + (h.prov ? '<br>' + esc(h.prov) : '') + '</td>' +
+                        '<td class="hint">' + esc(h.id || '') + '</td>' +
+                        '<td style="font-size:12px">' + esc(h.msg || '') + '</td></tr>';
+                }
+                $('syHitsBody').innerHTML = html || '<tr><td colspan="6" style="color:#888">No stored event matches (collect first, or widen the filter).</td></tr>';
+                $('syRunInfo').textContent = hits.length + ' stored event(s) match' + (hits.length >= 500 ? ' (capped at 500)' : '') + '.';
+            }).catch(function (e) { showMsg('syMsg', 'Search failed: ' + e.message, false); });
+        }
+
+        $('syDevice').addEventListener('change', function () { syApp.current = this.value; syLoadCurrent(); syRenderInfo(false); });
+        $('syCollectBtn').addEventListener('click', function () {
+            if (!syApp.current) { showMsg('syMsg', 'Select a device first.', false); return; }
+            post('sy_collect', { nodeId: syApp.current }).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                showMsg('syMsg', 'Read-only collection dispatched - the panel refreshes when the device answers.', true);
+                loadSyslogSection();
+            }).catch(function (e) { showMsg('syMsg', e.message, false); });
+        });
+        $('syCollectAllBtn').addEventListener('click', function () {
+            if (!window.confirm('Read the error/warning events of ALL online Windows and Linux devices? This is read-only on every device.')) { return; }
+            post('sy_collect', { all: 'true' }).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                showMsg('syMsg', 'Collection started on ' + d.devices + ' device(s).', true);
+                loadSyslogSection();
+            }).catch(function (e) { showMsg('syMsg', e.message, false); });
+        });
+        $('sySearchBtn').addEventListener('click', syDoSearch);
+        $('syScope').addEventListener('change', function () {
+            var v = this.value;
+            if (v === '' || v.indexOf('mesh:') === 0) { syDoSearch(); return; }
+            syApp.current = v; syRenderDeviceSelect(); syLoadCurrent(); syDoSearch();
+        });
+        $('syCorrBtn').addEventListener('click', function () {
+            post('sy_correlate', {}).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                var g = d.groups || [];
+                var html = '';
+                for (var i = 0; i < g.length; i++) {
+                    var x = g[i];
+                    html += '<tr><td><b>' + x.devices + '</b></td><td>' + x.count + '</td><td>' + syLevelBadge(x.lvl) + '</td>' +
+                        '<td class="hint">' + esc(x.src || '') + (x.prov ? '<br>' + esc(x.prov) : '') + (x.id ? ' <code>' + esc(x.id) + '</code>' : '') + '</td>' +
+                        '<td style="font-size:12px"><code>' + esc(x.shape || '') + '</code></td>' +
+                        '<td class="hint">' + esc((x.deviceNames || []).join(', ')) + '</td></tr>';
+                }
+                $('syCorrBody').innerHTML = html || '<tr><td colspan="6" style="color:#888">No stored event appears on more than one device (collect on several devices first).</td></tr>';
+            }).catch(function (e) { showMsg('syMsg', 'Correlation failed: ' + e.message, false); });
+        });
+        $('syPathsSaveBtn').addEventListener('click', function () {
+            if (!syApp.current) { showMsg('syMsg', 'Select a device first.', false); return; }
+            post('sy_custom_save', { nodeId: syApp.current, paths: $('syPaths').value }).then(function (d) {
+                if (d.error) { showMsg('syMsg', d.error, false); return; }
+                showMsg('syMsg', 'Saved ' + d.paths.length + ' log file path(s) for this device - they are read on its next collection.', true);
+                loadSyslogSection();
+            }).catch(function (e) { showMsg('syMsg', e.message, false); });
+        });
+        $('sySaveBtn').addEventListener('click', function () { doSaveSettings('syMsg'); });
+        $('syLogBtn').addEventListener('click', function () {
+            var box = $('syLog');
+            if (box.style.display !== 'none') { box.style.display = 'none'; return; }
+            post('get_log', { type: 'syslog' }).then(function (d) {
+                box.style.display = 'block';
+                box.textContent = (d.lines || []).join('\n') || '(empty)';
+            }).catch(function (e) { showMsg('syMsg', e.message, false); });
+        });

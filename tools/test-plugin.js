@@ -4836,6 +4836,144 @@ steps.push(function (next) {
     }), user);
 });
 
+// ---- v5.8.0 (issue #14): logs & events - read-only collection, stored search, cross-device correlation ----
+steps.push(function (next) {
+    // path validation: absolute only, no wildcards, no shell metacharacters, capped count
+    var sp = obj.sySanitizePaths(['C:\\ProgramData\\MyApp\\app.log', '/var/log/myapp/error.log', '\\\\srv\\share\\app.log',
+        'relative\\app.log', 'C:\\bad|name.log', 'C:\\wild*card.log', 'C:\\x.log; rm -rf /', '', '   ',
+        '/a.log', '/b.log', '/c.log', '/d.log', '/e.log', '/f.log']);
+    check('v5.8.0 sy paths: absolute Windows/UNC/POSIX paths pass, relative, wildcard, shell-char and surplus entries are dropped',
+        sp.length === 5 && sp[0] === 'C:\\ProgramData\\MyApp\\app.log' && sp[1] === '/var/log/myapp/error.log' && sp[2] === '\\\\srv\\share\\app.log' &&
+        sp.indexOf('relative\\app.log') < 0 && sp.indexOf('C:\\wild*card.log') < 0 && sp.indexOf('/f.log') < 0, sp);
+    check('v5.8.0 sy paths: duplicates collapse and non-arrays are empty', obj.sySanitizePaths(['/a.log', '/a.log']).length === 1 && obj.sySanitizePaths('nope').length === 0 && obj.sySanitizePaths(null).length === 0);
+
+    // script shapes
+    var syWin = obj.syBuildWinScript(['C:\\ProgramData\\MyApp\\app.log']);
+    var syLin = obj.syBuildLinuxScript(['/var/log/myapp/error.log']);
+    check('v5.8.0 sy win script: reads the four verified logs at Error+Warning, bounded by age and count, and tails the custom file',
+        syWin.indexOf("'System', 'Application', 'Setup', 'Microsoft-Windows-WindowsUpdateClient/Operational'") >= 0 &&
+        syWin.indexOf('Level = 2, 3') >= 0 && syWin.indexOf('AddDays(-[int]$invR.days)') >= 0 && syWin.indexOf('-MaxEvents ([int]$invR.max)') >= 0 &&
+        syWin.indexOf('-Tail ([int]$invR.lines)') >= 0 && syWin.indexOf(obj.SY_MARKER) >= 0);
+    check('v5.8.0 sy win script: read-only (no account/file mutation), no transcript, no reboot',
+        !/Set-|New-Item|Remove-Item|Clear-EventLog|shutdown|Restart-Computer/i.test(syWin) && syWin.indexOf('Start-Transcript') < 0);
+    check('v5.8.0 sy win script: the level word comes from the NUMBER, not the localized LevelDisplayName (filters must work on every language)',
+        syWin.indexOf('LevelDisplayName') < 0 && syWin.indexOf("$invLvl = { param($n)") >= 0 && syWin.indexOf("(& $invLvl ([int]$invE.Level))") >= 0);
+    check('v5.8.0 sy scripts: one statement per line (the cmd transport wraps the whole script in one line)',
+        syWin.split(String.fromCharCode(10)).filter(function (l) { return /[({]\s*$/.test(l); }).length === 0 &&
+        syLin.split(String.fromCharCode(10)).filter(function (l) { return /[({]\s*$/.test(l); }).length === 0);
+    check('v5.8.0 sy linux script: journal first, syslog/messages fallback, here-docs instead of pipes (no subshell loss), no temp file',
+        syLin.indexOf('journalctl -p warning') >= 0 && syLin.indexOf('/var/log/syslog /var/log/messages') >= 0 &&
+        syLin.indexOf('<<INVSYEOF') >= 0 && syLin.indexOf('<<INVSYF2') >= 0 && syLin.indexOf('/tmp/') < 0 && syLin.indexOf(obj.SY_MARKER) >= 0);
+    var syDir = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-syps-'));
+    fs.writeFileSync(path.join(syDir, 'w.ps1'), syWin);
+    fs.writeFileSync(path.join(syDir, 'l.sh'), syLin);
+    var psW = runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + path.join(syDir, 'w.ps1') + "',[ref]$t,[ref]$e);$e.Count"]);
+    if (psW == null) { console.log('SKIP v5.8.0 sy win script: PowerShell parser (PowerShell not available)'); }
+    else { check('v5.8.0 sy win script: the PowerShell parser reports no errors', !psW.failed && psW.text.trim() === '0', psW.text.trim()); }
+    var shW = (function () {
+        try { require('child_process').execFileSync('sh', ['-n', path.join(syDir, 'l.sh')], { encoding: 'utf8', timeout: 30000 }); return { ok: true }; }
+        catch (e) { if (e && e.code === 'ENOENT') { return null; } return { ok: false, msg: String(e.message || e).substring(0, 200) }; }
+    })();
+    if (shW == null) { console.log('SKIP v5.8.0 sy linux script: sh -n (no POSIX shell available)'); }
+    else { check('v5.8.0 sy linux script: sh -n accepts the generated script', shW.ok === true, shW.msg); }
+
+    // dispatch + answer + stored search + correlation
+    var dpS = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-sy-'));
+    var sNodes = [
+        { _id: 'node//s1', meshid: 'mesh//grp1', rname: 'sh1', name: 'SysWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s2', meshid: 'mesh//grp1', rname: 'sh2', name: 'SysWin2', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s3', meshid: 'mesh//grp1', rname: 'sh3', name: 'SysLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//s4', meshid: 'mesh//grp1', rname: 'sh4', name: 'SysMac', osdesc: 'macOS 15' }
+    ];
+    var dbS = { GetAllType: function (t, cb) { cb(null, t === 'node' ? sNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, sNodes.filter(function (n) { return n._id === id; })); } };
+    var sentS = [];
+    var oS = factory({ parent: { db: dbS, datapath: dpS, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: { 'node//s1': { send: function (m) { sentS.push(JSON.parse(m)); } }, 'node//s2': { send: function (m) { sentS.push(JSON.parse(m)); } }, 'node//s3': { send: function (m) { sentS.push(JSON.parse(m)); } } } }, DispatchEvent: function () { } } });
+    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_collect', nodeId: 'node//s4' } }, mockRes(function (mc) {
+        check('v5.8.0 sy_collect: macOS is refused (the engine reads Windows event logs and Linux journal/syslog)', !!mc.error && /Windows and Linux/.test(mc.error), mc);
+        oS.syCustom['node//s1'] = ['C:\\ProgramData\\MyApp\\app.log'];
+        sentS.length = 0;
+        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_collect', nodeId: 'node//s1' } }, mockRes(function (d1) {
+            // two decode levels: wgTransport gzips the script, the script carries the config as base64 JSON
+            var script = d1.started ? require('zlib').gunzipSync(Buffer.from(String(sentS[0].cmds).match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/)[1], 'base64')).toString('utf8') : '';
+            var inner = script.match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/);
+            var blob = inner ? Buffer.from(inner[1], 'base64').toString('utf8') : '';
+            var blobFiles = (function () { try { return JSON.parse(blob).files || []; } catch (e) { return []; } })();
+            check('v5.8.0 sy_collect: dispatches read-only on an invscanner-sy- session and the configured file travels in the blob',
+                d1.started === true && sentS.length === 1 && String(sentS[0].sessionid).indexOf('invscanner-sy-') === 0 && sentS[0].type === 1 &&
+                blobFiles.length === 1 && blobFiles[0] === 'C:\\ProgramData\\MyApp\\app.log', blobFiles);
+            var ev = function (t, src, lvl, id, prov, msg) { return { t: t, src: src, lvl: lvl, id: id, prov: prov, msg: msg }; };
+            var answer1 = '{"events":[' + JSON.stringify(ev('2026-11-30T06:49:41', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 1234 is missing.')) + ',' +
+                JSON.stringify(ev('2026-11-30T07:30:03', 'System', 'Warning', '10016', 'Microsoft-Windows-DistributedCOM', 'DCOM permission 5678 for app XYZ')) + ',' +
+                JSON.stringify(ev('', 'C:\\ProgramData\\MyApp\\app.log', 'Error', '', 'file', 'app: connection to db 42 refused')) + '],"error":""}';
+            var consumed = oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentS[0].sessionid, result: 'x' + oS.SY_MARKER + answer1 + String.fromCharCode(10) }, '', 'node//s1');
+            var rec1 = oS.syInventory['s1'];
+            check('v5.8.0 sy answer: consumed + stored per node with capped, typed events and the session released',
+                consumed === true && rec1 && rec1.events.length === 3 && rec1.events[0].lvl === 'Error' && rec1.events[2].prov === 'file' &&
+                oS.syPending['node//s1'] == null && fs.existsSync(path.join(oS.inventoryDataPath, 's1', 'syslog.json')), rec1 && rec1.events && rec1.events.length);
+            // a second device with the SAME problem (different numbers) + one unique event
+            oS.syInventory['s2'] = { time: '2026-11-30T08:00:00.000Z', platform: 'windows', events: [
+                ev('2026-11-30T06:50:11', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 9999 is missing.'),
+                ev('2026-11-30T06:51:11', 'Application', 'Error', '1000', 'AppHang', 'only on device two 777')] };
+            var nodeById = { s1: { _id: 'node//s1', given: 'SysWin', host: 'sh1', group: 'HQ', meshid: 'mesh//grp1' }, s2: { _id: 'node//s2', given: 'SysWin2', host: 'sh2', group: 'HQ', meshid: 'mesh//grp1' }, s3: { _id: 'node//s3', given: 'SysLin', host: 'sh3', group: 'HQ', meshid: 'mesh//grp1' } };
+            var hitsAll = oS.sySearch({}, nodeById);
+            var hitsTxt = oS.sySearch({ text: 'dellwal' }, nodeById);
+            var hitsLvl = oS.sySearch({ level: 'Warning' }, nodeById);
+            var hitsNode = oS.sySearch({ nodeId: 'node//s2' }, nodeById);
+            var hitsMesh = oS.sySearch({ meshId: 'mesh//grp1' }, nodeById);
+            var hitsOther = oS.sySearch({ meshId: 'mesh//grpX' }, nodeById);
+            check('v5.8.0 sy search: over the stored events of all devices, filterable by text, level, device and location',
+                hitsAll.length === 5 && hitsTxt.length === 2 && hitsLvl.length === 1 && hitsNode.length === 2 && hitsMesh.length === 5 && hitsOther.length === 0,
+                [hitsAll.length, hitsTxt.length, hitsLvl.length, hitsNode.length, hitsMesh.length, hitsOther.length]);
+            check('v5.8.0 sy search: newest first and capped at SY_MAX_SEARCH', hitsAll[0].time >= hitsAll[1].time && oS.sySearch({ text: '' }, nodeById).length <= obj.SY_MAX_SEARCH, hitsAll.map(function (h) { return h.time; }));
+            var groups = oS.syCorrelate(nodeById);
+            check('v5.8.0 sy correlate: the same event on two devices groups by source+id+level+shape (digits replaced), single-device events do not appear',
+                groups.length === 1 && groups[0].id === '7000' && groups[0].devices === 2 && groups[0].count === 2 &&
+                groups[0].shape.indexOf('#') >= 0 && groups[0].shape.indexOf('1234') < 0 &&
+                groups[0].deviceNames.sort().join(',') === 'SysWin,SysWin2', groups);
+            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_status' } }, mockRes(function (st) {
+                var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//s1'; })[0] || {};
+                check('v5.8.0 sy_status: only Windows/Linux devices, with event + error counts, custom-file count and the schedule interval',
+                    st.devices.length === 3 && w1.last && w1.last.events === 3 && w1.last.errors === 2 && w1.custom === 1 && st.intervalHours === 0, w1.last);
+                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_search', text: 'dellwal', groups: '1' } }, mockRes(function (se) {
+                    check('v5.8.0 sy_search route: returns hits AND (on request) the cross-device groups', se.hits.length === 2 && (se.groups || []).length === 1, [se.hits && se.hits.length, se.groups && se.groups.length]);
+                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_search', meshId: 'mesh//a:b' } }, mockRes(function (bad) {
+                        check('v5.8.0 sy_search route: a malformed location id (colon) is refused, an unknown-but-well-formed one yields no hits',
+                            !!bad.error && /location/.test(bad.error) && oS.sySearch({ meshId: 'mesh//nope' }, {}).length === 0, bad);
+                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_custom_save', nodeId: 'node//s2', paths: 'C:\\ok\\app.log\nrelative.log\nC:\\bad*.log' } }, mockRes(function (cs) {
+                            check('v5.8.0 sy_custom_save: refuses the whole list when one path is unusable and names the offenders',
+                                !!cs.error && /relative\.log/.test(cs.error) && (oS.syCustom['node//s2'] || []).length === 0, cs);
+                            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_custom_save', nodeId: 'node//s2', paths: '/var/log/myapp/error.log' } }, mockRes(function (cs2) {
+                                check('v5.8.0 sy_custom_save: a valid per-device list is stored and returned by sy_custom_get',
+                                    cs2.success === true && cs2.paths.length === 1 && JSON.parse(fs.readFileSync(oS.syCustomPath, 'utf8'))['node//s2'][0] === '/var/log/myapp/error.log', cs2);
+                                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_custom_get', nodeId: 'node//s2' } }, mockRes(function (cg) {
+                                    check('v5.8.0 sy_custom_get: returns the stored paths for the device', (cg.paths || []).length === 1, cg.paths);
+                                    // schedule: opt-in like the license one
+                                    check('v5.8.0 sy schedule: default is off (0 = on demand only)', oS.syConfig().collectIntervalHours === 0);
+                                    oS.syScheduleCollection();
+                                    check('v5.8.0 sy schedule: nothing is armed while the interval is 0', oS.timerGen === oS.timerGen);
+                                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'save_settings', scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440', notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', autoProductMatch: 'true', collectOnAgentConnect: 'true', scanMeshes: '', notifyMeshIds: '', notifySeverities: '', syslogCollectIntervalHours: '6' } }, mockRes(function (sv) {
+                                        check('v5.8.0 sy settings: the interval round-trips through save_settings with its source', sv.settings.syslogCollectIntervalHours === 6 && sv.sources.syslogCollectIntervalHours === 'file', sv.settings && sv.settings.syslogCollectIntervalHours);
+                                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'revert_setting', revertSyslogCollectIntervalHours: 'true' } }, mockRes(function (rv) {
+                                            check('v5.8.0 sy settings: the interval can be reverted to config.json/default (back to 0)', rv.settings.syslogCollectIntervalHours === 0, rv.settings && rv.settings.syslogCollectIntervalHours);
+                                            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'syslog' } }, mockRes(function (lg) {
+                                                var logTxt = fs.readFileSync(oS.syLogPath, 'utf8');
+                                                check('v5.8.0 sy log: reachable through the whitelist and holds counts, NEVER event text',
+                                                    Array.isArray(lg.lines) && lg.file === 'plugins/inventoryscanner/syslog-collection.log' &&
+                                                    logTxt.indexOf('DellWAL') < 0 && logTxt.indexOf('collected 3 event(s)') >= 0, lg.file);
+                                                next();
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

@@ -1,0 +1,96 @@
+        <div class="tab-content" id="tab-syslog" data-main="devices" data-sub="syslog">
+            <h3>Logs &amp; events (troubleshooting across the fleet)</h3>
+            <div class="info">
+                Reads the <strong>error and warning events</strong> of a device - on Windows the System,
+                Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on
+                Linux the journal at <code>warning</code> priority or, without journalctl, the error/warning
+                lines of <code>/var/log/syslog</code> / <code>/var/log/messages</code> - plus, per device, up to
+                five log <strong>files you configure yourself</strong> (their last 200 lines each). Reading is
+                strictly read-only; the events are stored on this server under the device's data folder and are
+                what the search and the correlation below read.
+                <br><br>
+                <strong>Search</strong> runs over the stored events of all devices, one location or one device
+                (text, level, source, time window). <strong>Correlation</strong> groups stored events by log,
+                event id, level and message <em>shape</em> (digits replaced) and shows the groups seen on more
+                than one device - a hint that a problem is fleet-wide, not a diagnosis. Both need collected
+                data: press <em>Collect</em> per device or for all online devices, or enable the schedule below.
+                <br><br>
+                Event text can contain machine names, paths and user names - it stays on this server like the
+                collected license keys; the plugin log records counts only.
+            </div>
+            <div class="setgrid">
+                <label for="setSyInterval">Collect logs &amp; events automatically every (hours)</label>
+                <div><input type="number" id="setSyInterval" min="0" max="8760" style="width:90px">
+                    <select id="setSyIntervalSrc" class="srcsel"></select>
+                    <div class="hint">0 = off (on demand only, the default). The run is the identical read-only
+                    collection on every online Windows/Linux device; like the license schedule it needs no extra
+                    switch because reading logs changes nothing.</div></div>
+            </div>
+            <div class="controls">
+                <button id="sySaveBtn" data-help="set.save">Save schedule</button>
+                <span id="syMsg"></span>
+            </div>
+            <div class="controls">
+                <select id="syDevice" style="min-width:260px;"></select>
+                <button id="syCollectBtn" class="rowbtn act" data-help="sy.collect">Collect from this device</button>
+                <button id="syCollectAllBtn" class="purple" data-help="sy.collectall">Collect from all online devices</button>
+                <span id="syRunInfo" class="hint"></span>
+            </div>
+            <div class="hint" id="syDeviceInfo"></div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Search the stored events</h4>
+            <div class="filter-row">
+                <input type="text" id="syText" class="filter-input" placeholder="text in message, provider or source...">
+                <select id="syLevel" class="filter-select">
+                    <option value="">any level</option>
+                    <option value="Error">Error</option>
+                    <option value="Warning">Warning</option>
+                </select>
+                <select id="syScope" class="filter-select" style="min-width:180px;">
+                    <option value="">all devices</option>
+                </select>
+                <input type="text" id="sySource" class="filter-select" placeholder="source / provider contains..." style="min-width:150px;">
+                <button id="sySearchBtn" data-help="sy.search">Search</button>
+            </div>
+            <div class="table-container" style="max-height:340px;overflow:auto;">
+                <table>
+                    <thead><tr>
+                        <th style="cursor:default;width:130px;">Time</th>
+                        <th style="cursor:default;width:140px;">Device</th>
+                        <th style="cursor:default;width:70px;">Level</th>
+                        <th style="cursor:default;width:170px;">Source / provider</th>
+                        <th style="cursor:default;width:60px;">Id</th>
+                        <th style="cursor:default">Message</th>
+                    </tr></thead>
+                    <tbody id="syHitsBody"><tr><td colspan="6" style="color:#888">No search yet.</td></tr></tbody>
+                </table>
+            </div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Same event on several devices</h4>
+            <div class="controls"><button id="syCorrBtn" data-help="sy.corr">Find cross-device patterns</button></div>
+            <div class="table-container" style="max-height:260px;overflow:auto;">
+                <table>
+                    <thead><tr>
+                        <th style="cursor:default;width:60px;">Devices</th>
+                        <th style="cursor:default;width:60px;">Hits</th>
+                        <th style="cursor:default;width:70px;">Level</th>
+                        <th style="cursor:default;width:170px;">Source / provider / id</th>
+                        <th style="cursor:default">Message shape (digits replaced by #)</th>
+                        <th style="cursor:default;width:190px;">Seen on</th>
+                    </tr></thead>
+                    <tbody id="syCorrBody"><tr><td colspan="6" style="color:#888">Not computed yet.</td></tr></tbody>
+                </table>
+            </div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Own log files on this device</h4>
+            <div class="hint">One absolute path per line, at most five, no wildcards and no shell characters.
+            They are read with their last 200 lines on the next collection of this device. Unreadable paths are
+            reported as an error event, not as a failed run.</div>
+            <div class="controls">
+                <textarea id="syPaths" rows="3" style="min-width:420px;font-family:monospace;font-size:12px;" placeholder="C:\ProgramData\MyApp\app.log&#10;/var/log/myapp/error.log"></textarea>
+            </div>
+            <div class="controls">
+                <button id="syPathsSaveBtn" data-help="sy.paths">Save the file list for this device</button>
+            </div>
+            <div class="controls" style="margin-top:16px;">
+                <button id="syLogBtn" class="small" data-help="sy.log">Show the collection log</button>
+            </div>
+            <pre id="syLog" class="logbox" style="display:none;max-height:220px;overflow:auto;background:#f6f8fb;border:1px solid #d8e0ec;border-radius:6px;padding:8px;font-size:11px;"></pre>
+        </div>

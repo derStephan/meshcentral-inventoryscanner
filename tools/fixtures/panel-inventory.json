@@ -176,6 +176,8 @@
   "setOsLifecycleUrlSrc",
   "setOsUrgentDays",
   "setOsUrgentDaysSrc",
+  "setSyInterval",
+  "setSyIntervalSrc",
   "setUpdateHours",
   "setUpdateHoursSrc",
   "settingsMsg",
@@ -207,6 +209,25 @@
   "swfRunInfo",
   "swfSelectUpdatable",
   "swfUpdateAllBtn",
+  "syCollectAllBtn",
+  "syCollectBtn",
+  "syCorrBody",
+  "syCorrBtn",
+  "syDevice",
+  "syDeviceInfo",
+  "syHitsBody",
+  "syLevel",
+  "syLog",
+  "syLogBtn",
+  "syMsg",
+  "syPaths",
+  "syPathsSaveBtn",
+  "syRunInfo",
+  "sySaveBtn",
+  "syScope",
+  "sySearchBtn",
+  "sySource",
+  "syText",
   "tab-assessment",
   "tab-asset",
   "tab-cpe",
@@ -217,6 +238,7 @@
   "tab-reset",
   "tab-settings",
   "tab-swlist",
+  "tab-syslog",
   "tab-updates",
   "tab-users",
   "updateNvdInfo",
@@ -357,6 +379,18 @@
   {
    "head": "Sets ONE new password for the chosen administrator account on every ticked onlin",
    "len": 401
+  },
+  {
+   "head": "Reads the error and warning events of a device - on Windows the System, Applicat",
+   "len": 1114
+  },
+  {
+   "head": "0 = off (on demand only, the default). The run is the identical read-only collec",
+   "len": 211
+  },
+  {
+   "head": "One absolute path per line, at most five, no wildcards and no shell characters. ",
+   "len": 228
   },
   {
    "head": "Every distinct installed program across all devices, with how many carry it, whi",
@@ -509,6 +543,7 @@
  "panels": [
   "devices/devicelist",
   "devices/reset",
+  "devices/syslog",
   "devices/users",
   "settings/asset",
   "settings/general",
