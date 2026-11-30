@@ -1,0 +1,126 @@
+        <div class="tab-content" id="tab-users" data-main="devices" data-sub="users">
+            <h3>Local users &amp; profiles (Windows and Linux devices)</h3>
+            <div class="info">
+                Lists the local accounts of one device - with the administrators highlighted - and lets you add,
+                change, enable/disable, rename or delete them, set one administrator password across many devices
+                at once, and remove old user profiles from the disk permanently.
+                <br><br>
+                <strong>This engine changes devices and deletes data.</strong> Nothing here runs automatically:
+                there is no switch, no interval and no schedule - every run exists only because you pressed a
+                button for devices you selected. Listing is read-only; everything else is a mutation and asks for
+                confirmation first. Deleting a profile is <strong>irreversible</strong>: the profile directory and
+                everything in it is gone. A profile that is in use by a logged-on session is refused, on the server
+                and again on the device.
+                <br><br>
+                <strong>Lockout protection:</strong> a device refuses, on its own, to disable, delete or rename its
+                last enabled administrator, and the built-in administrator account (RID 500 / uid 0) can never be
+                disabled, deleted or renamed - only its password can be set.
+                <br><br>
+                <strong>Passwords:</strong> typed in this panel (twice, compared on the server), embedded base64 in
+                the one-shot device script, and never stored, never logged and never returned in any answer. This
+                engine writes <strong>no transcript file on the device</strong> (every other engine does) precisely
+                because a transcript would contain the script and therefore the password.
+                <br><br>
+                <strong>Honest limits:</strong> a profile whose SID has no <em>local</em> account is reported as
+                &ldquo;no local account&rdquo; - on a domain-joined machine that is often a <em>domain</em> profile,
+                not garbage; check before you delete it. On Linux, enable/disable is the password lock
+                (<code>usermod -L/-U</code>), a nologin shell is reported as-is and not treated as disabled, and a
+                rename does not move the home directory.
+            </div>
+            <div class="controls">
+                <select id="luDevice" style="min-width:260px;"></select>
+                <button id="luRefreshBtn" data-help="lu.refresh">Refresh device list</button>
+                <button id="luListBtn" class="rowbtn" data-help="lu.list">Read accounts &amp; profiles from this device</button>
+            </div>
+            <div class="hint" id="luDeviceInfo"></div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Local accounts</h4>
+            <div class="table-container">
+                <table>
+                    <thead><tr>
+                        <th style="cursor:default;width:190px;">Account</th>
+                        <th style="cursor:default;width:70px;">Enabled</th>
+                        <th style="cursor:default;width:60px;">Admin</th>
+                        <th style="cursor:default;width:130px;">Last logon</th>
+                        <th style="cursor:default;width:130px;">Password set / expires</th>
+                        <th style="cursor:default">Full name / description</th>
+                        <th style="cursor:default;width:190px;">Profile</th>
+                        <th style="width:250px;" class="nosort">Actions</th>
+                    </tr></thead>
+                    <tbody id="luUsersBody"><tr><td colspan="8" style="color:#888">Choose a device and read its accounts first.</td></tr></tbody>
+                </table>
+            </div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Add an account</h4>
+            <div class="controls">
+                <input id="luAddName" type="text" placeholder="account name" style="min-width:140px;">
+                <input id="luAddFull" type="text" placeholder="full name (optional)" style="min-width:160px;">
+                <input id="luAddDesc" type="text" placeholder="description (optional)" style="min-width:160px;">
+                <label class="dlselall"><input type="checkbox" id="luAddAdmin"> administrator</label>
+                <label class="dlselall"><input type="checkbox" id="luAddEnabled" checked> enabled</label>
+            </div>
+            <div class="controls">
+                <input id="luAddPw" type="password" placeholder="initial password (optional - empty creates a disabled account)" style="min-width:260px;" autocomplete="new-password">
+                <input id="luAddPw2" type="password" placeholder="repeat password" style="min-width:160px;" autocomplete="new-password">
+                <button id="luAddBtn" data-help="lu.add">Add on this device</button>
+            </div>
+            <div id="luAddMsg"></div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Change one account's password on this device</h4>
+            <div class="controls">
+                <input id="luOneName" type="text" placeholder="account (the row button fills this)" style="min-width:180px;">
+                <input id="luOnePw1" type="password" placeholder="new password (8-120 chars)" style="min-width:220px;" autocomplete="new-password">
+                <input id="luOnePw2" type="password" placeholder="repeat new password" style="min-width:180px;" autocomplete="new-password">
+                <button id="luOnePwBtn" data-help="lu.onepw">Set password on this device</button>
+            </div>
+            <div id="luOneMsg"></div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">User profiles on the disk</h4>
+            <div class="table-container">
+                <table>
+                    <thead><tr>
+                        <th style="width:26px;" class="nosort"></th>
+                        <th style="cursor:default;width:190px;">Account</th>
+                        <th style="cursor:default">Profile directory</th>
+                        <th style="cursor:default;width:150px;">Last used / dir changed</th>
+                        <th style="cursor:default;width:110px;">State</th>
+                    </tr></thead>
+                    <tbody id="luProfilesBody"><tr><td colspan="5" style="color:#888">No listing yet.</td></tr></tbody>
+                </table>
+            </div>
+            <div class="controls">
+                <button id="luDelProfilesBtn" class="red" data-help="lu.delprofiles">Delete the ticked profiles permanently (this device)</button>
+                <span class="hint">Needs the device name typed. Profiles in use are refused.</span>
+            </div>
+            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Administrator password on many devices</h4>
+            <div class="info" style="background:#fff6f6;border-color:#e0b4b4;">
+                Sets ONE new password for the chosen administrator account on every ticked <strong>online</strong>
+                device, in one run per device. The built-in administrator (RID 500 / uid 0) is resolved on each
+                device, so a renamed built-in account is still hit. Offline and unsupported devices are reported as
+                skipped, never queued. The password is not stored anywhere - if a device is offline when you need
+                it, run this again later.
+            </div>
+            <div class="table-container" style="max-height:220px;overflow:auto;">
+                <table>
+                    <thead><tr>
+                        <th style="width:26px;" class="nosort"></th>
+                        <th style="cursor:default">Device</th>
+                        <th style="cursor:default;width:130px;">Group</th>
+                        <th style="cursor:default;width:70px;">Online</th>
+                        <th style="cursor:default;width:150px;">Last run</th>
+                    </tr></thead>
+                    <tbody id="luFleetBody"><tr><td colspan="5" style="color:#888">Loading devices...</td></tr></tbody>
+                </table>
+            </div>
+            <div class="controls">
+                <select id="luPwTarget" style="min-width:180px;">
+                    <option value="builtin">built-in administrator</option>
+                    <option value="named">account named below</option>
+                </select>
+                <input id="luPwName" type="text" placeholder="account name (only for 'named')" style="min-width:150px;">
+                <input id="luPw1" type="password" placeholder="new password (8-120 chars)" style="min-width:220px;" autocomplete="new-password">
+                <input id="luPw2" type="password" placeholder="repeat new password" style="min-width:180px;" autocomplete="new-password">
+                <button id="luSetPwBtn" class="red" data-help="lu.setpw">Set password on the ticked devices</button>
+            </div>
+            <div id="luMsg"></div>
+            <div class="controls" style="margin-top:16px;">
+                <button id="luLogBtn" class="small" data-help="lu.log">Show the local-users log</button>
+            </div>
+            <pre id="luLog" class="logbox" style="display:none;max-height:220px;overflow:auto;background:#f6f8fb;border:1px solid #d8e0ec;border-radius:6px;padding:8px;font-size:11px;"></pre>
+        </div>

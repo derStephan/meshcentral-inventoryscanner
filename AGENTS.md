@@ -148,6 +148,7 @@ Consequences an agent must respect:
 | `lib/wutroubleshoot.js` | per-device Windows Update troubleshooter (v4.6.0): `wuBuildDiagnoseScript`/`wuBuildRepairScript`/`wuHead`, `wuDispatch`, `wuHandleResponse`/`wuTimeout`, reboot-state reporting, `wu_diag`/`wu_repair` handlers, `wu-troubleshoot.json` + `wu-troubleshoot.log` |
 | `lib/devreboot.js` | per-device force restart + user notice (v4.7.0): `rbBuild*Script`/`rbBuildScript`/`rbProbeLines`/`rbCleanMessage`/`rbB64`, `rbDispatch`, `rbHandleResponse`/`rbTimeout`, `reboot_now`/`reboot_notify` handlers, `device-reboot.json` + `device-reboot.log` |
 | `lib/license.js` | license keys/info in the software CSV (v4.8.0): curated `license-table.json` + remote fetch + custom rules (`applyLicenseTableText`/`sanitizeLicenseRules`/`licenseRulesForApp`), read-only `licenseBuildScript`, `licenseAppRules(rows)` (since v5.1.0 fed by `obj.fetchNodeSoftware`, so a program that only exists in the sysinfo doc is matched too - it used to see fewer programs than the CSV listed), `licDispatch`/`licHandleResponse`/`licTimeout`, `licSweepOnce` (one pass over all online Windows devices - used by BOTH the `all=true` route and the scheduler, v5.2.0), `scheduleLicenseCollection` (only when the master switch is on AND `licenseCollectIntervalHours` > 0; default 0 = on demand only), per-node `data/<node>/license.json`, `lic_status`/`lic_collect`/`get_license_table`/`add_license`/`remove_license`, `license-collection.log`. Since v5.5.0 (issue #10) rules may carry `perUser:true` (registry path written `HKCU:\...` read from every ALREADY-LOADED hive `Registry::HKEY_USERS\<SID>`; file path with a `{{profile}}` placeholder per profile dir) and ONE `*` wildcard (registry subkey segment enumerated, <=20 matches; file leaf pattern, <=5 files); users come read-only from ProfileList, capped at `LIC_MAX_USERS` (20); offline hives are NEVER loaded (`reg load`/`LoadKey` are rejected by the script-shape test); answer items carry `user`; `licenseMapForNode` is FIRST-OK-WINS (the old last-wins let a failing rule mask a found value) and puts the user into the source string (`registry (user: alice)`) for the CSV. Since v5.6.0 the `SoftwareLicensingProduct` read also returns the license TYPE and activation state of every Microsoft license (`Name`/`LicenseFamily` edition, `ProductKeyChannel`, `LicenseStatus`, `GracePeriodRemaining`, `EvaluationEndDate`, `ApplicationID`), translated server-side by `MS_LICENSE_STATUS`/`msLicenseStatusText`/`msLicenseChannelType` and counted by `msLicenseSummary` (a MISSING status counts as `unknown`, never as a violation); still only the last five characters of a key - no `DigitalProductId` decode, no `OA3xOriginalProductKey`, no `slmgr` (pinned by a test) |
+| `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -381,6 +382,12 @@ POST body `action=`:
 | `lic_collect` | `nodeId` OR `all:'true'` | (v4.8.0) runs the READ-ONLY license extraction (registry value / file regex-jsonfield-line / WMI property) built from the curated+custom rule table on one (or all online) Windows device(s). Refused while `licenseCollectionEnabled` is off (default). {started} / {started,devices} or {error}; the marker answer is stored in `data/<node>/license.json` |
 | `get_license_table` | — | (v4.8.0) the full license rule table `{entries:[{match,label,rules,source:'table'|'custom'}], licenseTable:{source,origin,updated,url,tableEnabled,entries,custom}}` |
 | `add_license` / `remove_license` | match, label, rules (JSON array) / index | (v4.8.0) custom rule editor; every field validated (`isSafeTableRegex`, type ∈ registry/file/wmi, lengths, ≤8 rules) before storing to `license-custom.json`; custom wins over the table |
+| `lu_list` | `nodeId` | (v5.7.0, issue #11) dispatches the READ-ONLY account+profile listing on one Windows/Linux device (`invscanner-lu-` session, type 1 Windows / type 3 Linux); refused offline, on other platforms and while any engine holds the device. The answer is stored in `local-users.json` and keeps its own `listTime` - an apply run never wipes the listing |
+| `lu_get` | `nodeId` | (v5.7.0) the STORED last listing of one device (`{data:{time,listTime,users,profiles,results,error}, pending}`); no device traffic - the panel renders this and only re-reads via the Refresh button |
+| `lu_status` | — | (v5.7.0) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,users,admins,profiles,orphans,ops,error}|null,pending}], running}`; counts only, never a password |
+| `lu_apply` | `nodeId`, `ops` (JSON array), `password`, `password2` | (v5.7.0) runs a validated DATA-ONLY op list on one device: add/setpw/enable/disable/rename/delete/deleteprofile (`luSanitizeOps`; one bad op refuses the whole list). The two password fields are compared SERVER-side and the password must be 8-120 chars when an op needs one; it is embedded base64 in the one-shot script and nowhere else |
+| `lu_setpw` | `nodeIds` (csv, 1-200), `target` ('builtin'\|'named'), `accountName`, `password`, `password2` | (v5.7.0) sets ONE password for the chosen administrator account on every ticked ONLINE device, one run each; 'builtin' is resolved ON the device (RID 500 / uid 0). Offline/unsupported/busy devices are reported in `skipped` with a reason, never queued. Answers immediately `{started, devices, skipped}` |
+| `lu_delprofiles` | `nodeId`, `sids` (csv, 1-60), `confirm` (typed device name) | (v5.7.0) permanently removes the ticked profiles on ONE device. Refuses unless `confirm` equals the device name, unless every SID is in the stored listing, and unless no ticked profile is loaded; the device refuses again (loaded/special profiles, and on Linux a uid with != 1 home directory). Irreversible by design - there is no batch and no schedule for it |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -548,7 +555,8 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   `#<main>/<sub>`: the anchors hold the real hash and are NOT prevented, so the `hashchange` event is the single
   driver (`applyHash`) - a copied link restores the view and the browser back button walks through the visited
   views. An unknown or missing hash lands on `vulns/assessment` (the default since v4.9.0).
-    Devices -> Device list (`loadDeviceList`), PC reset (`loadDrStatus`), Device report (ONE-CLICK link);
+    Devices -> Device list (`loadDeviceList`), Local users (`loadUsersSection`, v5.7.0 issue #11),
+      PC reset (`loadDrStatus`), Device report (ONE-CLICK link);
     Software -> Software list (`loadSwFleet`), Software updates (`loadWgTab`, the winget CONFIGURATION),
       Deployment (`loadSwTab`), License keys (`loadLicenseSection`, configuration + rules);
     Vulnerabilities -> Assessment (the findings table + the inline location row, the default landing),
@@ -1351,7 +1359,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 793 behavioral assertions at v5.6.0 (105 steps; 790 PASS + 3 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 826 behavioral assertions at v5.7.0 (106 steps; 822 PASS + 4 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -1383,7 +1391,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   PowerShell is not installed (ENOENT); a parse error or exception is a FAIL (before, every failure was printed
   as "SKIP ... PowerShell not available"). On the Linux CI runner the PowerShell checks are skipped, on a machine
   without a POSIX shell the two `sh -n` checks are: the assertion count therefore depends on the platform
-  (793 on Windows with both shells present at v5.6.0; the v4.3.1 real-run deploy check runs on Windows only).
+  (826 on Windows with both shells present at v5.7.0; the v4.3.1 real-run deploy check and the Linux sh -n checks run where the shells exist).
   The module-state guard checks COLUMN-0 declarations in `lib/` (only `const x = require(...)` allowed) and
   additionally that the `attach` bodies hold no 4-space-indented locals.
   Requests in tests carry `headers: XHDR` (the panel header); the test admin has `domain: ''`.
@@ -2197,3 +2205,57 @@ v5.6.1: the software list stops clipping its own action buttons (reported with a
   no route, handler, engine or data shape moved). The panel inventory fixture is unchanged (203 ids, 63 help
   texts) - no control was added or removed, only widths. Version bumped in config.json, package.json and the
   inventoryscanner.js @version header. Version 5.6.0 -> 5.6.1.
+v5.7.0 (this release): issue #11 - manage local users and profiles on Windows and Linux devices.
+- **New module `lib/localusers.js` + a new panel Devices > Local users.** Four things the issue asked for:
+  list the local accounts of a device with the **administrators highlighted** (the Administrators group is
+  resolved through its SID `S-1-5-32-544`, so a localized group name like "Administratoren" cannot break it,
+  and one level of local-group nesting is expanded); add / change / enable-disable / rename / delete accounts;
+  set **one administrator password on many devices at once**; and **permanently delete old user profiles**
+  from the disk. Routes `lu_list` / `lu_get` / `lu_status` / `lu_apply` / `lu_setpw` / `lu_delprofiles`, sessions
+  `invscanner-lu-` on the shared hook, state `local-users.json`, log `local-users.log`, `get_log` type `users`.
+- **Listing is read-only and separate from changing.** `lu_list` runs one read-only script (Get-LocalUser +
+  Win32_UserProfile on Windows; /etc/passwd + shadow + sudo/wheel/admin + lastlog + home directories on Linux);
+  the panel renders the STORED answer (`lu_get`) and only re-reads the device on the Refresh button. An apply run
+  never wipes the stored listing - it keeps `users`/`profiles` and their own `listTime`, so "list, change a
+  password, then clean profiles" does not tell the admin to refresh for no reason.
+- **This is the first engine that deletes data, so it is gated like PC reset, not like winget.** No switch, no
+  interval, no sweep - nothing runs automatically. Profile deletion is per device only, needs the device name
+  typed, accepts only SIDs a previous listing reported, and refuses loaded profiles on the server AND again on
+  the device; on Linux the home directory is re-derived from the uid and the run refuses when more than one
+  directory belongs to that uid (no path ever comes from the browser). The device additionally refuses, IN THE
+  SCRIPT, to disable/delete/rename its last enabled administrator and to touch the built-in administrator
+  (RID 500 / uid 0) in any way except setting its password - a stale server-side view cannot lock a fleet out.
+  The fleet password run resolves the built-in account ON each device, so a renamed built-in admin is still hit
+  and a wrong same-named account is not.
+- **Passwords are secrets of a new kind here.** Typed twice into masked fields and compared SERVER-side, 8-120
+  characters, embedded base64 in the one-shot script, and never stored, never logged (the log records op kinds,
+  counts and the actor), never returned in any answer, cleared from the panel inputs afterwards. The engine
+  writes **no transcript on the device** - every other engine does - because the transcript would contain the
+  script and therefore the password. On Linux the password reaches `chpasswd` through stdin, never an argument.
+- **Data-only operations, like the license rules:** the browser sends operation objects, never command text;
+  `luSanitizeOp` enforces a platform-specific account-name charset (Windows `A-Za-z0-9._ -`, Linux the useradd
+  charset), a SID format for profiles (nothing path-like), capped lengths, and an op whitelist; one unusable op
+  refuses the whole list rather than applying half of it.
+- **Honest limits, stated in the panel:** a profile whose SID has no LOCAL account is reported as "no local
+  account", which on a domain-joined machine is usually a DOMAIN profile and not garbage; on Linux enable/disable
+  is the password lock (`usermod -L/-U`), a nologin shell is reported as-is and not treated as disabled, and a
+  rename does not move the home directory.
+- Wiring: `luPending` joins the one-runcommands-session-per-agent rule in every pump (winget, OS, deploy) and
+  every dispatch (license, reset, troubleshoot, restart, and the new one); the collector routes `invscanner-lu-`
+  runcommands and console-channel answers; the poller stops when the view is left (v5.4.2 rule).
+- Tests: +1 step / +34 assertions (822 PASS + 4 SKIP / 106 steps on Windows without a POSIX shell): the name/op/
+  password validation matrix incl. the SID formats and the whole-list refusal, the Windows list script is
+  read-only and resolves the admin group by SID, the apply script mutates but never reboots and writes no
+  transcript and carries the password only base64, the lockout-guard strings are present, both scripts pass the
+  PowerShell parser and one-statement-per-line, the Linux scripts pass `sh -n` (SKIP without a POSIX shell, run
+  in CI), a dispatched list is consumed + stored + reloadable with admin/orphan/loaded flags intact, lu_status
+  counts users/admins/profiles/orphans and lists only Windows+Linux devices, lu_get answers without device
+  traffic, the four mutation guards (password mismatch, short password, setpw without password, op outside the
+  whitelist), the log contains no password, mutual exclusion both ways, the three profile-deletion gates and a
+  successful two-profile dispatch, and the fleet run reporting offline + unsupported as skipped. +3 render
+  assertions in test-views (77 PASS) for the new panel, its nav entry and the help registry; the panel inventory
+  fixture was regenerated in the same commit (234 ids, 65 help texts, 12 panels).
+- Docs: README gains the Local users paragraph and the password/profile bullets under Privacy & security;
+  SECURITY.md documents the whole threat model (injection, password handling, lockout, data loss, scope);
+  AGENTS.md the module row, the six route contracts, the nav entry and this history.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.6.1 -> 5.7.0.

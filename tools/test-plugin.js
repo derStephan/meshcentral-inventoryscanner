@@ -4648,6 +4648,194 @@ steps.push(function (next) {
     });
 });
 
+// ---- v5.7.0 (issue #11): local users & profiles - read-only listing, gated mutations, no password anywhere ----
+steps.push(function (next) {
+    // validation: names, ops and passwords are checked server-side before a device sees anything
+    check('v5.7.0 lu names: the charset is platform-specific and narrow (the name travels into a generated script)',
+        obj.luValidName('svc-backup', 'windows') === true && obj.luValidName('Maria Muster', 'windows') === true &&
+        obj.luValidName('bad;name', 'windows') === false && obj.luValidName('bad`name', 'windows') === false &&
+        obj.luValidName('bad$name', 'windows') === false && obj.luValidName('', 'windows') === false &&
+        obj.luValidName(new Array(40).join('a'), 'windows') === false &&
+        obj.luValidName('svc-backup', 'linux') === true && obj.luValidName('_backup2', 'linux') === true &&
+        obj.luValidName('Maria Muster', 'linux') === false && obj.luValidName('9lives', 'linux') === false &&
+        obj.luValidName('bad;name', 'linux') === false, ['svc-backup', 'bad;name', '9lives'].map(function (n) { return n + ':' + obj.luValidName(n, 'linux'); }));
+    check('v5.7.0 lu ops: the whitelist is add/setpw/enable/disable/rename/delete/deleteprofile - anything else is refused',
+        obj.luSanitizeOp({ op: 'setpw', name: 'bob' }, 'windows') != null &&
+        obj.luSanitizeOp({ op: 'run', name: 'bob', cmd: 'calc' }, 'windows') === null &&
+        obj.luSanitizeOp({ op: 'setpw', name: 'bo;b' }, 'windows') === null &&
+        obj.luSanitizeOp({ op: 'rename', name: 'bob', newName: 'bob' }, 'windows') === null &&
+        obj.luSanitizeOp({ op: 'rename', name: 'bob', newName: 'bobby' }, 'windows') != null &&
+        obj.luSanitizeOp({ op: 'deleteprofile', sid: 'S-1-5-21-1-2-3-1001' }, 'windows') != null &&
+        obj.luSanitizeOp({ op: 'deleteprofile', sid: 'lu-linux-uid-1500' }, 'linux') != null &&
+        obj.luSanitizeOp({ op: 'deleteprofile', sid: 'C:\\Users\\x' }, 'windows') === null &&
+        obj.luSanitizeOp({ op: 'deleteprofile', sid: '../../../etc' }, 'linux') === null,
+        [obj.luSanitizeOp({ op: 'run', name: 'x', cmd: 'calc' }, 'windows'), obj.luSanitizeOp({ op: 'deleteprofile', sid: 'C:\\x' }, 'windows')]);
+    check('v5.7.0 lu ops: a setpw op keeps builtinTarget (the device resolves RID 500 / uid 0 itself) and drops everything else',
+        obj.luSanitizeOp({ op: 'setpw', name: 'Administrator', builtinTarget: true, extra: 'x' }, 'windows').builtinTarget === true &&
+        obj.luSanitizeOp({ op: 'setpw', name: 'Administrator', extra: 'x' }, 'windows').extra === undefined,
+        obj.luSanitizeOp({ op: 'setpw', name: 'Administrator', builtinTarget: true }, 'windows'));
+    check('v5.7.0 lu ops: one bad op refuses the WHOLE list, and the list is capped',
+        obj.luSanitizeOps([{ op: 'enable', name: 'a' }, { op: 'enable', name: 'b;c' }], 'windows') === null &&
+        obj.luSanitizeOps([], 'windows') === null &&
+        obj.luSanitizeOps(new Array(obj.LU_MAX_OPS + 2).join(',').split(',').map(function () { return { op: 'enable', name: 'a' }; }), 'windows') === null &&
+        obj.luSanitizeOps([{ op: 'enable', name: 'a' }], 'windows').length === 1);
+    check('v5.7.0 lu password: 8..120 characters, nothing else',
+        obj.luValidPassword('Abcd-1234') === true && obj.luValidPassword('short') === false &&
+        obj.luValidPassword('') === false && obj.luValidPassword(new Array(130).join('a')) === false && obj.luValidPassword(null) === false);
+
+    // script shapes: the list is read-only, the apply mutates but never reboots and never transcripts
+    var luList = obj.luBuildWinListScript();
+    var luApply = obj.luBuildWinApplyScript([{ op: 'setpw', name: 'Administrator', builtinTarget: true }, { op: 'disable', name: 'old' }], 'Abcd-1234');
+    check('v5.7.0 lu win list: read-only (no account/profile mutation cmdlet), admin group resolved by SID, marker present',
+        luList.indexOf('Set-LocalUser') < 0 && luList.indexOf('New-LocalUser') < 0 && luList.indexOf('Remove-LocalUser') < 0 &&
+        luList.indexOf('Remove-Item') < 0 && luList.indexOf('Invoke-CimMethod') < 0 &&
+        luList.indexOf(obj.LU_ADMINS_GROUP_SID) >= 0 && luList.indexOf('Win32_UserProfile') >= 0 && luList.indexOf(obj.LU_MARKER) >= 0);
+    check('v5.7.0 lu win apply: mutates accounts but NEVER reboots and writes NO transcript (a transcript would contain the password)',
+        luApply.indexOf('Set-LocalUser') >= 0 && luApply.indexOf('Start-Transcript') < 0 &&
+        !/Restart-Computer|shutdown \/r|shutdown -r/i.test(luApply) && luApply.indexOf(obj.LU_MARKER) >= 0);
+    check('v5.7.0 lu win apply: the device-side lockout guards are in the script (last enabled admin, built-in account)',
+        luApply.indexOf('last enabled administrator on the device') >= 0 && luApply.indexOf('built-in administrator account is never disabled') >= 0 &&
+        luApply.indexOf('built-in administrator account is never deleted') >= 0 && luApply.indexOf('built-in administrator account is never renamed') >= 0 &&
+        luApply.indexOf('profile is in use by a logged-on session') >= 0 && luApply.indexOf('system profiles are never deleted') >= 0);
+    check('v5.7.0 lu win apply: the password travels base64-embedded, never as a literal in the script body',
+        luApply.indexOf('FromBase64String') >= 0 && luApply.indexOf('Abcd-1234') < 0 && luApply.indexOf('ConvertTo-SecureString') >= 0);
+    var luOpeners = function (s) { return s.split(String.fromCharCode(10)).filter(function (l) { return /[({]\s*$/.test(l); }).length; };
+    check('v5.7.0 lu scripts: one statement per line (the cmd transport limit applies to the wrapped line)',
+        luOpeners(luList) === 0 && luOpeners(luApply) === 0, [luOpeners(luList), luOpeners(luApply)]);
+    var luDir = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-lups-'));
+    fs.writeFileSync(path.join(luDir, 'list.ps1'), luList);
+    fs.writeFileSync(path.join(luDir, 'apply.ps1'), luApply);
+    var psL = runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + path.join(luDir, 'list.ps1') + "',[ref]$t,[ref]$e);$e.Count"]);
+    var psA = runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + path.join(luDir, 'apply.ps1') + "',[ref]$t,[ref]$e);$e.Count"]);
+    if (psL == null || psA == null) { console.log('SKIP v5.7.0 lu scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v5.7.0 lu scripts: the PowerShell parser reports no errors for list and apply',
+            !psL.failed && psL.text.trim() === '0' && !psA.failed && psA.text.trim() === '0', [psL.text, psA.text]);
+    }
+    var linList = obj.luBuildLinuxListScript();
+    var linApply = obj.luBuildLinuxApplyScript([{ op: 'setpw', name: 'root', builtinTarget: true }, { op: 'deleteprofile', sid: 'lu-linux-uid-1500' }], 'Abcd-1234');
+    check('v5.7.0 lu linux: chpasswd via stdin (never an argument), no /tmp scratch file, no transcript, marker present',
+        linApply.indexOf('| chpasswd') >= 0 && linApply.indexOf('/tmp/.invlu') < 0 && linApply.indexOf('Start-Transcript') < 0 &&
+        linApply.indexOf(obj.LU_MARKER) >= 0 && linList.indexOf(obj.LU_MARKER) >= 0 &&
+        linApply.indexOf('refusing to guess') >= 0 && linApply.indexOf('Abcd-1234') < 0);
+    fs.writeFileSync(path.join(luDir, 'list.sh'), linList);
+    fs.writeFileSync(path.join(luDir, 'apply.sh'), linApply);
+    var shList = (function () {
+        try { require('child_process').execFileSync('sh', ['-n', path.join(luDir, 'list.sh')], { encoding: 'utf8', timeout: 30000 }); return { ok: true }; }
+        catch (e) { if (e && e.code === 'ENOENT') { return null; } return { ok: false, msg: String(e.message || e).substring(0, 200) }; }
+    })();
+    var shApply = (function () {
+        try { require('child_process').execFileSync('sh', ['-n', path.join(luDir, 'apply.sh')], { encoding: 'utf8', timeout: 30000 }); return { ok: true }; }
+        catch (e) { if (e && e.code === 'ENOENT') { return null; } return { ok: false, msg: String(e.message || e).substring(0, 200) }; }
+    })();
+    if (shList == null || shApply == null) { console.log('SKIP v5.7.0 lu linux scripts: sh -n (no POSIX shell available)'); }
+    else {
+        check('v5.7.0 lu linux scripts: sh -n accepts the list and the apply script', shList.ok === true && shApply.ok === true, [shList.msg, shApply.msg]);
+    }
+
+    // dispatch + answer + storage, with a realistic listing
+    var dpU = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-lu-'));
+    var uNodes = [
+        { _id: 'node//u1', meshid: 'mesh//grp1', rname: 'uh1', name: 'UserWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//u2', meshid: 'mesh//grp1', rname: 'uh2', name: 'UserLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//u3', meshid: 'mesh//grp1', rname: 'uh3', name: 'UserOff', osdesc: 'Microsoft Windows 10' },
+        { _id: 'node//u4', meshid: 'mesh//grp1', rname: 'uh4', name: 'UserMac', osdesc: 'macOS 15' }
+    ];
+    var dbU = { GetAllType: function (t, cb) { cb(null, t === 'node' ? uNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, uNodes.filter(function (n) { return n._id === id; })); } };
+    var sentU = [];
+    var agentsU = { 'node//u1': { send: function (m) { sentU.push(JSON.parse(m)); } }, 'node//u2': { send: function (m) { sentU.push(JSON.parse(m)); } } };
+    var oU2 = factory({ parent: { db: dbU, datapath: dpU, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsU }, DispatchEvent: function () { } } });
+    oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_list', nodeId: 'node//u4' } }, mockRes(function (mac) {
+        check('v5.7.0 lu_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_list', nodeId: 'node//u3' } }, mockRes(function (off) {
+            check('v5.7.0 lu_list: an offline device is refused', !!off.error && /offline/i.test(off.error), off);
+            sentU.length = 0;
+            oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_list', nodeId: 'node//u1' } }, mockRes(function (d1) {
+                check('v5.7.0 lu_list: dispatches the read-only list on an invscanner-lu- session (Windows type 1)',
+                    d1.started === true && sentU.length === 1 && sentU[0].type === 1 && String(sentU[0].sessionid).indexOf('invscanner-lu-') === 0, sentU[0]);
+                var listAnswer = '{"users":[{"name":"Administrator","sid":"S-1-5-21-1-2-3-500","enabled":true,"admin":true,"builtin":true,"fullName":"","description":"built-in","lastLogon":"2026-11-20 08:00","pwLastSet":"2026-02-19 06:50","pwExpires":"","mayChange":true,"profilePath":"","profileLast":""},' +
+                    '{"name":"old","sid":"S-1-5-21-1-2-3-1114","enabled":true,"admin":false,"builtin":false,"fullName":"Old Account","description":"","lastLogon":"2024-01-02 09:00","pwLastSet":"2024-01-02 09:00","pwExpires":"","mayChange":true,"profilePath":"C:\\\\Users\\\\old","profileLast":"2024-01-02 09:00"}],' +
+                    '"profiles":[{"sid":"S-1-5-21-1-2-3-1114","name":"old","path":"C:\\\\Users\\\\old","loaded":false,"last":"2024-01-02 09:00","dirMtime":"2024-01-02 09:00","orphan":false},' +
+                    '{"sid":"S-1-5-21-1-2-3-1150","name":"","path":"C:\\\\Users\\\\gone","loaded":false,"last":"","dirMtime":"2023-05-05 10:00","orphan":true},' +
+                    '{"sid":"S-1-5-21-1-2-3-1118","name":"live","path":"C:\\\\Users\\\\live","loaded":true,"last":"2026-11-30 07:21","dirMtime":"2026-11-05 09:38","orphan":true}],"results":[],"error":""}';
+                var consumed = oU2.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentU[0].sessionid, result: 'x' + oU2.LU_MARKER + listAnswer + String.fromCharCode(10) }, '', 'node//u1');
+                var rec = oU2.luResults['u1'];
+                check('v5.7.0 lu answer: consumed, stored per node, users/profiles capped and typed, admin flag kept, session released',
+                    consumed === true && rec && rec.users.length === 2 && rec.users[0].admin === true && rec.users[0].builtin === true &&
+                    rec.profiles.length === 3 && rec.profiles[2].loaded === true && rec.profiles[1].orphan === true &&
+                    oU2.luPending['node//u1'] == null && fs.existsSync(oU2.luResultsPath), rec && rec.users && rec.users[0]);
+                check('v5.7.0 lu answer: the state file is persisted and reloadable',
+                    (function () { oU2.luSaveResults(); var o2 = factory({ parent: { db: dbU, datapath: dpU, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } }); o2.luLoadResults(); return o2.luResults['u1'] && o2.luResults['u1'].users.length === 2; })());
+                oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_status' } }, mockRes(function (st) {
+                    var w = (st.devices || []).filter(function (x) { return x.id === 'node//u1'; })[0] || {};
+                    var l = (st.devices || []).filter(function (x) { return x.id === 'node//u2'; })[0] || {};
+                    check('v5.7.0 lu_status: only Windows/Linux devices, with counts incl. enabled admins and orphan profiles',
+                        st.devices.length === 3 && w.last && w.last.users === 2 && w.last.admins === 1 && w.last.profiles === 3 && w.last.orphans === 2 && l.platform === 'linux', st.devices && st.devices.length);
+                    oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_get', nodeId: 'node//u1' } }, mockRes(function (g) {
+                        check('v5.7.0 lu_get: answers the STORED listing without touching the device', g.data && g.data.users.length === 2 && sentU.length === 1, g.data && g.data.users && g.data.users.length);
+                        // mutations: the guards first
+                        oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'setpw', name: 'Administrator' }]), password: 'Abcd-1234', password2: 'other' } }, mockRes(function (mm) {
+                            check('v5.7.0 lu_apply: mismatching password fields are refused server-side', !!mm.error && /do not match/.test(mm.error), mm);
+                            oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'setpw', name: 'Administrator' }]), password: 'short', password2: 'short' } }, mockRes(function (sp) {
+                                check('v5.7.0 lu_apply: a too-short password is refused', !!sp.error && /8 to 120/.test(sp.error), sp);
+                                oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'setpw', name: 'Administrator' }]), password: '', password2: '' } }, mockRes(function (np) {
+                                    check('v5.7.0 lu_apply: setpw without a password is refused', !!np.error && /need a new password/.test(np.error), np);
+                                    oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'shell', name: 'Administrator', cmd: 'calc' }]), password: 'Abcd-1234', password2: 'Abcd-1234' } }, mockRes(function (bo) {
+                                        check('v5.7.0 lu_apply: an op outside the whitelist is refused (no command text can reach a device)', !!bo.error && /Operations must be/.test(bo.error), bo);
+                                        sentU.length = 0;
+                                        oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'setpw', name: 'Administrator', builtinTarget: true }, { op: 'disable', name: 'old' }]), password: 'Abcd-1234', password2: 'Abcd-1234' } }, mockRes(function (ap) {
+                                            var blob = ap.started ? require('zlib').gunzipSync(Buffer.from(String(sentU[0].cmds).match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/)[1], 'base64')).toString('utf8') : '';
+                                            var inner = blob.indexOf('FromBase64String') >= 0 ? Buffer.from(blob.match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/)[1], 'base64').toString('utf8') : '';
+                                            check('v5.7.0 lu_apply: dispatches with the ops base64-embedded (builtinTarget survives) and the password NOT in the outer script text',
+                                                ap.started === true && sentU.length === 1 && inner.indexOf('"builtinTarget":true') >= 0 && inner.indexOf('Abcd-1234') >= 0 && blob.indexOf('Abcd-1234') < 0, ap);
+                                            var logTxt = fs.readFileSync(oU2.luLogPath, 'utf8');
+                                            check('v5.7.0 lu log: records the op kinds and the actor, NEVER the password',
+                                                logTxt.indexOf('Abcd-1234') < 0 && /apply \(setpw,disable\) dispatched by/.test(logTxt), logTxt.split('\n').slice(-2));
+                                            // close the apply session before the next dispatch (one runcommands session per agent)
+                                            oU2.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentU[0].sessionid, result: 'x' + oU2.LU_MARKER + '{"users":[],"profiles":[],"results":[{"op":"setpw","target":"Administrator","ok":true,"error":""},{"op":"disable","target":"old","ok":true,"error":""}],"error":""}' + String.fromCharCode(10) }, '', 'node//u1');
+                                            // mutual exclusion both ways
+                                            oU2.licPending['node//u1'] = { nodeid: 'node//u1' };
+                                            oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'enable', name: 'old' }]), password: '', password2: '' } }, mockRes(function (bx) {
+                                                check('v5.7.0 lu wiring: a device holding a license session refuses a user run (one runcommands session per agent)', !!bx.error && /running/i.test(bx.error), bx);
+                                                delete oU2.licPending['node//u1'];
+                                                oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_delprofiles', nodeId: 'node//u1', sids: 'S-1-5-21-1-2-3-1114', confirm: 'WrongName' } }, mockRes(function (cf) {
+                                                    check('v5.7.0 lu_delprofiles: a wrong typed device name refuses the deletion', !!cf.error && /Type the device name/.test(cf.error), cf);
+                                                    oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_delprofiles', nodeId: 'node//u1', sids: 'S-1-5-21-1-2-3-9999', confirm: 'UserWin' } }, mockRes(function (uk) {
+                                                        check('v5.7.0 lu_delprofiles: a SID that is not in the stored listing is refused (refresh first)', !!uk.error && /not in the last listing/.test(uk.error), uk);
+                                                        oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_delprofiles', nodeId: 'node//u1', sids: 'S-1-5-21-1-2-3-1118', confirm: 'UserWin' } }, mockRes(function (ld) {
+                                                            check('v5.7.0 lu_delprofiles: a profile of a logged-on session is refused before anything is dispatched', !!ld.error && /in use by a logged-on session/.test(ld.error), ld);
+                                                            sentU.length = 0;
+                                                            oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_delprofiles', nodeId: 'node//u1', sids: 'S-1-5-21-1-2-3-1114,S-1-5-21-1-2-3-1150', confirm: 'UserWin' } }, mockRes(function (ok2) {
+                                                                check('v5.7.0 lu_delprofiles: typed name + listed SIDs dispatch one deleteprofile op each',
+                                                                    ok2.started === true && ok2.profiles === 2 && sentU.length === 1, ok2);
+                                                                // close that session before the next dispatch (one runcommands session per agent)
+                                                                oU2.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentU[0].sessionid, result: 'x' + oU2.LU_MARKER + '{"users":[],"profiles":[],"results":[{"op":"deleteprofile","target":"S-1-5-21-1-2-3-1114","ok":true,"error":""},{"op":"deleteprofile","target":"S-1-5-21-1-2-3-1150","ok":true,"error":""}],"error":""}' + String.fromCharCode(10) }, '', 'node//u1');
+                                                                oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_setpw', nodeIds: 'node//u1,node//u3,node//u4', target: 'builtin', password: 'Abcd-1234', password2: 'Abcd-1234' } }, mockRes(function (fw) {
+                                                                    check('v5.7.0 lu_setpw: starts on the online supported device and reports offline + unsupported as skipped',
+                                                                        fw.started === 1 && fw.devices === 3 && (fw.skipped || []).length === 2 &&
+                                                                        (fw.skipped || []).some(function (s) { return s.why === 'offline'; }) && (fw.skipped || []).some(function (s) { return s.why === 'unsupported platform'; }), fw);
+                                                                    oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'users' } }, mockRes(function (lg) {
+                                                                        check('v5.7.0 get_log users: the local-users log is reachable through the whitelist', Array.isArray(lg.lines) && lg.file === 'plugins/inventoryscanner/local-users.log', lg);
+                                                                        next();
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

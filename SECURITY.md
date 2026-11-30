@@ -196,6 +196,28 @@ Please report security vulnerabilities by opening an issue.
   your fleet, and is sanitized (`obj.sanitizeLicenseType`: 80 characters, `[A-Za-z0-9.+()\- ]` only) before it reaches
   a CSV cell or an HTML attribute, because it is rendered into both.
 
+  **Local users and profiles (v5.7.0, issue #11)** is the first engine that mutates accounts and deletes data, so
+  its threat model is spelled out. (a) *No command injection:* the browser sends only operation objects
+  (`add/setpw/enable/disable/rename/delete/deleteprofile`) whose fields are validated server-side
+  (`luSanitizeOp`: platform-specific name charset, SID format for profiles, capped lengths); the generated scripts
+  contain no caller-typed text beyond those quoted fields, and an unknown op or a name with shell metacharacters is
+  refused before a device is contacted. (b) *Passwords:* typed twice into masked fields and compared on the server;
+  embedded base64 in the one-shot script; never written to `local-users.json`, never logged (the log records op
+  kinds, counts and the actor), never returned in any answer, and cleared from the panel inputs after the request.
+  This engine writes **no device transcript** - unlike every other engine - because the transcript file would
+  contain the script and therefore the password; diagnostics come from the per-op result objects instead.
+  (c) *Lockout:* the device refuses, in the script itself, to disable/delete/rename its last enabled administrator
+  and to disable/delete/rename the built-in administrator (RID 500 / uid 0; only its password can be set), so a
+  mis-click cannot lock a fleet out even if the server-side view of the device were stale. The fleet password run
+  resolves the built-in account ON each device, so it cannot hit a wrong same-named account. (d) *Data loss:*
+  profile deletion is per device only (no batch, no schedule), needs the device name typed, accepts only SIDs a
+  previous listing reported, and refuses loaded/special profiles on the server AND again on the device; on Linux it
+  additionally refuses when more than one home directory belongs to the uid. The listing marks profiles without a
+  LOCAL account as such, because on a domain member that is usually a domain profile, not garbage. (e) *Scope:*
+  Windows and Linux only, online devices only, one runcommands session per agent (every other engine's pump and
+  dispatch skips a node with an `luPending` entry and vice versa), and the usual admin gate plus request header on
+  all six routes.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license and asset schedules 0-8760 h,

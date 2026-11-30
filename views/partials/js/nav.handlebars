@@ -10,7 +10,7 @@
 
         var navTree = {
             devices: {
-                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'reset', label: 'PC reset', help: 'nav.reset' } ],
+                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'users', label: 'Local users', help: 'nav.users' }, { key: 'reset', label: 'PC reset', help: 'nav.reset' } ],
                 links: [ { href: base + '&action=deviceReport', label: 'Device report', help: 'nav.devreport' } ]
             },
             software: {
@@ -33,6 +33,7 @@
         var subTitles = {
             devicelist: 'Devices', softwarelist: 'Installed Software (all devices)',
             updates: 'Software Updates (winget)', reset: 'Reset a Windows PC',
+            users: 'Local Users & Profiles',
             deploy: 'Deploy Software', license: 'Software License Keys',
             assessment: 'Vulnerability Assessment',
             cpe: 'CPE Mapping Table', nvd: 'NVD Database',
@@ -42,6 +43,7 @@
             devicelist: function () { loadDeviceList(); }, softwarelist: function () { loadSwFleet(); },
             updates: function () { loadWgTab(); },
             deploy: function () { loadSwTab(); }, reset: function () { loadDrStatus(); },
+            users: function () { loadUsersSection(); },
             license: function () { loadLicenseSection(); }, asset: function () { loadAssetSection(); },
             cpe: function () { loadCpeTable(); }, nvd: function () { loadNvdLog(); }
         };
@@ -60,6 +62,7 @@
             if (typeof licPollTimer !== 'undefined' && licPollTimer != null) { clearTimeout(licPollTimer); licPollTimer = null; }
             if (typeof drPollTimer !== 'undefined' && drPollTimer != null) { clearTimeout(drPollTimer); drPollTimer = null; }
             if (typeof swPollTimer !== 'undefined' && swPollTimer != null) { clearTimeout(swPollTimer); swPollTimer = null; }
+            if (typeof luPollTimer !== 'undefined' && luPollTimer != null) { clearTimeout(luPollTimer); luPollTimer = null; }
             asPollGen++;
         }
 

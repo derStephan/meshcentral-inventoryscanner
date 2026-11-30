@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 5.6.1
+ * @version 5.7.0
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -112,7 +112,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
  */
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
-    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'fleetindex', 'assetmgmt',
+    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'fleetindex', 'assetmgmt',
     'swstore', 'swdeploy', 'swdeploy-handlers',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
@@ -229,6 +229,10 @@ module.exports.inventoryscanner = function (parent) {
     obj.customLicensePath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'license-custom.json');
     /** @type {string} license collection audit log (the values themselves go to data/<node>/license.json). */
     obj.licenseLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'license-collection.log');
+    /** @type {string} last local-users listing/run per device (state file, lib/localusers.js, v5.7.0). */
+    obj.luResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'local-users.json');
+    /** @type {string} local-users audit log - outcomes only, NEVER a password (rotated at ~5 MB). */
+    obj.luLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'local-users.log');
     /** @type {string} last asset-management push per device (state file, lib/assetmgmt.js, v5.0.0). */
     obj.asResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'asset-sync.json');
     /** @type {string} asset-management push log - status only, never a payload or a secret (rotated ~5 MB). */

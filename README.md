@@ -32,6 +32,9 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
   for machines whose update service is stuck.
 * **Restart and PC reset** - restart a device with a message to its user, or reset a Windows PC to factory state.
   Both are per device, both need the device name typed to confirm, and neither ever happens automatically.
+* **Local users** - list the local accounts of a device (administrators highlighted), add/change/disable/delete
+  them, set one administrator password across many devices, and delete old user profiles permanently. Manual
+  only, never scheduled, and the device refuses to lock itself out.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -118,6 +121,19 @@ reported Windows or Linux OS - the upgrade buttons only on devices that are prov
 files. A read-only **Check** must pass first (tool present, build new enough, recovery environment enabled,
 BitLocker state; it also reports whether the device runs on battery), you must type the device name, and "Remove
 everything" is blocked while BitLocker is on until you confirm that the recovery key is available.
+
+**Local users** (Windows and Linux) - read the local accounts of one device with the **administrators
+highlighted**, then add, change, enable/disable, rename or delete them; set **one administrator password on many
+devices at once**; and remove old user profiles from the disk permanently. Listing is read-only and separate from
+changing anything. This is the one engine that deletes data, so it is gated like the reset: nothing runs
+automatically (no switch, no schedule), profile deletion needs the device name typed and only accepts profiles a
+previous listing reported, profiles of logged-on sessions are refused here and again on the device, and a device
+refuses to disable, delete or rename its **last enabled administrator** - the built-in administrator (RID 500 /
+uid 0) can only ever get a new password, never be disabled, renamed or deleted. Passwords are typed twice,
+compared on the server, travel base64 in the one-shot script and are never stored, logged or shown again; this
+engine writes no transcript file on the device for exactly that reason. Two honest limits: a profile whose SID has
+no *local* account may belong to a **domain** user (look twice before deleting), and on Linux enable/disable is the
+password lock while a rename does not move the home directory.
 
 **Device report** - the printable device inventory: host names, operating system and its support state, program and
 finding counts, one page per location.
@@ -319,6 +335,13 @@ as `unknown`: omitting is allowed, guessing is not.
   `OA3xOriginalProductKey`, no `slmgr` call. What the panel and the *Details* views show about a Microsoft license is
   metadata (edition, key channel, activation state), and the partial key is dropped server-side before that answer is
   built. The curated `License Type` is public product information and contains nothing from your devices.
+* **Local-user passwords are never stored.** They are typed twice into masked fields, compared on the server,
+  embedded base64 in the one-shot device script and forgotten when the request ends: not in
+  `local-users.json`, not in the log (it records operation kinds and outcomes only), not in any answer. The
+  local-users engine is the one engine that writes **no transcript** on the device, because a transcript would
+  contain the script and therefore the password. Account and profile mutations are data-only operations
+  validated server-side - the browser cannot send command text - and the device re-checks its own lockout
+  guards before applying anything.
 * Admin-only everywhere: every endpoint re-checks your site-administrator rights server-side, and every changing
   request - including a live *Scan & Review* - must come from the plugin's own page (a cross-site request is refused).
 * Deployed packages are verified by SHA-256 on the device before they run, and the verified bytes are the executed
