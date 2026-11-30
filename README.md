@@ -137,10 +137,12 @@ everything" is blocked while BitLocker is on until you confirm that the recovery
 **Local accounts and profiles** (Windows and Linux, issue #11) - list the local accounts of a device with the
 **administrators highlighted**, then add, change, enable/disable, rename or delete them, set **one administrator
 password on many devices at once**, and remove old user profiles from the disk permanently. All of it happens in the
-**Device list**: the *Users* column shows what the last listing stored, **Details** has the buttons for one device and
-the ticked rows are the batch. There is no separate page (v5.8.2 - it had become nothing but prose and a log) and no
+**Device list**: the *Users* column shows what the last listing stored (its header carries the fleet total - accounts
+in the store, and in red the profiles whose account is gone), **Details** has the buttons for one device and the
+ticked rows are the batch. There is no separate page (v5.8.2 - it had become nothing but prose and a log) and no
 device picker; the explanations sit in the hover help of the buttons they belong to. Listing is read-only and separate
-from changing anything. This is the one engine that deletes data, so it is gated like the reset: nothing runs
+from changing anything.
+ This is the one engine that deletes data, so it is gated like the reset: nothing runs
 automatically (no switch, no schedule), profile deletion needs the device name typed and only accepts profiles a
 previous listing reported, profiles of logged-on sessions are refused here and again on the device, and a device
 refuses to disable, delete or rename its **last enabled administrator** - the built-in administrator (RID 500 /

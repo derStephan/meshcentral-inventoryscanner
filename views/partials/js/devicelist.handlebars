@@ -239,6 +239,16 @@
             if (html === '') { html = '<tr><td colspan="13" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
+            // v5.8.2: the fleet aggregate the Local users page used to show lives in the two column headers now
+            // (over ALL devices, never only the filtered ones - it describes the store, not the current view).
+            var tu = 0, ta = 0, to = 0, lu = 0, te = 0, terr = 0, le = 0;
+            for (var qi = 0; qi < dlApp.devices.length; qi++) {
+                var x = dlApp.devices[qi];
+                if (x.users != null) { lu++; tu += x.users || 0; ta += x.usersAdmin || 0; to += x.usersOrphan || 0; }
+                if (x.events != null) { le++; te += x.events || 0; terr += x.eventsErr || 0; }
+            }
+            var ut = $('dlUsersTotal'); if (ut) { ut.innerHTML = lu ? ('<span title="' + ta + ' of them administrator(s)">&Sigma; ' + tu + '</span>' + (to ? ' <b style="color:#a33">' + to + '</b>' : '')) : ''; }
+            var et = $('dlEventsTotal'); if (et) { et.innerHTML = le ? ('<span title="' + le + ' device(s) with a stored collection">&Sigma; ' + te + '</span>' + (terr ? ' <b style="color:#a33">' + terr + '</b>' : '')) : ''; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
             for (var h = 0; h < heads.length; h++) {
                 var k = heads[h].getAttribute('data-dlkey');

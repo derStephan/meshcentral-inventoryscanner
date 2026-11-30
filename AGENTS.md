@@ -2460,16 +2460,20 @@ logs settings belong to Settings, and Device Details is a dialog instead of an e
 - **Nothing was dropped:** an audit against v5.8.1 compared the sets the panel actually uses - 64 distinct POST routes,
   every `data-op` batch operation and every row/cell action are identical (only `lu.refresh` disappeared, because its
   button did), every `$(id)`/`getElementById` reference in the JS resolves to a static or self-created element, and the
-  fixture diff shows 236 ids (7 removed, 8 new) over 12 panels.
+  fixture diff shows 238 ids (7 removed, 10 new) over 12 panels. The one thing the audit initially found LOST was
+  the fleet aggregate the page used to print (total accounts / administrators / profiles / profiles without an
+  account, summed over the whole store) - it now sits in the Users and Events column headers (dlUsersTotal /
+  dlEventsTotal, summed over ALL devices and never the filtered view), because a summary that quietly disappears
+  is worse than a moved button.
 - tools/check.js: the HELP-key guard now also collects the navigation tree's help: 'key' strings (112 keys
   checked instead of 95), because renderSubnav turns those into data-help at runtime and a dead one - the removed
   nav.users - was invisible before. Proven by breaking one key: check fails, restoring it makes it green.
-- Tests: +10 render assertions in tools/test-views.js (94 PASS) for the column order, the gone page (no nav entry, no
+- Tests: +10 render assertions in tools/test-views.js (95 PASS) for the column order, the gone page (no nav entry, no
   loader, no poll timer), the still-reachable lu routes, the log under the table, the dialog handlers + Escape, the
   surviving cache and the `modalId` guard, the card markup without the detail row, the Settings fields without a second
   Save button, the empty-store notice and the moved safety disclosures; the two rowOf/picker assertions were reworded for
   the new structure. test-plugin unchanged (869 PASS + 5 SKIP / 108 steps) - no route, handler, engine, agent script or
-  data file was touched. Panel inventory regenerated in the same commit (236 ids, 72 help texts, 5 links, 12 panels).
+  data file was touched. Panel inventory regenerated in the same commit (238 ids, 72 help texts, 5 links, 12 panels).
 - Docs: README (the Devices section now describes one page for the accounts engine, the dialog, the new column order and
   the Settings fields), SECURITY.md (the local-users scope paragraph names the device list), AGENTS.md (module row, two
   route rows, the nav list, the Details-dialog rule, the rowOf rule, two config-table rows, the device-selection rule
