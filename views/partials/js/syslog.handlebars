@@ -26,8 +26,9 @@
                         ' &middot; <b>' + listed + '</b> with a stored collection (' + evs + ' event(s), ' +
                         (errs ? ('<b style="color:#a33">' + errs + ' error(s)</b>') : '0 error(s)') + ')' +
                         (d.running ? ' &middot; <b>a run is in flight</b>' : '') +
-                        ' &middot; max ' + (d.maxCustomFiles || 12) + ' file(s) per device (below)';
+                        ' &middot; max ' + (d.maxCustomFiles || 12) + ' file(s) per device (Settings)';
                 }
+                syShowNotice(d, listed);
                 syRenderScope();
                 syPollIfBusy(d);
             }).catch(function (e) { showMsg('syMsg', 'Failed to load the stored events summary: ' + e.message, false); });
@@ -52,6 +53,29 @@
                 var ops = scope.options;
                 for (var oi = 0; oi < ops.length; oi++) { if (ops[oi].value === keep) { scope.value = keep; return; } }
                 scope.value = '';
+            }
+        }
+
+        /**
+         * @brief A clear notice when NOTHING is collected automatically (v5.8.2). The schedule and the file
+         *        cap moved to Settings, so this page has to say out loud that it looks at an empty or
+         *        on-demand-only store - an empty search result must never be read as "the fleet is clean".
+         */
+        function syShowNotice(d, listed) {
+            var box = $('syNotice');
+            if (!box) { return; }
+            var hrs = (d && d.intervalHours) ? d.intervalHours : 0;
+            if (hrs > 0) { box.style.display = 'none'; box.innerHTML = ''; return; }
+            var how = ' &middot; set an interval under <b>Settings &gt; General</b> (Collect logs &amp; events automatically every hours),'
+            if (!listed) {
+                box.style.display = 'block';
+                box.style.background = '#f8d7da'; box.style.borderLeft = '4px solid #dc3545'; box.style.color = '#721c24';
+                box.innerHTML = '<b>Nothing is collected.</b> The automatic schedule is off AND no device has stored events, so this search has no data at all - that is not the same as a clean fleet.' + how
+                    + ' or press <b>Collect from all online devices</b> / <b>Details &gt; Read logs &amp; events now</b> in the device list.';
+            } else {
+                box.style.display = 'block';
+                box.style.background = '#fff3cd'; box.style.borderLeft = '4px solid #ffc107'; box.style.color = '#664d00';
+                box.innerHTML = '<b>Automatic collection is off.</b> What is stored here came from on-demand reads only, so devices nobody opened are missing.' + how;
             }
         }
 
@@ -117,7 +141,6 @@
                 $('syCorrBody').innerHTML = html || '<tr><td colspan="6" style="color:#888">No stored event appears on more than one device (collect on several devices first).</td></tr>';
             }).catch(function (e) { showMsg('syMsg', 'Correlation failed: ' + e.message, false); });
         });
-        $('sySaveBtn').addEventListener('click', function () { doSaveSettings('syMsg'); });
         $('syLogBtn').addEventListener('click', function () {
             var box = $('syLog');
             if (box.style.display !== 'none') { box.style.display = 'none'; return; }

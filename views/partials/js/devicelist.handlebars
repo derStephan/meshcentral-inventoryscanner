@@ -1,14 +1,19 @@
-        // ---------- unified device list (v4.9.5, reworked by issue #9) ----------
+        // ---------- unified device list (v4.9.5, reworked by issue #9; Details dialog since v5.8.2) ----------
         //
         // One row per device, merged from data already stored on this server (os_status, wg_status, dr_status,
-        // lic_status and the read-only fleet index) - opening this view sends NO command to any device.
-        // The per-device buttons reuse the SAME functions as the engine views (wgRunOne, osDeviceUpdate,
+        // lic_status, lu_status, sy_status and the read-only fleet index) - opening this view sends NO command to
+        // any device. The per-device buttons reuse the SAME functions as the engine views (wgRunOne, osDeviceUpdate,
         // osDeviceUpgrade, wuDiag, wuDeviceRepair, rbNotify, rbRestart) so there is one definition of what an
         // action asks and does. Excluding a device goes through the atomic wg_toggle_exclude route: the old
         // wg_save_config path reads the whole form from the Updates-tab DOM and would have wiped the updater
         // settings when called from here before that tab was ever opened.
+        //
+        // Details is a MODAL (v5.8.2), not an expanded row: the answer of dev_details + lu_get + sy_get is a lot of
+        // text, and inside a 13-column row it read as one flat strip. The dialog lays it out as cards, is closed by
+        // Escape / the button / a click beside it, and keeps the v5.4.1 rule - the rendered HTML is cached per
+        // device for the lifetime of the open page, so a re-render or a status poll never refetches it.
 
-        var dlApp = { devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '', open: {}, details: {}, events: {} };
+        var dlApp = { devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '', modalId: '', details: {}, events: {} };
         var dlPollTimer = null;
 
         function dlSevBadge(n, sev) {
@@ -199,10 +204,24 @@
                     + '<td>' + esc(d.group) + '</td>'
                     + '<td>' + (d.online ? 'yes' : '<span style="color:#a33">offline</span>') + '</td>'
                     + '<td style="font-size:11px">' + esc(d.os || '') + '<div class="hint">' + pf + '</div></td>'
+                    // the four READ-ONLY summary columns sit left of the action columns (v5.8.2): what a device
+                    // looks like first, what can be done to it second
+                    + '<td>' + dlSevBadge(d.cve || 0, d.cveSev) + '</td>'
+                    + '<td>' + (d.license == null ? '<span style="color:#888">-</span>'
+                        : ((d.license + ' found') + ((d.licenseBad > 0) ? (' <b style="color:#a33" title="Microsoft licenses on this device whose activation state is not \'licensed\' - open Details for the edition, key channel and state.">' + d.licenseBad + ' not activated</b>') : ''))) + '</td>'
+                    + '<td style="font-size:11px" title="' + esc(d.usersLast ? ('listing from ' + fmtLocal(d.usersLast)) : 'never listed') + '">' + (d.luPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.users == null ? '<span style="color:#888">-</span>'
+                            : (d.users + ' <span class="hint">/ ' + (d.usersAdmin || 0) + ' adm</span>' + ((d.usersOrphan > 0) ? (' <b style="color:#a33" title="user profiles on the disk without a local account - see Details before deleting">' + d.usersOrphan + ' orphan</b>') : '')))) + '</td>'
+                    + '<td style="font-size:11px" title="' + esc(d.syTime ? ('collected ' + fmtLocal(d.syTime)) : 'never collected') + (d.syCustom ? (' - ' + d.syCustom + ' own log file(s)') : '') + '">' + (d.syPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.events == null ? '<span style="color:#888">-</span>'
+                            : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Details">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
                     + '<td style="font-size:11px">' + apps
                     + (win ? '<div class="cellacts" style="margin-top:4px"><button class="rowbtn" data-dlact="wgdry" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.dry">Dry run</button>'
                         + '<button class="rowbtn act" data-dlact="wgrun" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.run1">Update</button>'
-                        + '<button class="rowbtn" data-dlact="' + (d.excluded ? 'wgincl' : 'wgexcl') + '" data-id="' + esc(d.id) + '" data-help="' + (d.excluded ? 'wg.incl' : 'wg.excl') + '">' + (d.excluded ? 'Include' : 'Exclude') + '</button></div>' : '')
+                        + '<button class="rowbtn" data-dlact="' + (d.excluded ? 'wgincl' : 'wgexcl') + '" data-id="' + esc(d.id) + '" data-help="' + (d.excluded ? 'wg.incl' : 'wg.excl') + '">' + (d.excluded ? 'Include' : 'Exclude'
+                        ) + '</button></div>' : '')
                     + '</td>'
                     + '<td style="font-size:11px">' + oss
                     + '<div class="cellacts" style="margin-top:4px"><button class="rowbtn act" data-dlact="osupd" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.devupd">OS updates</button>'
@@ -214,21 +233,8 @@
                     + ((win || lin) ? '<button class="rowbtn" data-dlact="rbnotify" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.rbn">Notify user</button>'
                         + '<button class="rowbtn warn" data-dlact="rbreboot" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.rbr">Reboot</button>' : '<span style="color:#888">n/a</span>')
                     + '</div></td>'
-                    + '<td>' + dlSevBadge(d.cve || 0, d.cveSev) + '</td>'
-                    + '<td>' + (d.license == null ? '<span style="color:#888">-</span>'
-                        : ((d.license + ' found') + ((d.licenseBad > 0) ? (' <b style="color:#a33" title="Microsoft licenses on this device whose activation state is not \'licensed\' - open Details for the edition, key channel and state.">' + d.licenseBad + ' not activated</b>') : ''))) + '</td>'
-                    // v5.8.1: the two new summary columns (issue #11/#14 live in the device list, not in dropdowns)
-                    + '<td style="font-size:11px" title="' + esc(d.usersLast ? ('listing from ' + fmtLocal(d.usersLast)) : 'never listed') + '">' + (d.luPending
-                        ? '<span style="color:#06c">reading...</span>'
-                        : (d.users == null ? '<span style="color:#888">-</span>'
-                            : (d.users + ' <span class="hint">/ ' + (d.usersAdmin || 0) + ' adm</span>' + ((d.usersOrphan > 0) ? (' <b style="color:#a33" title="user profiles on the disk without a local account - see Details before deleting">' + d.usersOrphan + ' orphan</b>') : '')))) + '</td>'
-                    + '<td style="font-size:11px" title="' + esc(d.syTime ? ('collected ' + fmtLocal(d.syTime)) : 'never collected') + (d.syCustom ? (' - ' + d.syCustom + ' own log file(s)') : '') + '">' + (d.syPending
-                        ? '<span style="color:#06c">reading...</span>'
-                        : (d.events == null ? '<span style="color:#888">-</span>'
-                            : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Details">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
-                    + '<td><button class="rowbtn" data-dlact="details" data-id="' + esc(d.id) + '" data-help="dl.details">' + (dlApp.open[d.id] ? 'Hide' : 'Details') + '</button></td>'
+                    + '<td><button class="rowbtn" data-dlact="details" data-id="' + esc(d.id) + '" data-help="dl.details">Details</button></td>'
                     + '</tr>';
-                html += '<tr class="dldetail" style="display:' + (dlApp.open[d.id] ? 'table-row' : 'none') + '"><td colspan="13" style="background:#f6f8fb" id="dld-' + esc(d.id.replace(/[^A-Za-z0-9]/g, '')) + '"><span class="hint">Loading...</span></td></tr>';
             }
             if (html === '') { html = '<tr><td colspan="13" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
@@ -239,94 +245,157 @@
                 heads[h].classList.remove('sorted-asc', 'sorted-desc');
                 if (k === dlApp.sortKey) { heads[h].classList.add(dlApp.sortDir === 1 ? 'sorted-asc' : 'sorted-desc'); }
             }
-            // re-open the details that were open before the re-render - from the CACHE, not from the server.
-            // (Before v5.4.1 every re-render refetched them, so a polling refresh looked like a stuck loop.)
-            for (var id in dlApp.open) {
-                if (!dlApp.open[id] || !dlApp.byId[id]) { continue; }
-                var cell0 = document.getElementById('dld-' + id.replace(/[^A-Za-z0-9]/g, ''));
-                if (!cell0) { continue; }
-                if (dlApp.details[id]) { cell0.innerHTML = dlApp.details[id]; }
-                else { dlLoadDetails(id, false); }
-            }
+            // an OPEN Details dialog is not part of the table any more (v5.8.2), so a re-render never touches it;
+            // only the modal's own refresh button re-reads the server.
         }
 
-        /** @brief Fetch (or reuse the cached) detail block of one device. force=true re-reads the server. */
+        // ---- the Details dialog (v5.8.2) ----
+
+        /** @brief Show the dialog shell for one device (empty body) and fill it from the cache or the server. */
+        function dlOpenDetails(id) {
+            var d = dlApp.byId[id] || {};
+            dlApp.modalId = id;
+            $('invModalTitle').textContent = d.given || d.host || id;
+            $('invModalSub').innerHTML = esc(String(d.group || '')) + (d.os ? (' · ' + esc(d.os)) : '')
+                + (d.online ? ' · <b>online</b>' : ' · offline') + ' · from what this server has stored';
+            $('invModal').classList.add('open');
+            $('invModalBody').innerHTML = '<div class="hint">Loading the details of this device...</div>';
+            dlLoadDetails(id, false);
+        }
+
+        function dlCloseDetails() {
+            dlApp.modalId = '';
+            var m = $('invModal');
+            if (m) { m.classList.remove('open'); }
+        }
+
+        /** @brief The element a Details action may look for its inputs in - one card of the open dialog. */
+        function dlScopeOf(el) {
+            if (!el || !el.closest) { return null; }
+            return el.closest('.msec') || el.closest('td');
+        }
+
+        /** @brief Fetch (or reuse the cached) details of one device into the dialog. force=true re-reads. */
         function dlLoadDetails(id, force) {
-            var cell = document.getElementById('dld-' + id.replace(/[^A-Za-z0-9]/g, ''));
-            if (!cell) { return; }
-            if (!force && dlApp.details[id]) { cell.innerHTML = dlApp.details[id]; return; }
-            cell.innerHTML = '<span class="hint">Loading the details of this device...</span>';
-            // v5.8.1: the stored local-users and logs/events answers join the details - all three are
-            // STORED data (no device traffic), fetched in parallel and cached like the rest of Details.
+            if (!force && dlApp.details[id]) { dlShowDetails(id, dlApp.details[id]); return; }
+            var body = $('invModalBody');
+            if (body && dlApp.modalId === id) { body.innerHTML = '<div class="hint">Loading the details of this device...</div>'; }
+            // the three answers are STORED data (no device traffic), fetched in parallel and cached
             Promise.all([
                 post('dev_details', { nodeId: id }),
                 post('lu_get', { nodeId: id }).catch(function () { return {}; }),
                 post('sy_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
-                if (d.error) { cell.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
+                if (d.error) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
                 var html = dlDetailsHtml(d, rr[1] || {}, rr[2] || {});
                 dlApp.details[id] = html;   // kept for the lifetime of the open page - details are stored data
-                if (dlApp.open[id]) { cell.innerHTML = html; }
-            }).catch(function (e) { cell.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
+                if (dlApp.modalId === id) { dlShowDetails(id, html); }
+            }).catch(function (e) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
 
+        /** @brief Put rendered details into the dialog and set the sub line with the stored timestamps. */
+        function dlShowDetails(id, html) {
+            var body = $('invModalBody');
+            if (!body) { return; }
+            body.innerHTML = html;
+            var e = dlApp.byId[id] || {};
+            var sub = [];
+            if (e.usersLast) { sub.push('accounts read ' + esc(fmtLocal(e.usersLast))); }
+            if (e.syTime) { sub.push('events collected ' + esc(fmtLocal(e.syTime))); }
+            var m = $('invModalSub');
+            if (m && dlApp.modalId === id) {
+                m.innerHTML = esc(String(e.group || '')) + (e.os ? (' · ' + esc(e.os)) : '') + (e.online ? ' · <b>online</b>' : ' · offline')
+                    + (sub.length ? (' · ' + sub.join(' · ')) : '');
+            }
+        }
+
+        /**
+         * @brief The body of the Details dialog: one card per topic instead of one long strip of bold
+         *        headings inside a table row (v5.8.2). Content and buttons are unchanged - the same data that
+         *        dev_details, lu_get and sy_get return, only laid out in a grid that can be read.
+         */
         function dlDetailsHtml(d, lu, sy) {
-            var h = '';
-            var sec = function (title, body) { return '<div style="margin:6px 0"><b style="color:#0b3d6b">' + title + '</b>' + body + '</div>'; };
-            h += '<div style="margin:0 0 6px 0"><button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(d.device.id) + '" data-help="dl.refreshdet">Refresh details</button> '
-                + '<span class="hint">read from what the server has stored - refreshed only by this button</span></div>';
+            var card = function (title, body, wide) {
+                return '<div class="msec' + (wide ? ' wide' : '') + '"><h4>' + title + '</h4>' + body + '</div>';
+            };
+            var fact = function (label, value) {
+                return '<div class="f"><span>' + label + '</span>' + ((value === '' || value == null) ? '-' : value) + '</div>';
+            };
+            var h = '<div class="mbar" style="margin:0 0 10px 0">'
+                + '<button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(d.device.id) + '" data-help="dl.refreshdet">Refresh details</button>'
+                + '<span class="hint">everything below is what this server has stored - only this button re-reads it, opening the dialog sends no command</span></div>'
+                + '<div class="mgrid">';
+
+            // ---- identity + hardware ----
             var hw = d.hardware || {};
-            h += sec('Hardware', '<div class="hint">' + esc(hw.manufacturer || '') + ' ' + esc(hw.model || '')
-                + (hw.serial ? ' · serial ' + esc(hw.serial) : '') + (hw.cpu ? ' · ' + esc(hw.cpu) : '')
-                + (hw.memoryTotalText ? ' · ' + esc(hw.memoryTotalText) + ' RAM' : '')
-                + ((hw.gpus && hw.gpus.length) ? ' · GPU ' + esc(hw.gpus.join(', ')) : '')
-                + ((hw.storage && hw.storage.length) ? ' · ' + hw.storage.length + ' disk(s)' : '')
-                + (hw.bios && hw.bios.version ? ' · BIOS ' + esc(hw.bios.version) : '')
-                + (hw.network && hw.network.ip ? ' · IP ' + esc(hw.network.ip) : '') + '</div>');
-            h += sec('Operating system', '<div class="hint">' + esc(d.device.os || '') + (d.device.windowsBuild ? ' (build ' + esc(d.device.windowsBuild) + ')' : '')
-                + ' · support: ' + esc(d.device.osSupport || 'unknown') + '</div>');
+            h += card('This device', '<div class="mfacts">'
+                + fact('Name', '<b>' + esc(d.device.given || d.device.host || '') + '</b>')
+                + fact('Host name', esc(d.device.host || ''))
+                + fact('Group', esc(d.device.group || ''))
+                + fact('Online', d.device.online ? '<b style="color:#1d7a3a">yes</b>' : '<span style="color:#a33">offline</span>')
+                + fact('Operating system', esc(d.device.os || '') + (d.device.windowsBuild ? ' <span class="hint">(build ' + esc(d.device.windowsBuild) + ')</span>' : ''))
+                + fact('OS support', esc(d.device.osSupport || 'unknown'))
+                + fact('Manufacturer', esc(hw.manufacturer || ''))
+                + fact('Model', esc(hw.model || ''))
+                + fact('Serial number', esc(hw.serial || ''))
+                + fact('CPU', esc(hw.cpu || ''))
+                + fact('Memory', hw.memoryTotalText ? (esc(hw.memoryTotalText) + ' RAM') : '')
+                + fact('Graphics', (hw.gpus && hw.gpus.length) ? esc(hw.gpus.join(', ')) : '')
+                + fact('Disks', (hw.storage && hw.storage.length) ? (hw.storage.length + ' device(s)') : '')
+                + fact('BIOS', (hw.bios && hw.bios.version) ? esc(hw.bios.version) : '')
+                + fact('IP address', (hw.network && hw.network.ip) ? esc(hw.network.ip) : '')
+                + '</div>', true);
+
+            // ---- findings and the blind spots next to them ----
             var f = d.findings || [];
-            h += sec('Findings (' + f.length + ')', f.length === 0 ? '<div class="hint">none</div>'
-                : '<div style="max-height:160px;overflow:auto">' + f.map(function (x) {
+            h += card('Findings (' + f.length + ')', (f.length === 0 ? '<div class="hint">none</div>'
+                : '<div class="mlist">' + f.map(function (x) {
                     return '<div style="font-size:11px"><span class="sev sev-' + esc(/^(CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN)$/.test(x.severity) ? x.severity : 'UNKNOWN') + '">' + esc(x.severity) + '</span> '
                         + '<b>' + esc(x.id) + '</b> ' + esc(x.software) + ' ' + esc(x.version) + ' <span class="hint">' + esc(x.status) + '</span></div>';
-                }).join('') + '</div>');
+                }).join('') + '</div>')
+                + '<div class="hint" style="margin-top:4px">The same findings the reports and the CSV show for this device.</div>', true);
             var cov = d.coverage || [];
-            if (cov.length) { h += sec('Not covered (' + cov.length + ')', '<div class="hint">' + cov.slice(0, 12).map(function (x) { return esc(x.software) + ': ' + esc(x.status); }).join(' · ') + '</div>'); }
+            if (cov.length) {
+                h += card('Not covered (' + cov.length + ')', '<div class="hint">Programs this plugin could not check - the blind spot of the coverage rate, not a clean result.</div>'
+                    + '<div class="mlist" style="font-size:11px">' + cov.map(function (x) { return '<div>' + esc(x.software) + ' <span class="hint">' + esc(x.status) + '</span></div>'; }).join('') + '</div>');
+            }
+
+            // ---- installed programs ----
             var sw = d.software || [];
-            h += sec('Installed programs (' + sw.length + ')', '<div style="max-height:160px;overflow:auto;font-size:11px">'
-                + (sw.length ? sw.map(function (s) { return '<div>' + esc(s.name) + ' <span class="hint">' + esc(s.version) + (s.licenseType ? (' · ' + esc(s.licenseType)) : '') + '</span></div>'; }).join('') : '<span class="hint">nothing collected yet</span>') + '</div>');
+            h += card('Installed programs (' + sw.length + ')', '<div class="mlist" style="max-height:280px;column-count:2;column-gap:18px">'
+                + (sw.length ? sw.map(function (s) { return '<div style="break-inside:avoid">' + esc(s.name) + ' <span class="hint">' + esc(s.version) + (s.licenseType ? (' · ' + esc(s.licenseType)) : '') + '</span></div>'; }).join('') : '<span class="hint">nothing collected yet</span>') + '</div>', true);
+
+            // ---- the engines' history for this device: one card, five labelled blocks ----
+            var eng = '';
             var wg = d.winget || {};
-            h += sec('Last software update run', (!wg.last && !wg.pending) ? '<div class="hint">never run</div>'
+            eng += '<div style="margin:4px 0"><b class="hint">Last software update run</b>' + ((!wg.last && !wg.pending) ? '<div class="hint">never run</div>'
                 : (wg.pending ? '<div class="hint">running since ' + esc(fmtLocal(wg.pending.since)) + '</div>'
                     : '<div class="hint">' + esc(fmtLocal(wg.last.time)) + (wg.last.dry ? ' (dry run)' : '') + (wg.last.error ? ' · ' + esc(wg.last.error) : '') + '</div>'
-                    + ((wg.rows || []).length ? '<div class="hint">Every package of that run with its outcome - a failed row shows the exit code (decimal and hex) and winget\'s own message.</div><div style="max-height:140px;overflow:auto;font-size:11px">' + wg.rows.map(function (r) {
-                        return '<div>' + esc(r.name) + ' <code>' + esc(r.id) + '</code> ' + esc(r.from) + ' &rarr; ' + esc(r.to) + ' <b>' + esc(r.state) + '</b>'
-                            + (r.exit != null ? ' (exit ' + r.exit + ' / 0x' + wgHexExit(r.exit) + ')' : '') + (r.log ? ' <span class="hint">' + esc(r.log) + '</span>' : '') + '</div>';
-                    }).join('') + '</div>' : '')));
+                        + ((wg.rows || []).length ? '<div class="hint">Every package of that run with its outcome; a failed row shows the exit code (decimal and hex) and winget message.</div><div class="mlist" style="margin-top:2px">' + wg.rows.map(function (r) {
+                            return '<div>' + esc(r.name) + ' <code>' + esc(r.id) + '</code> ' + esc(r.from) + ' &rarr; ' + esc(r.to) + ' <b>' + esc(r.state) + '</b>'
+                                + (r.exit != null ? ' (exit ' + r.exit + ' / 0x' + wgHexExit(r.exit) + ')' : '') + (r.log ? ' <span class="hint">' + esc(r.log) + '</span>' : '') + '</div>';
+                        }).join('') + '</div>' : ''))) + '</div>';
             var osi = d.os || {};
             // osLastText/osWuText/rbText return HTML and escape their own dynamic values - no extra esc() here
-            h += sec('Last OS run', (!osi.last && !osi.pending) ? '<div class="hint">never run</div>'
+            eng += '<div style="margin:6px 0"><b class="hint">Last OS run</b>' + ((!osi.last && !osi.pending) ? '<div class="hint">never run</div>'
                 : (osi.pending ? '<div class="hint">' + esc(osi.pending.kind || 'run') + ' in flight</div>'
-                    : '<div class="hint">' + osLastText({ last: osi.last, pending: null }) + '</div>'));
-            var wu = d.wu;
-            h += sec('Windows Update troubleshooter', wu ? osWuText({ wu: wu, wuPending: d.wuPending }) : '<div class="hint">never run</div>');
-            var rb = d.rb;
-            h += sec('Restart / user notice', rb ? rbText({ rb: rb, rbPending: d.rbPending }) : '<div class="hint">never run</div>');
+                    : '<div class="hint">' + osLastText({ last: osi.last, pending: null }) + '</div>')) + '</div>';
+            eng += '<div style="margin:6px 0"><b class="hint">Windows Update troubleshooter</b>' + (d.wu ? osWuText({ wu: d.wu, wuPending: d.wuPending }) : '<div class="hint">never run</div>') + '</div>';
+            eng += '<div style="margin:6px 0"><b class="hint">Restart / user notice</b>' + (d.rb ? rbText({ rb: d.rb, rbPending: d.rbPending }) : '<div class="hint">never run</div>') + '</div>';
             var rs = d.reset || {};
-            h += sec('PC reset', !rs.hasProbe && !rs.last ? '<div class="hint">never checked</div>'
-                : '<div class="hint">' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? '"Keep my files" ready' : '') + (rs.modes && rs.modes.clean ? ', "Remove everything" ready' : '')) : 'no fresh check')
-                + (rs.last ? ' · last reset: ' + esc(rs.last.state || '') + ' ' + esc(fmtLocal(rs.last.time || '')) : '') + '</div>');
+            eng += '<div style="margin:6px 0"><b class="hint">PC reset</b>' + (!rs.hasProbe && !rs.last ? '<div class="hint">never checked</div>'
+                : '<div class="hint">' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? 'Keep my files ready' : '') + (rs.modes && rs.modes.clean ? ', Remove everything ready' : '')) : 'no fresh check')
+                + (rs.last ? ' · last reset: ' + esc(rs.last.state || '') + ' ' + esc(fmtLocal(rs.last.time || '')) : '') + '</div>') + '</div>';
+            h += card('Engine history', eng, true);
+
+            // ---- licenses: metadata only, never a collected key value ----
             var li = d.license || {};
-            // v5.6.0: the Microsoft license METADATA is shown per device - edition, key channel and activation
-            // state answer "what kind of license is on this machine". The collected key values are still never
-            // rendered (the partial key is dropped server-side before this answer is built).
             var msSum = li.msSummary || {};
             var msList = li.msLicenses || [];
             var msHtml = '';
             if (msList.length) {
-                msHtml = '<div style="max-height:160px;overflow:auto;font-size:11px;margin-top:4px">'
+                msHtml = '<div class="mlist" style="margin-top:4px">'
                     + msList.map(function (m) {
                         var st = String(m.statusText || '');
                         var bad = (st !== '' && m.status !== '1');
@@ -338,75 +407,77 @@
                             + ((m.grace && m.grace !== '0') ? ' · grace ' + esc(m.grace) + ' min' : '') + '</span></div>';
                     }).join('') + '</div>';
             }
-            h += sec('License collection', '<div class="hint">' + (li.enabled ? 'enabled' : 'disabled (Software &gt; License keys)')
+            h += card('Licenses on this device', '<div class="hint">' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; License keys)')
                 + (li.time ? ' · last: ' + esc(fmtLocal(li.time)) + ', ' + (li.found || 0) + ' key(s) + ' + (li.ms || 0) + ' Microsoft license(s) stored on this server' : ' · never collected')
                 + ((msSum.total > 0) ? (' · ' + (msSum.licensed || 0) + ' activated' + ((msSum.notLicensed || 0) > 0 ? (', <b style="color:#a33">' + msSum.notLicensed + ' NOT activated</b>') : '') + ((msSum.unknown || 0) > 0 ? (', ' + msSum.unknown + ' without a readable state') : '')) : '')
-                + ' - the collected key values are never shown here</div>'
+                + ' - the collected key VALUES are never shown here</div>'
                 + msHtml
-                + '<div style="margin-top:4px"><button class="small purple" data-dlact="liccollect" data-id="' + esc(d.device.id) + '" data-help="lic.collect"'
-                + (d.device.online ? '' : ' disabled') + '>Collect licenses on this device</button></div>');
+                + '<div class="mbar"><button class="small purple" data-dlact="liccollect" data-id="' + esc(d.device.id) + '" data-help="lic.collect"'
+                + (d.device.online ? '' : ' disabled') + '>Collect licenses on this device</button></div>', true);
 
-            // ---- v5.8.1: local accounts + profiles (issue #11) live here, per device, no dropdown ----
+            // ---- local accounts + profiles (issue #11; the page of its own is gone since v5.8.2) ----
             var luD = (lu && lu.data) || null;
             var luU = (luD && luD.users) || [];
             var luP = (luD && luD.profiles) || [];
             var luHtml = '';
             if (!luD) {
-                luHtml = '<div class="hint">never read</div><div style="margin-top:4px"><button class="small" data-dlact="lulist" data-id="' + esc(d.device.id) + '" data-help="lu.list"' + (d.device.online ? '' : ' disabled') + '>Read accounts &amp; profiles now</button></div>';
+                luHtml = '<div class="hint">never read - no account data of this device is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="lulist" data-id="' + esc(d.device.id) + '" data-help="lu.list"' + (d.device.online ? '' : ' disabled') + '>Read accounts &amp; profiles now</button></div>';
             } else {
-                luHtml = '<div class="hint">read ' + esc(fmtLocal(luD.time || '')) + ' &middot; ' + luU.length + ' account(s), ' + luP.length + ' profile(s)</div>';
-                luHtml += '<div style="max-height:170px;overflow:auto;font-size:11px;margin-top:4px">' + (luU.length ? luU.map(function (u) {
-                    return '<div><b>' + esc(u.name) + '</b> '
+                luHtml = '<div class="hint">read ' + esc(fmtLocal(luD.time || '')) + ' · ' + luU.length + ' account(s), ' + luP.length + ' profile(s)</div>';
+                luHtml += '<div class="mlist" style="max-height:280px;margin-top:4px">' + (luU.length ? luU.map(function (u) {
+                    return '<div style="padding:3px 0;border-bottom:1px solid #eef2f7"><b>' + esc(u.name) + '</b> '
                         + (u.admin ? '<span class="badge badge-custom">admin</span>' : '')
                         + (u.builtin ? '<span class="badge badge-builtin">built-in</span>' : '')
-                        + (u.enabled ? '' : ' <span class="hint">disabled</span>')
-                        + ' <span class="hint">' + (u.lastLogon ? 'last ' + esc(u.lastLogon) : 'never logged on') + (u.profilePath ? ' &middot; ' + esc(u.profilePath) : '') + '</span>'
-                        + ' <button class="small" data-dlact="lusetpw" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.onepw">pw</button>'
+                        + (u.enabled ? '' : '<span class="hint"> disabled</span>')
+                        + ' <span class="hint">' + (u.lastLogon ? 'last ' + esc(u.lastLogon) : 'never logged on') + (u.profilePath ? ' · ' + esc(u.profilePath) : '') + '</span>'
+                        + '<span class="mbar" style="margin:2px 0 0 0">'
+                        + '<button class="small" data-dlact="lusetpw" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.onepw">password</button>'
                         + (u.enabled
                             ? '<button class="small" data-dlact="ludisable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.disable">disable</button>'
                             : '<button class="small" data-dlact="luenable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.enable">enable</button>')
                         + '<button class="small" data-dlact="lurename" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.rename">rename</button>'
                         + '<button class="small red" data-dlact="ludelete" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.delete">delete</button>'
-                        + '</div>';
+                        + '</span></div>';
                 }).join('') : '<span class="hint">no accounts reported</span>') + '</div>';
-                luHtml += '<div class="controls" style="margin-top:4px">'
-                    + '<input class="dlu-addname" type="text" placeholder="new account" style="min-width:110px;">'
+                luHtml += '<div class="mbar"><span class="hint">add:</span><input class="dlu-addname" type="text" placeholder="account name" style="min-width:110px;">'
                     + '<input class="dlu-addfull" type="text" placeholder="full name" style="min-width:110px;">'
-                    + '<input class="dlu-addpw" type="password" placeholder="password (optional)" style="min-width:140px;" autocomplete="new-password">'
+                    + '<input class="dlu-addpw" type="password" placeholder="password, optional" style="min-width:140px;" autocomplete="new-password">'
                     + '<label class="dlselall"><input type="checkbox" class="dlu-addadmin"> admin</label>'
-                    + '<button class="small" data-dlact="luadd" data-id="' + esc(d.device.id) + '" data-help="lu.add">Add</button></div>';
-                luHtml += '<div class="controls" style="margin-top:4px">'
-                    + '<input class="dlu-pwname" type="text" placeholder="account (the pw button fills this)" style="min-width:150px;">'
+                    + '<button class="small" data-dlact="luadd" data-id="' + esc(d.device.id) + '" data-help="lu.add">Add account</button></div>';
+                luHtml += '<div class="mbar"><span class="hint">password:</span><input class="dlu-pwname" type="text" placeholder="account (filled by the button above)" style="min-width:150px;">'
                     + '<input class="dlu-pw1" type="password" placeholder="new password" style="min-width:140px;" autocomplete="new-password">'
                     + '<input class="dlu-pw2" type="password" placeholder="repeat" style="min-width:110px;" autocomplete="new-password">'
                     + '<button class="small" data-dlact="lusetpwnow" data-id="' + esc(d.device.id) + '" data-help="lu.onepw">Set password</button></div>';
-                luHtml += '<div style="max-height:130px;overflow:auto;font-size:11px;margin-top:6px">' + (luP.length ? luP.map(function (p) {
+                luHtml += '<div class="mlist" style="margin-top:6px">' + (luP.length ? luP.map(function (p) {
                     return '<div><label><input type="checkbox" class="dlupc" value="' + esc(p.sid) + '"' + (p.loaded ? ' disabled' : '') + '></label> '
                         + (p.name ? esc(p.name) : '<span class="hint" title="no LOCAL account has this SID - on a domain member this is often a domain profile">no local account</span>')
-                        + ' <span class="hint">' + esc(p.path) + ' &middot; ' + (p.dirMtime ? esc(p.dirMtime) : (p.last ? esc(p.last) : '?')) + '</span>'
-                        + (p.loaded ? ' <b style="color:#a33">in use</b>' : '') + '</div>';
+                        + ' <span class="hint">' + esc(p.path) + ' · ' + (p.dirMtime ? esc(p.dirMtime) : (p.last ? esc(p.last) : '?')) + '</span>'
+                        + (p.loaded ? '<b style="color:#a33"> in use</b>' : '') + '</div>';
                 }).join('') : '<span class="hint">no profiles reported</span>') + '</div>'
-                    + '<div style="margin-top:4px"><button class="small red" data-dlact="ludelprof" data-id="' + esc(d.device.id) + '" data-name="' + esc(d.device.given || d.device.host) + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
+                    + '<div class="mbar"><button class="small red" data-dlact="ludelprof" data-id="' + esc(d.device.id) + '" data-name="' + esc(d.device.given || d.device.host) + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
             }
-            h += sec('Local users', luHtml);
+            h += card('Local accounts &amp; profiles', luHtml, true);
 
-            // ---- v5.8.1: stored logs & events of this device (issue #14) ----
+            // ---- stored logs & events of this device (issue #14) ----
             var syD = (sy && sy.data) || null;
             var syE = (syD && syD.events) || [];
             dlApp.events[d.device.id] = syE;    // the filter box below re-renders from this, not from the server
             var syMax = (sy && sy.maxCustomFiles) || 12;
             var syHtml = '';
             if (!syD) {
-                syHtml = '<div class="hint">never collected</div><div style="margin-top:4px"><button class="small" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read logs &amp; events now</button></div>';
+                syHtml = '<div class="hint">never collected - no events of this device are stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read logs &amp; events now</button></div>';
             } else {
-                syHtml = '<div class="hint">collected ' + esc(fmtLocal(syD.time || '')) + ' &middot; ' + syE.length + ' event(s)' + (syD.error ? ' &middot; <span style="color:#a33">' + esc(syD.error) + '</span>' : '') + '</div>';
-                syHtml += '<div class="controls" style="margin-top:4px"><input class="dlsy-q" type="text" placeholder="filter these events..." data-id="' + esc(d.device.id) + '" style="min-width:180px;">'
+                syHtml = '<div class="hint">collected ' + esc(fmtLocal(syD.time || '')) + ' · ' + syE.length + ' event(s)' + (syD.error ? ' · <span style="color:#a33">' + esc(syD.error) + '</span>' : '') + '</div>';
+                syHtml += '<div class="mbar"><input class="dlsy-q" type="text" placeholder="filter these events..." data-id="' + esc(d.device.id) + '" style="min-width:220px;">'
                     + '<button class="small" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read again</button></div>';
-                syHtml += '<div class="dlsy-list" data-id="' + esc(d.device.id) + '" style="max-height:190px;overflow:auto;font-size:11px;margin-top:4px">' + syRenderEvents(syE, '') + '</div>';
-                syHtml += '<div class="controls" style="margin-top:6px"><textarea class="dlupaths" rows="2" style="min-width:320px;font-family:monospace;font-size:11px;" placeholder="own log files, one absolute path per line (max ' + syMax + ')">' + esc(((sy.custom || []).join('\n'))) + '</textarea>'
+                syHtml += '<div class="dlsy-list mlist" data-id="' + esc(d.device.id) + '" style="max-height:320px">' + syRenderEvents(syE, '') + '</div>';
+                syHtml += '<div class="mbar" style="margin-top:8px"><textarea class="dlupaths" rows="2" style="min-width:380px;font-family:monospace;font-size:11px;" placeholder="own log files, one absolute path per line (max ' + syMax + ')">' + esc(((sy.custom || []).join(String.fromCharCode(10)))) + '</textarea>'
                     + '<button class="small" data-dlact="sysetpaths" data-id="' + esc(d.device.id) + '" data-help="sy.paths">Save file list</button></div>';
             }
-            h += sec('Logs & events', syHtml);
+            h += card('Logs &amp; events of this device', syHtml, true);
+            h += '</div>';
             return h;
         }
 
@@ -493,9 +564,20 @@
             }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
         }
 
+        /** @brief The local-users log, now at the bottom of the device list (the Local users page is gone). */
+        function dlLoadLuLog() {
+            var pre = $('dlLuLog');
+            pre.style.display = '';
+            post('get_log', { type: 'users' }).then(function (data) {
+                if (data.error) { pre.textContent = data.error; return; }
+                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
+            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
+        }
+
         $('dlRefreshBtn').addEventListener('click', loadDeviceList);
         $('dlSelectAll').addEventListener('click', dlSelectAllClick);
         $('dlOsLogBtn').addEventListener('click', dlLoadOsLog);
+        $('dlLuLogBtn').addEventListener('click', dlLoadLuLog);
         $('dlOsUpdAllBtn').addEventListener('click', osFleetUpdates);
         $('dlOsUpgUrgentBtn').addEventListener('click', function () { osUpgradeFleet('urgent'); });
         $('dlOsUpgAllBtn').addEventListener('click', function () { osUpgradeFleet('all'); });
@@ -529,7 +611,8 @@
                 renderDeviceList();
             });
         }
-        $('dlDeviceBody').addEventListener('click', function (e) {
+        /** @brief ONE delegated action handler for the table rows and the open Details dialog (v5.8.2). */
+        function dlActClick(e) {
             var b = e.target;
             while (b && b !== this && !(b.getAttribute && b.getAttribute('data-dlact'))) { b = b.parentNode; }
             if (!b || b === this) { return; }
@@ -554,11 +637,11 @@
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
             else if (act === 'lupwfill') {
-                var cell0 = b.closest ? b.closest('td') : null;
+                var cell0 = dlScopeOf(b);
                 if (cell0) { var ni = cell0.querySelector('.dlu-pwname'); if (ni) { ni.value = b.getAttribute('data-name') || ''; } var p1 = cell0.querySelector('.dlu-pw1'); if (p1) { p1.focus(); } }
             }
             else if (act === 'lusetpwnow') {
-                var cell1 = b.closest ? b.closest('td') : null;
+                var cell1 = dlScopeOf(b);
                 var nm1 = cell1 ? (cell1.querySelector('.dlu-pwname') || {}).value : '';
                 var q1 = cell1 ? (cell1.querySelector('.dlu-pw1') || {}).value : '';
                 var q2 = cell1 ? (cell1.querySelector('.dlu-pw2') || {}).value : '';
@@ -592,7 +675,7 @@
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
             else if (act === 'luadd') {
-                var cell4 = b.closest ? b.closest('td') : null;
+                var cell4 = dlScopeOf(b);
                 var an = cell4 ? (cell4.querySelector('.dlu-addname') || {}).value : '';
                 var af = cell4 ? (cell4.querySelector('.dlu-addfull') || {}).value : '';
                 var ap = cell4 ? (cell4.querySelector('.dlu-addpw') || {}).value : '';
@@ -606,7 +689,7 @@
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
             else if (act === 'ludelprof') {
-                var cell5 = b.closest ? b.closest('td') : null;
+                var cell5 = dlScopeOf(b);
                 var pcs = cell5 ? cell5.querySelectorAll('input.dlupc:checked') : [];
                 var sids = [];
                 for (var pi = 0; pi < pcs.length; pi++) { sids.push(pcs[pi].value); }
@@ -621,7 +704,7 @@
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
             else if (act === 'sysetpaths') {
-                var cell6 = b.closest ? b.closest('td') : null;
+                var cell6 = dlScopeOf(b);
                 var tv = cell6 ? (cell6.querySelector('.dlupaths') || {}).value : '';
                 post('sy_custom_save', { nodeId: id, paths: String(tv || '') }).then(function (r) {
                     if (r.error) { showMsg('dlMsg', r.error, false); return; }
@@ -629,22 +712,27 @@
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
             else if (act === 'dlrefresh') { dlLoadDetails(id, true); }
-            else if (act === 'details') {
-                dlApp.open[id] = !dlApp.open[id];
-                var tr = rowOf(b);
-                var detail = tr ? tr.nextElementSibling : null;
-                if (detail) { detail.style.display = dlApp.open[id] ? 'table-row' : 'none'; }
-                b.textContent = dlApp.open[id] ? 'Hide' : 'Details';
-                if (dlApp.open[id]) { dlLoadDetails(id, false); }
-            }
+            else if (act === 'details') { dlOpenDetails(id); }
+        }
+        $('dlDeviceBody').addEventListener('click', dlActClick);
+        $('invModalBody').addEventListener('click', dlActClick);
+
+        // v5.8.2: the dialog is closed by its button, by a click beside it and by Escape. It holds no state of
+        // its own - the rendered HTML stays in dlApp.details, so reopening one device is instant.
+        $('invModalClose').addEventListener('click', dlCloseDetails);
+        $('invModal').addEventListener('click', function (e) { if (e.target === this) { dlCloseDetails(); } });
+        document.addEventListener('keydown', function (e) {
+            if ((e.key === 'Escape' || e.keyCode === 27) && dlApp.modalId) { dlCloseDetails(); }
         });
-        // v5.8.1: the event filter inside a Details block re-renders the STORED events of that one device - it
-        // sends no request and must not touch dlApp.details (the cache holds the unfiltered block).
-        $('dlDeviceBody').addEventListener('input', function (e) {
+
+        // the event filter inside the dialog re-renders the STORED events of that one device - it sends no
+        // request and must not touch dlApp.details (the cache holds the unfiltered block).
+        $('invModalBody').addEventListener('input', function (e) {
             var t = e.target;
             if (!t || !t.className || String(t.className).indexOf('dlsy-q') < 0) { return; }
             var did = t.getAttribute('data-id');
-            var row = rowOf(t), box = row ? row.querySelector('.dlsy-list') : null;
+            var box = this.querySelector('.dlsy-list[data-id="' + (window.CSS && CSS.escape ? CSS.escape(did) : did) + '"]');
+            if (!box) { box = this.querySelector('.dlsy-list'); }
             if (!box) { return; }
             box.innerHTML = syRenderEvents(dlApp.events[did] || [], t.value || '');
         });

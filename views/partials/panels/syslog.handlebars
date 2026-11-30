@@ -1,51 +1,17 @@
         <div class="tab-content" id="tab-syslog" data-main="devices" data-sub="syslog">
             <h3>Logs &amp; events (troubleshooting across the fleet)</h3>
             <div class="info">
-                Reads the <strong>error and warning events</strong> of a device - on Windows the System,
-                Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on
-                Linux the journal at <code>warning</code> priority or, without journalctl, the error/warning
-                lines of <code>/var/log/syslog</code> / <code>/var/log/messages</code> - plus, per device, log
-                <strong>files you configure yourself</strong> (their last 200 lines each, up to the maximum
-                below). Reading is strictly read-only; the events are stored on this server under the device's
-                data folder and are what the search and the correlation below read.
+                This page is the FLEET part: a search over the error/warning events this server has stored, and a
+                correlation that shows which of them appear on several devices. Everything about ONE device
+                (collecting it, reading its stored events, listing the log files of your own machines to tail) is
+                in the <strong>Device list</strong>: its <em>Events</em> column shows what is stored, <em>Details</em>
+                does the rest. Nothing here picks a device - the per-device work is the ticked row.
                 <br><br>
-                Everything about ONE device - collecting its events, looking at its stored events and listing the
-                files of YOUR OWN devices to tail - is in the <strong>Device list</strong>: the <em>Events</em>
-                column shows what is stored, <em>Details</em> opens the events and the file list of that device.
-                This page carries the FLEET part only: search, correlation, the schedule and the log. There is
-                deliberately no device picker here (the long device drop-downs were removed in v5.4.0).
-                <br><br>
-                <strong>Search</strong> runs over the stored events of all devices or of one location (text,
-                level, source, time window). <strong>Correlation</strong> groups stored events by log, event id,
-                level and message <em>shape</em> (digits replaced) and shows the groups seen on more than one
-                device - a hint that a problem is fleet-wide, not a diagnosis. Both need collected data: press
-                <em>Collect</em> per device in the device list or for all online devices here, or enable the
-                schedule below.
-                <br><br>
-                Event text can contain machine names, paths and user names - it stays on this server like the
-                collected license keys; the plugin log records counts only. Messages arrive from the device as
-                BASE64 of their UTF-8 bytes, so a German <code>f&#252;r</code> in a DCOM or service message
-                cannot be mangled by the device's console code page any more (v5.8.1).
+                When the schedule is off, collection happens only on demand: the automatic interval and the number
+                of own log files per device are set under <strong>Settings</strong>. Event text stays on this server.
             </div>
-            <div class="setgrid">
-                <label for="setSyInterval">Collect logs &amp; events automatically every (hours)</label>
-                <div><input type="number" id="setSyInterval" min="0" max="8760" style="width:90px">
-                    <select id="setSyIntervalSrc" class="srcsel"></select>
-                    <div class="hint">0 = off (on demand only, the default). The run is the identical read-only
-                    collection on every online Windows/Linux device; like the license schedule it needs no extra
-                    switch because reading logs changes nothing.</div></div>
-                <label for="setSyMaxFiles">Log files per device (maximum)</label>
-                <div><input type="number" id="setSyMaxFiles" min="1" max="50" style="width:90px">
-                    <select id="setSyMaxFilesSrc" class="srcsel"></select>
-                    <div class="hint">How many own log file paths ONE device may have (1-50, default 12). The
-                    count bounds the device ANSWER, which is capped at 400 events plus 600 file lines, so this
-                    is a configuration limit and not a performance one. Lowering it does not forget the stored
-                    paths of a device - it only stops sending the surplus ones until it is raised again.</div></div>
-            </div>
-            <div class="controls">
-                <button id="sySaveBtn" data-help="set.save">Save</button>
-                <span id="syMsg"></span>
-            </div>
+            <div id="syNotice" style="display:none;background:#fff3cd;border-left:4px solid #ffc107;padding:10px 12px;margin-bottom:14px;font-size:13px;color:#664d00;"></div>
+            <div id="syMsg"></div>
             <div class="controls">
                 <button id="syCollectAllBtn" class="purple" data-help="sy.collectall">Collect from all online devices</button>
                 <span id="syRunInfo" class="hint"></span>

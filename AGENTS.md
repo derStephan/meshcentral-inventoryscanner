@@ -35,7 +35,7 @@ tools/                         self-contained verification for agents (no MeshCe
   check.js                     node --check on entry+lib/*, wiring (every module attached, no orphan), thin entry,
                                no __dirname in lib/ (obj.pluginDir), inline-script extraction check,
                                JSON validity, render-name match over the WHOLE JS tree,
-                               every static data-help key present in the HELP registry (v5.8.1)
+                               every static help key in the HELP registry - both the markup's data-help="k" and the navigation tree's help: 'k', which renderSubnav turns into data-help at runtime (v5.8.1, widened v5.8.2)
   test-plugin.js               behavioral tests against the real plugin module with mocked MeshCentral
   test-views.js                compiles+renders all three views with Handlebars (needs `npm ci`)
   coverage-benchmark.js        read-only mapping audit against the top NVD products by CVE count (run server-side with --nvd <datapath>/nvd)
@@ -149,7 +149,7 @@ Consequences an agent must respect:
 | `lib/wutroubleshoot.js` | per-device Windows Update troubleshooter (v4.6.0): `wuBuildDiagnoseScript`/`wuBuildRepairScript`/`wuHead`, `wuDispatch`, `wuHandleResponse`/`wuTimeout`, reboot-state reporting, `wu_diag`/`wu_repair` handlers, `wu-troubleshoot.json` + `wu-troubleshoot.log` |
 | `lib/devreboot.js` | per-device force restart + user notice (v4.7.0): `rbBuild*Script`/`rbBuildScript`/`rbProbeLines`/`rbCleanMessage`/`rbB64`, `rbDispatch`, `rbHandleResponse`/`rbTimeout`, `reboot_now`/`reboot_notify` handlers, `device-reboot.json` + `device-reboot.log` |
 | `lib/license.js` | license keys/info in the software CSV (v4.8.0): curated `license-table.json` + remote fetch + custom rules (`applyLicenseTableText`/`sanitizeLicenseRules`/`licenseRulesForApp`), read-only `licenseBuildScript`, `licenseAppRules(rows)` (since v5.1.0 fed by `obj.fetchNodeSoftware`, so a program that only exists in the sysinfo doc is matched too - it used to see fewer programs than the CSV listed), `licDispatch`/`licHandleResponse`/`licTimeout`, `licSweepOnce` (one pass over all online Windows devices - used by BOTH the `all=true` route and the scheduler, v5.2.0), `scheduleLicenseCollection` (only when the master switch is on AND `licenseCollectIntervalHours` > 0; default 0 = on demand only), per-node `data/<node>/license.json`, `lic_status`/`lic_collect`/`get_license_table`/`add_license`/`remove_license`, `license-collection.log`. Since v5.5.0 (issue #10) rules may carry `perUser:true` (registry path written `HKCU:\...` read from every ALREADY-LOADED hive `Registry::HKEY_USERS\<SID>`; file path with a `{{profile}}` placeholder per profile dir) and ONE `*` wildcard (registry subkey segment enumerated, <=20 matches; file leaf pattern, <=5 files); users come read-only from ProfileList, capped at `LIC_MAX_USERS` (20); offline hives are NEVER loaded (`reg load`/`LoadKey` are rejected by the script-shape test); answer items carry `user`; `licenseMapForNode` is FIRST-OK-WINS (the old last-wins let a failing rule mask a found value) and puts the user into the source string (`registry (user: alice)`) for the CSV. Since v5.6.0 the `SoftwareLicensingProduct` read also returns the license TYPE and activation state of every Microsoft license (`Name`/`LicenseFamily` edition, `ProductKeyChannel`, `LicenseStatus`, `GracePeriodRemaining`, `EvaluationEndDate`, `ApplicationID`), translated server-side by `MS_LICENSE_STATUS`/`msLicenseStatusText`/`msLicenseChannelType` and counted by `msLicenseSummary` (a MISSING status counts as `unknown`, never as a violation); still only the last five characters of a key - no `DigitalProductId` decode, no `OA3xOriginalProductKey`, no `slmgr` (pinned by a test) |
-| `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. |
+| `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. **UI since v5.8.2: this engine has no page of its own** (the old `Devices > Local users` panel was prose plus a log) - `lu_status` joins the device-list merge (*Users* column), the Details dialog does everything for one device (`lu_get` to render, `lu_list` to re-read, `lu_apply` for the ops, `lu_delprofiles` for the ticked profiles), the batch row uses `lu_list` and the password form uses `lu_setpw`, and the log is a button at the bottom of the device list (`get_log type users`). The routes and their gates are unchanged. |
 | `lib/syslogs.js` | logs & events for troubleshooting (issue #14, v5.8.0): READ-ONLY collection of Error+Warning events (`Get-WinEvent -FilterHashtable` over System/Application/Setup/`Microsoft-Windows-WindowsUpdateClient/Operational`, last `SY_MAX_AGE_DAYS`=14 days, capped `SY_MAX_EVENTS`=400; Linux journalctl `-p warning` else the error/warning lines of /var/log/syslog|messages) plus up to `syslogMaxCustomFiles` admin-configured log files PER DEVICE (default `SY_MAX_CUSTOM_FILES`=12, allowed 1..50 - a SERVER setting since v5.8.1, read through `syConfig().maxCustomFiles`; `sySanitizePaths(list, cap)`: absolute, no wildcard/shell chars, capped - per device on purpose so one machine's paths never ship to every server; loading the stored file passes the HARD maximum so a lowered setting only pauses the surplus paths, `syDispatch` sends the first N). The answer line is base64 of its UTF-8 JSON (`obj.wgAnswerPs`/`obj.wgAnswerSh`, v5.8.1) because event messages carry non-ASCII text, and the file-derived lines are additionally capped by `SY_MAX_FILE_EVENTS`. Stored per node in `data/<node>/syslog.json` (`syInventory`), searched server-side by `sySearch` (text/level/source/scope all|mesh|node, capped `SY_MAX_SEARCH`) and correlated by `syCorrelate` (source+id+level+`syShape` message shape, digits→#, groups with >1 device - a hint, not a diagnosis). Level words are derived from the event NUMBER, never `LevelDisplayName` (localized). Sessions `invscanner-sy-`, marker `@@INVSYL@@`, `syPending` in every pump/dispatch; optional schedule `syslogCollectIntervalHours` (default 0) via `sySweepOnce`/`syScheduleCollection`; routes `sy_status`/`sy_collect`/`sy_get`/`sy_search`/`sy_correlate`/`sy_custom_get`/`sy_custom_save`; log `syslog-collection.log` (counts only - event text can carry names/paths and is never logged). NO transcript on the device is not needed here (nothing secret is embedded), but the engine is read-only so it also never mutates. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
@@ -385,7 +385,7 @@ POST body `action=`:
 | `get_license_table` | — | (v4.8.0) the full license rule table `{entries:[{match,label,rules,source:'table'|'custom'}], licenseTable:{source,origin,updated,url,tableEnabled,entries,custom}}` |
 | `add_license` / `remove_license` | match, label, rules (JSON array) / index | (v4.8.0) custom rule editor; every field validated (`isSafeTableRegex`, type ∈ registry/file/wmi, lengths, ≤8 rules) before storing to `license-custom.json`; custom wins over the table |
 | `lu_list` | `nodeId` | (v5.7.0, issue #11) dispatches the READ-ONLY account+profile listing on one Windows/Linux device (`invscanner-lu-` session, type 1 Windows / type 3 Linux); refused offline, on other platforms and while any engine holds the device. The answer is stored in `local-users.json` and keeps its own `listTime` - an apply run never wipes the listing |
-| `lu_get` | `nodeId` | (v5.7.0) the STORED last listing of one device (`{data:{time,listTime,users,profiles,results,error}, pending}`); no device traffic - the panel renders this and only re-reads via the Refresh button |
+| `lu_get` | `nodeId` | (v5.7.0) the STORED last listing of one device (`{data:{time,listTime,users,profiles,results,error}, pending}`); no device traffic - the device list's Details DIALOG renders this and only re-reads the device via its Read button |
 | `lu_status` | — | (v5.7.0) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,users,admins,profiles,orphans,ops,error}|null,pending}], running}`; counts only, never a password |
 | `lu_apply` | `nodeId`, `ops` (JSON array), `password`, `password2` | (v5.7.0) runs a validated DATA-ONLY op list on one device: add/setpw/enable/disable/rename/delete/deleteprofile (`luSanitizeOps`; one bad op refuses the whole list). The two password fields are compared SERVER-side and the password must be 8-120 chars when an op needs one; it is embedded base64 in the one-shot script and nowhere else |
 | `lu_setpw` | `nodeIds` (csv, 1-200), `target` ('builtin'\|'named'), `accountName`, `password`, `password2` | (v5.7.0) sets ONE password for the chosen administrator account on every ticked ONLINE device, one run each; 'builtin' is resolved ON the device (RID 500 / uid 0). Offline/unsupported/busy devices are reported in `skipped` with a reason, never queued. Answers immediately `{started, devices, skipped}` |
@@ -393,7 +393,7 @@ POST body `action=`:
 | `lu_status` / `lu_get` | — / `nodeId` | see the module row above |
 | `sy_status` | — | (v5.8.0, issue #14) every Windows/Linux device `{devices:[{id,host,given,group,meshid,os,platform,online,custom,last:{time,listTime?,events,errors,error}|null,pending}], intervalHours, maxCustomFiles, running}` - counts only, never event text |
 | `sy_collect` | `nodeId` OR `all:'true'` | (v5.8.0) dispatches the READ-ONLY event/log collection on one device or every online Windows/Linux device (paced, `sySweepOnce`); refused offline, on other platforms and while any engine holds the device |
-| `sy_get` | `nodeId` | (v5.8.0) the STORED events + the configured custom paths of one device (`{data, custom, maxCustomFiles, pending}`); no device traffic - since v5.8.1 this is what the device list's Details block renders, which is why no engine page needs a device picker |
+| `sy_get` | `nodeId` | (v5.8.0) the STORED events + the configured custom paths of one device (`{data, custom, maxCustomFiles, pending}`); no device traffic - since v5.8.1 this is what the device list's Details dialog renders, which is why no engine page needs a device picker |
 | `sy_search` | `text`, `level`, `source`, `meshId`, `nodeId`, `from`, `to`, optional `groups:'1'` | (v5.8.0) searches the stored events server-side (`{hits:[{nodeId,device,group,time,src,lvl,id,prov,msg}] (<=500, newest first), total, groups?}`); ids are format-validated (a well-formed but unknown mesh id yields no hits, not an error) |
 | `sy_correlate` | — | (v5.8.0) `{groups:[{key,src,id,lvl,prov,shape,devices,deviceNames,count,newest}]}` - stored events grouped by source+id+level+message shape, only groups seen on >1 device, biggest first, capped 50 |
 | `sy_custom_get` / `sy_custom_save` | `nodeId` / `nodeId`, `paths` (array or newline text) | (v5.8.0) the per-device log file list (`sy_custom_get` also answers `maxCustomFiles`, v5.8.1); save validates with `sySanitizePaths(list)` against the CONFIGURED maximum and REFUSES the whole list naming the offenders when one path is unusable (configuring logs must not silently half-apply); stored in `syslog-custom.json` |
@@ -564,12 +564,15 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   `#<main>/<sub>`: the anchors hold the real hash and are NOT prevented, so the `hashchange` event is the single
   driver (`applyHash`) - a copied link restores the view and the browser back button walks through the visited
   views. An unknown or missing hash lands on `vulns/assessment` (the default since v4.9.0).
-    Devices -> Device list (`loadDeviceList`) - since v5.8.1 THE device selection for every engine, and the per-device
-      home of local users and of stored events; Local users (`loadUsersSection`, v5.7.0 issue #11: documentation, the
-      fleet summary of stored listings and the log - NO device picker),
+    Devices -> Device list (`loadDeviceList`) - since v5.8.2 THE device selection of the whole plugin and the only
+      per-device surface of the local-users and logs/events engines: its merge reads `os_status`, `wg_status`,
+      `dr_status`, `lic_status`, `sw_fleet`, `lu_status` and `sy_status`, its *Details* dialog does the per-device
+      work of every engine, and the page bottom carries the OS update log and the local-users log;
       Logs & events (`loadSyslogSection`, v5.8.0 issue #14: fleet search over the STORED events with an
-      all-devices/one-location scope, correlation, schedule, log - NO device picker), PC reset (`loadDrStatus`),
-      Device report (ONE-CLICK link);
+      all-devices/one-location scope, correlation and log - NO device picker, and since v5.8.2 no fields of its own
+      either), PC reset (`loadDrStatus`), Device report (ONE-CLICK link);
+    (v5.8.2 removed the `Local users` sub-tab and both of its partials - `loadUsersSection` and `luPollTimer` are
+      gone; its documentation moved into the hover help of the buttons it described, its log into the device list.)
     Software -> Software list (`loadSwFleet`), Software updates (`loadWgTab`, the winget CONFIGURATION),
       Deployment (`loadSwTab`), License keys (`loadLicenseSection`, configuration + rules);
     Vulnerabilities -> Assessment (the findings table + the inline location row, the default landing),
@@ -606,19 +609,34 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 - **Hover help (issue #9):** every action button carries `data-help="<key>"`; one delegated `mouseover` listener
   (`bindHelpBox`) shows `HELP[key]` in the fixed box at the lower right (`#helpBox`). The texts are the per-action
   breakdown of the info boxes, so the explanation is where the hand is. A new action button must add its key.
+- **A help key that does not exist is a silent loss (v5.8.2):** `tools/check.js` compares the keys the markup and
+  the navigation tree reference with the HELP registry and fails on a difference in either spelling - a nav entry
+  pointing at a removed page used to be invisible, exactly like `dl.setpw` was from v5.7.0 to v5.8.1.
 - **No double documentation (v5.4.1):** an info box at the top of a panel carries only what NO button hover can
   say (what the page is for, safety disclosures, cross-references); everything a specific button does lives in
   `HELP` only. When a control moves or is removed, its prose moves with it into the hover help - the inventory
   fixture makes the moved text visible in review.
+- **Details of one device is a DIALOG, not an expanded row (v5.8.2):** the Device list's *Details* button calls
+  `dlOpenDetails(id)`, which fills `#invModalBody` (shell: `.modal-mask#invModal` in `views/assessment.handlebars`)
+  from `dlApp.details[id]` or by fetching `dev_details` + `lu_get` + `sy_get` in one `Promise.all`; `dlDetailsHtml`
+  renders it as `.mgrid` cards (`.msec`, wide ones for the lists). Because it is no longer inside the table, a
+  re-render cannot touch it - the v5.4.1 inject-the-cache rule still applies, and every async write
+  is guarded by `dlApp.modalId === id` so a late answer cannot paint into a dialog that was closed or switched. The
+  delegated action handler is bound to BOTH `#dlDeviceBody` and `#invModalBody` (`dlActClick`), and an action that
+  needs its sibling inputs looks inside its own card with `dlScopeOf(el)` (`.msec`, falling back to the `td` of the
+  software list) - `closest('td')` would find nothing in the dialog. Closing: `#invModalClose`, a click on the mask
+  or Escape, and `selectSub` closes it when the view changes.
 - **On-demand details are cached (v5.4.1):** `dev_details` / `sw_details` answers are stored in
   `dlApp.details[id]` / `swfApp.details[name]` for the lifetime of the open page. Re-renders (sorting, filtering,
   the status poll) inject the cache and do NOT refetch; only the *Refresh details* button inside the block
   re-reads the server (`dlLoadDetails(id, true)` / `swfLoadDetails(..., true)`). Without that cache every poll
-  looked like a stuck request loop (reported by the user).
+  looked like a stuck request loop (reported by the user). The SOFTWARE list still expands a row - its detail cells are keyed by program name.
 - **Detail rows are keyed by NAME, and rows are found by walking up to the `<tr>` (v5.4.2):** a row index breaks
   as soon as a filter or a re-render shifts rows, and a `parentNode.parentNode` chain breaks the moment a button
   gets a wrapper (`.cellacts`) - both happened and made "Details" silently do nothing (no request at all). Use
-  `rowOf(el)` (climb until `tagName === 'TR'`) and `swfKey(name)`/the `dld-<safeid>` ids for the detail cell.
+  `rowOf(el)` (climb until `tagName === 'TR'`) and `swfKey(name)` for the software list's detail cell; the DEVICE
+  list needs neither any more, because its Details has no row position at all (v5.8.2 dialog). Never address a
+  detail cell by row index.
 - **Background polls belong to the open view only (v5.4.2):** every poller checks `currentSub` before scheduling
   (`dlPollIfBusy` -> 'devicelist', `wgPollState` -> 'updates', the license poll -> 'license', `drPollTimer` ->
   'reset', `swPollTasks` -> 'deploy', `asPollStatus` -> its generation token `asPollGen` plus 'asset'), and
@@ -789,8 +807,15 @@ engine must not add a `select` with one option per machine. The pattern instead:
 device list merge (`loadDeviceList` posts its `*_status`), the row shows counts, the row's *Details* block does the
 per-device work (it may fetch the engine's stored `*_get` answer in the same `Promise.all`), and a batch runs over
 the ticked rows through the existing routes. An engine page keeps what is genuinely fleet-wide - search,
-correlation, schedules, documentation and its log - and says where the per-device part lives. Its scope select is
-either nothing or LOCATIONS (a short list, e.g. `syScope`), never devices.
+correlation and its log - and says where the per-device part lives. Its scope select is either nothing or LOCATIONS
+(a short list, e.g. `syScope`), never devices.
+
+Two consequences, both applied in v5.8.2: (1) **if the page would hold nothing but prose and a log, it gets no page**
+- the `Devices > Local users` panel was removed and its safety documentation moved into the hover help of exactly the
+buttons it described (`lu.list`, `lu.onepw`, `lu.delete`, `dl.userscol`, `dl.setpw`, ...); its log became a button at
+the bottom of the device list. (2) **a server setting never belongs to an engine page** - the logs/events interval and
+the per-device file maximum moved to `Settings > General` (same field ids, so the ONE shared `doSaveSettings` path and
+`applyConfigSourceUi` revert wiring still work, and the revert message finally lands in a visible `#settingsMsg`).
 
 ## Winget auto-update engine (verified contracts)
 
@@ -1333,8 +1358,8 @@ longer duplicates it - drift between the two files was the reason for the move):
 | `vulnerabilityScanner.osUpgradeUrgentDays` | `365` | "OS upgrade is urgent this many days before support ends" (0 = only after support ended; drives `urgent` vs `available` in the OS Updates tab) |
 | `inventoryScanner.collectIntervalMinutes` | `1440` | Collect inventory every N minutes (`0` = off) |
 | `inventoryScanner.collectOnAgentConnect` | `true` | "Collect when an agent connects" |
-| `inventoryScanner.syslogMaxCustomFiles` | `12` | Maximum number of admin-configured log FILES per device (1..50, v5.8.1 - it was a hard-coded five); edited in Devices > Logs & events with source select + revert. Lowering it does not delete a device's stored list, it only stops sending the surplus paths |
-| `inventoryScanner.syslogCollectIntervalHours` | `0` | Automatic logs & events collection every N hours (`0` = off, on demand only - v5.8.0); edited in Devices > Logs & events with the usual source select + revert |
+| `inventoryScanner.syslogMaxCustomFiles` | `12` | Maximum number of admin-configured log FILES per device (1..50, v5.8.1 - it was a hard-coded five); a field of **Settings > General** since v5.8.2, with the usual source select + revert. The paths themselves stay per device (device list Details). Lowering it does not delete a device's stored list, it only stops sending the surplus paths |
+| `inventoryScanner.syslogCollectIntervalHours` | `0` | Automatic logs & events collection every N hours (`0` = off, on demand only - v5.8.0); a field of **Settings > General** since v5.8.2, with the usual source select + revert. Devices > Logs & events shows a loud notice instead when the schedule is off |
 | `wingetUpdater.enabled` | `false` | Automatic winget updates on/off (Updates tab) |
 | `wingetUpdater.updateMeshes` | none | Device groups that receive AUTOMATIC updates (a package/manual run ignores this list, exclusions still apply) |
 | `wingetUpdater.excludeNodes` | none | Node ids permanently excluded from every batch |
@@ -2401,3 +2426,52 @@ the five-file limit was asked about, and the two new engines brought back the de
   integrity-relevant, the configurable cap, the range in the validation list), AGENTS.md (the new
   "Answer transport and device selection" section, module rows, three route contracts, nav, config table, this history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.0 -> 5.8.1.
+
+v5.8.2 (this release): four panel changes the maintainer asked for - column order, the Local users page is gone, the two
+logs settings belong to Settings, and Device Details is a dialog instead of an expanded row.
+- **Column order of the device list:** the four read-only summaries (Findings, License, Users, Events) now sit left of
+  the action columns (Software updates, OS, Troubleshoot/restart) in both the `<thead>` and `renderDeviceList`, so a row
+  reads "what is this machine" before "what can I do to it". Sorting keys, widths and colspan are unchanged.
+- **The `Devices > Local users` page is gone** (`views/partials/{panels,js}/users.handlebars` deleted, nav entry, loader
+  and `luPollTimer` removed with it). All of its functionality was already in the device list; what remained was prose
+  and a log. Following the v5.4.1 "no double documentation" rule, every sentence of its info box moved to the hover
+  help of the button it describes (`lu.list` - nothing runs automatically; `lu.onepw` - the password handling and the
+  deliberate no-transcript; `lu.disable`/`lu.delete`/`lu.rename` - the device-side lockout guards; `lu.delprofiles` -
+  irreversible, in-use refused twice, domain profiles; `dl.userscol` - orphan/domain honesty and "this column plus
+  Details is the whole engine"; `lu.log` - counts only), and the local-users log became a button at the bottom of the
+  device list (`dlLuLogBtn`/`dlLuLog`, still `get_log type users`). No route changed, so `lu_list`/`lu_get`/`lu_apply`/
+  `lu_status`/`lu_setpw`/`lu_delprofiles` are all still reachable - from the row, the batch row and the dialog.
+- **The two logs & events fields moved to Settings > General** (`setSyInterval`, `setSyMaxFiles` + their source selects;
+  ids unchanged, so `loadSettings`/`doSaveSettings`/`applyConfigSourceUi` needed nothing). The engine page lost its own
+  Save button - saving a single field from a panel that does not own the form was the bug class behind the v5.4.0
+  atomic-route rule - and a revert now reports into the visible `#settingsMsg` instead of a hidden box on another page.
+  In its place the page shows `syNotice`: a red banner when the schedule is off AND nothing is stored ("this search has
+  no data - not a clean fleet"), an amber one when the store only came from on-demand reads (`syShowNotice`, driven by
+  the `intervalHours` + per-device counts `sy_status` already answers). The info box shrank to page purpose + cross-reference.
+- **Device Details is a near page-filling modal now** (`#invModal` shell in `views/assessment.handlebars`, CSS
+  `.modal-mask`/`.modal`/`.mgrid`/`.msec`, `dlOpenDetails`/`dlShowDetails`/`dlCloseDetails`). The same data in cards:
+  identity + hardware facts, findings, blind spots, programs (two columns), one Engine-history card, licenses, accounts +
+  profiles, and the stored events with their file list; it closes on the button, on Escape, on a click beside it and on
+  leaving the view. The expanded `<tr class="dldetail">` row and its Show/Hide toggle are gone, `dlApp.open` became
+  `dlApp.modalId`, and the v5.4.1 cache rule survived deliberately - the dialog is outside the table, so a re-render
+  cannot refetch it, and every async write is guarded by `dlApp.modalId === id`. The action handler is now ONE function
+  (`dlActClick`) bound to `#dlDeviceBody` AND `#invModalBody`, and controls that belong to a button look for their
+  siblings inside their card (`dlScopeOf` = `.msec`, fallback `td`) instead of `closest('td')`.
+- **Nothing was dropped:** an audit against v5.8.1 compared the sets the panel actually uses - 64 distinct POST routes,
+  every `data-op` batch operation and every row/cell action are identical (only `lu.refresh` disappeared, because its
+  button did), every `$(id)`/`getElementById` reference in the JS resolves to a static or self-created element, and the
+  fixture diff shows 236 ids (7 removed, 8 new) over 12 panels.
+- tools/check.js: the HELP-key guard now also collects the navigation tree's help: 'key' strings (112 keys
+  checked instead of 95), because renderSubnav turns those into data-help at runtime and a dead one - the removed
+  nav.users - was invisible before. Proven by breaking one key: check fails, restoring it makes it green.
+- Tests: +10 render assertions in tools/test-views.js (94 PASS) for the column order, the gone page (no nav entry, no
+  loader, no poll timer), the still-reachable lu routes, the log under the table, the dialog handlers + Escape, the
+  surviving cache and the `modalId` guard, the card markup without the detail row, the Settings fields without a second
+  Save button, the empty-store notice and the moved safety disclosures; the two rowOf/picker assertions were reworded for
+  the new structure. test-plugin unchanged (869 PASS + 5 SKIP / 108 steps) - no route, handler, engine, agent script or
+  data file was touched. Panel inventory regenerated in the same commit (236 ids, 72 help texts, 5 links, 12 panels).
+- Docs: README (the Devices section now describes one page for the accounts engine, the dialog, the new column order and
+  the Settings fields), SECURITY.md (the local-users scope paragraph names the device list), AGENTS.md (module row, two
+  route rows, the nav list, the Details-dialog rule, the rowOf rule, two config-table rows, the device-selection rule
+  and this history).
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.1 -> 5.8.2.

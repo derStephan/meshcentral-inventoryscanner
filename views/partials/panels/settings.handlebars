@@ -28,6 +28,23 @@
                 <div><input type="checkbox" id="setCollectOnConnect">
                     <div class="hint">Staggered randomly (5s to 5min) so reconnecting fleets do not cause a load spike.</div></div>
 
+                <label for="setSyInterval">Collect logs &amp; events automatically every (hours)</label>
+                <div><input type="number" id="setSyInterval" min="0" max="8760" class="num">
+                    <select id="setSyIntervalSrc" class="srcsel"></select>
+                    <div class="hint">0 = off (on demand only, the default) - then Devices &gt; Logs &amp; events shows only
+                    what a <em>Collect</em> button read. The run is the identical read-only collection on every online
+                    Windows/Linux device; like the license schedule it needs no extra switch because reading logs
+                    changes nothing on the device.</div></div>
+
+                <label for="setSyMaxFiles">Log files per device (maximum)</label>
+                <div><input type="number" id="setSyMaxFiles" min="1" max="50" class="num">
+                    <select id="setSyMaxFilesSrc" class="srcsel"></select>
+                    <div class="hint">How many own log file paths ONE device may have (1-50, default 12); the paths
+                    themselves are listed per device in the device list's Details. The count bounds the device ANSWER,
+                    which is capped at 400 events plus 600 file lines, so this is a configuration limit and not a
+                    performance one. Lowering it does not forget a device's stored paths - it only stops sending the
+                    surplus ones until it is raised again.</div></div>
+
                 <label for="setAutoMatch">Auto-map unknown software names to CPE products</label>
                 <div><input type="checkbox" id="setAutoMatch">
                     <div class="hint">Programs without a table entry are matched against the CPE product names that actually exist in the

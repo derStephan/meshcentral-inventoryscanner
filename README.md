@@ -32,13 +32,14 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
   for machines whose update service is stuck.
 * **Restart and PC reset** - restart a device with a message to its user, or reset a Windows PC to factory state.
   Both are per device, both need the device name typed to confirm, and neither ever happens automatically.
-* **Local users** - list the local accounts of a device (administrators highlighted), add/change/disable/delete
-  them, set one administrator password across many devices, and delete old user profiles permanently. Manual
-  only, never scheduled, and the device refuses to lock itself out.
+* **Local accounts and profiles** - list the local accounts of a device (administrators highlighted), add/change/
+  disable/delete them, set one administrator password across many devices, and delete old user profiles permanently.
+  All of it from the device list (its *Users* column and the Details dialog), manual only, never scheduled, and the
+  device refuses to lock itself out.
 * **Logs & events** - read the error/warning events of a device (Windows event logs, Linux journal/syslog) plus
   its own log files (how many per device is a setting, 12 by default), search the stored events across all devices
-  or one location, and see which events appear on several devices at once. Read-only, stored on your server,
-  schedule opt-in.
+  or one location, and see which events appear on several devices at once. Read-only, stored on your server, and the
+  opt-in schedule (off by default) is set under Settings - the page says so when nothing is being collected.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -107,20 +108,22 @@ in a new tab, with one click.
 
 ### Devices
 
-**Device list** - one row per device with everything the server already knows: online state, operating system and
-release state, pending software updates, findings, collected licenses, the local accounts and the stored
-error/warning events. Click a column header to sort, filter by name/group/OS, and tick several devices to run one
-operation on all of them. **This table is how a device is selected for every engine** - the long device
-drop-downs those pages used to carry are gone.
+**Device list** - one row per device with everything the server already knows: online state, operating system, then
+the four read-only summaries (**findings, licenses, users, events**) and then the columns you act in (pending
+software updates, OS state, troubleshoot/restart). Click a column header to sort, filter by name/group/OS, and tick
+several devices to run one operation on all of them. **This table is how a device is selected for every engine** -
+there are no device drop-downs anywhere, and since v5.8.2 no engine page for a single device either.
 
 Per device you can: run a **dry run** or the real **software update**, **exclude**/**include** it from the automatic
 batches, run **OS updates** or an **OS upgrade**, **diagnose** or **repair** Windows Update, send a **message to the
 user**, and **reboot** it. With devices ticked you can also **read their users** and **read their logs & events**, and
-set **one administrator password on all of them**. **Details** opens everything stored about that machine on demand -
-hardware, installed programs, its findings, the last run of every engine, the license state, the **local accounts and
-profiles** (with the add/change/enable/disable/rename/delete and profile-cleanup buttons for that device) and the
-**stored events** with a filter box and the list of that device's own log files. Details are fetched once and kept
-while the page is open (sorting, filtering and status updates do not re-fetch them); a button inside refreshes.
+set **one administrator password on all of them**. **Details** opens a near page-filling **dialog** with everything
+stored about that machine: identity and hardware, its findings and blind spots, the installed programs, the last run
+of every engine, the licenses, the **local accounts and profiles** (with the add/change/enable/disable/rename/delete
+and profile-cleanup buttons for that device) and the **stored events** with a filter box and the list of that device's
+own log files. It is built from what this server has stored (fetched once, kept while the page is open; the button
+inside re-reads it) and closes with *Close*, *Escape* or a click beside it. At the bottom of the page are the logs of
+the engines that work from here: the OS update log and the local-users log.
 
 Fleet-wide buttons (*force OS updates*, *force OS Upgrade (urgent/all)*) act on every non-excluded device with a
 reported Windows or Linux OS - the upgrade buttons only on devices that are provably outdated and have an upgrade path
@@ -131,12 +134,13 @@ files. A read-only **Check** must pass first (tool present, build new enough, re
 BitLocker state; it also reports whether the device runs on battery), you must type the device name, and "Remove
 everything" is blocked while BitLocker is on until you confirm that the recovery key is available.
 
-**Local users** (Windows and Linux) - read the local accounts of a device with the **administrators highlighted**,
-then add, change, enable/disable, rename or delete them; set **one administrator password on many devices at once**;
-and remove old user profiles from the disk permanently. All of it is done in the **Device list** (the row's *Users*
-column and its Details block, or the ticked devices for the shared password); the *Local users* page itself carries
-the explanation, the fleet summary and the log - it has no device picker. Listing is read-only and separate from
-changing anything. This is the one engine that deletes data, so it is gated like the reset: nothing runs
+**Local accounts and profiles** (Windows and Linux, issue #11) - list the local accounts of a device with the
+**administrators highlighted**, then add, change, enable/disable, rename or delete them, set **one administrator
+password on many devices at once**, and remove old user profiles from the disk permanently. All of it happens in the
+**Device list**: the *Users* column shows what the last listing stored, **Details** has the buttons for one device and
+the ticked rows are the batch. There is no separate page (v5.8.2 - it had become nothing but prose and a log) and no
+device picker; the explanations sit in the hover help of the buttons they belong to. Listing is read-only and separate
+from changing anything. This is the one engine that deletes data, so it is gated like the reset: nothing runs
 automatically (no switch, no schedule), profile deletion needs the device name typed and only accepts profiles a
 previous listing reported, profiles of logged-on sessions are refused here and again on the device, and a device
 refuses to disable, delete or rename its **last enabled administrator** - the built-in administrator (RID 500 /
@@ -144,24 +148,26 @@ uid 0) can only ever get a new password, never be disabled, renamed or deleted. 
 compared on the server, travel base64 in the one-shot script and are never stored, logged or shown again; this
 engine writes no transcript file on the device for exactly that reason. Two honest limits: a profile whose SID has
 no *local* account may belong to a **domain** user (look twice before deleting), and on Linux enable/disable is the
- password lock while a rename does not move the home directory.
+password lock while a rename does not move the home directory.
 
 **Logs & events** (Windows and Linux) - reads the **error and warning events** of a device: on Windows the
 System, Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on Linux the
 journal at warning priority or, without journalctl, the error/warning lines of `/var/log/syslog` /
 `/var/log/messages`. Plus, per device, **your own log files** (their last 200 lines each, up to
-`syslogMaxCustomFiles` - 12 by default, 1..50) - configured per device in the device list's Details, not in a
-shared table, so one machine's paths never ship to every server. Reading is strictly read-only. The events are
-stored on this server, and then:
+`syslogMaxCustomFiles` - 12 by default, 1..50) - the paths are listed per device in the device list's Details, the
+maximum is a Settings field, so one machine's paths never ship to every server. Reading is strictly read-only, and
+the events are stored on this server. Then:
 - **One device** is collected, read, filtered and given its file list from the **Device list** (its *Events* column
-  and its Details block). The *Logs & events* page carries the fleet part: search, correlation, schedule, log.
+  and its Details dialog). The *Logs & events* page carries the fleet part only: search, correlation and the log.
 - **Search** runs over the stored events of all devices or of one location - free text, level and
   source/provider filter. No device is contacted for a search.
 - **Correlation** groups stored events by log, event id, level and message *shape* (digits replaced by `#`)
   and shows the groups seen on **more than one device** - the hint that a problem is fleet-wide. It groups, it
   does not diagnose: identical shapes can have different causes.
-- **Schedule** is opt-in (`0 = off`, the default): the identical read-only collection on every online
-  Windows/Linux device, like the license schedule.
+- **Nothing collected is said out loud**: the automatic interval (and the file maximum) live under
+  **Settings > General**. When the interval is 0 the page shows a banner - either "nothing is collected" (empty
+  store) or "automatic collection is off, this came from on-demand reads only" - so an empty search can never be
+  misread as a clean fleet.
 
 Event text can contain machine names, paths and user names; it stays on this server like the collected license
 keys, and the plugin log records counts only. Every device answer - event messages, winget and apt output, account
@@ -251,10 +257,11 @@ available) plus `License` and `License Source` (only filled when a collection ra
 ### Settings
 
 **General** - scan interval, which locations are scanned, notification threshold and mode, inventory collection
-interval, the OS-support data source, the urgency window for OS upgrades, and the device-group table with
-per-group thresholds. Every value shows where it comes from (your setting, `config.json`, or the built-in default)
-and can be reverted individually; *Reset all* hands control back to `config.json`. Changes apply immediately, no
-restart, and the plugin never writes MeshCentral's `config.json`.
+interval, the logs & events schedule and the maximum number of own log files per device, the OS-support data source,
+the urgency window for OS upgrades, and the device-group table with per-group thresholds. Every value shows where it
+comes from (your setting, `config.json`, or the built-in default) and can be reverted individually; *Reset all* hands
+control back to `config.json`. Changes apply immediately, no restart, and the plugin never writes MeshCentral's
+`config.json`.
 
 **Asset management** - the optional connector that pushes your aggregated lists to an external system. Choose
 **Generic** and describe the request yourself (method, headers and a JSON body template with placeholders such as

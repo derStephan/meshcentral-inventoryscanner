@@ -216,7 +216,10 @@ Please report security vulnerabilities by opening an issue.
   LOCAL account as such, because on a domain member that is usually a domain profile, not garbage. (e) *Scope:*
   Windows and Linux only, online devices only, one runcommands session per agent (every other engine's pump and
   dispatch skips a node with an `luPending` entry and vice versa), and the usual admin gate plus request header on
-  all six routes.
+   all six routes. Since v5.8.2 every one of those actions is reached from the Device list (its *Users* column, its
+   Details dialog and the ticked-row batch); there is no separate page, which changes nothing about a single gate -
+   the routes, their validation and their confirmations are the same ones.
+
   **Logs & events (v5.8.0, issue #14)** is read-only by construction (`Get-WinEvent`, `journalctl`/`tail` of the
   configured files - no write, no clear, no service call), but its payload is the first one that is *text from
   foreign sources*: event messages and log lines can contain machine names, paths, user names and application

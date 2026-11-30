@@ -53,6 +53,8 @@
   "cpeVendor",
   "dlDeviceBody",
   "dlFilter",
+  "dlLuLog",
+  "dlLuLogBtn",
   "dlMsg",
   "dlOsLog",
   "dlOsLogBtn",
@@ -87,6 +89,11 @@
   "helpText",
   "helpTitle",
   "invFloat",
+  "invModal",
+  "invModalBody",
+  "invModalClose",
+  "invModalSub",
+  "invModalTitle",
   "licCollectAllBtn",
   "licCustomBody",
   "licLabel",
@@ -104,11 +111,6 @@
   "locCountTxt",
   "locList",
   "locationPanel",
-  "luDeviceInfo",
-  "luLog",
-  "luLogBtn",
-  "luMsg",
-  "luRefreshBtn",
   "mainnav",
   "msg",
   "nvdLog",
@@ -201,8 +203,8 @@
   "syLog",
   "syLogBtn",
   "syMsg",
+  "syNotice",
   "syRunInfo",
-  "sySaveBtn",
   "syScope",
   "sySearchBtn",
   "sySource",
@@ -219,7 +221,6 @@
   "tab-swlist",
   "tab-syslog",
   "tab-updates",
-  "tab-users",
   "updateNvdInfo",
   "updateNvdNowBtn",
   "vulnDataMsg",
@@ -262,6 +263,14 @@
   {
    "head": "Staggered randomly (5s to 5min) so reconnecting fleets do not cause a load spike",
    "len": 81
+  },
+  {
+   "head": "0 = off (on demand only, the default) - then Devices &gt; Logs &amp; events show",
+   "len": 301
+  },
+  {
+   "head": "How many own log file paths ONE device may have (1-50, default 12); the paths th",
+   "len": 406
   },
   {
    "head": "Programs without a table entry are matched against the CPE product names that ac",
@@ -349,23 +358,11 @@
   },
   {
    "head": "One row per device, built from the data already stored on this server - opening ",
-   "len": 1221
+   "len": 789
   },
   {
-   "head": "Everything about the accounts and profiles of ONE device - listing them with the",
-   "len": 2264
-  },
-  {
-   "head": "Reads the error and warning events of a device - on Windows the System, Applicat",
-   "len": 1768
-  },
-  {
-   "head": "0 = off (on demand only, the default). The run is the identical read-only collec",
-   "len": 211
-  },
-  {
-   "head": "How many own log file paths ONE device may have (1-50, default 12). The count bo",
-   "len": 338
+   "head": "This page is the FLEET part: a search over the error/warning events this server ",
+   "len": 625
   },
   {
    "head": "Every distinct installed program across all devices, with how many carry it, whi",
@@ -444,16 +441,20 @@
    "len": 125
   },
   {
-   "head": "' + esc(hw.manufacturer || '') + ' ' + esc(hw.model || '') + (hw.serial ? ' · se",
-   "len": 522
+   "head": "Loading the details of this device...",
+   "len": 37
   },
   {
-   "head": "' + esc(d.device.os || '') + (d.device.windowsBuild ? ' (build ' + esc(d.device.",
-   "len": 165
+   "head": "Loading the details of this device...",
+   "len": 37
   },
   {
-   "head": "' + cov.slice(0, 12).map(function (x) { return esc(x.software) + ': ' + esc(x.st",
-   "len": 105
+   "head": "The same findings the reports and the CSV show for this device.",
+   "len": 63
+  },
+  {
+   "head": "Programs this plugin could not check - the blind spot of the coverage rate, not ",
+   "len": 95
   },
   {
    "head": "running since ' + esc(fmtLocal(wg.pending.since)) + '",
@@ -464,8 +465,8 @@
    "len": 123
   },
   {
-   "head": "Every package of that run with its outcome - a failed row shows the exit code (d",
-   "len": 122
+   "head": "Every package of that run with its outcome; a failed row shows the exit code (de",
+   "len": 114
   },
   {
    "head": "' + esc(osi.pending.kind || 'run') + ' in flight",
@@ -476,20 +477,28 @@
    "len": 53
   },
   {
-   "head": "' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? '\"Keep ",
-   "len": 301
+   "head": "' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? 'Keep m",
+   "len": 297
   },
   {
-   "head": "' + (li.enabled ? 'enabled' : 'disabled (Software &gt; License keys)') + (li.tim",
-   "len": 551
+   "head": "' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; Licen",
+   "len": 571
   },
   {
-   "head": "read ' + esc(fmtLocal(luD.time || '')) + ' &middot; ' + luU.length + ' account(s",
-   "len": 112
+   "head": "never read - no account data of this device is stored yet.",
+   "len": 58
   },
   {
-   "head": "collected ' + esc(fmtLocal(syD.time || '')) + ' &middot; ' + syE.length + ' even",
-   "len": 146
+   "head": "read ' + esc(fmtLocal(luD.time || '')) + ' · ' + luU.length + ' account(s), ' + ",
+   "len": 105
+  },
+  {
+   "head": "never collected - no events of this device are stored yet.",
+   "len": 58
+  },
+  {
+   "head": "collected ' + esc(fmtLocal(syD.time || '')) + ' · ' + syE.length + ' event(s)' +",
+   "len": 132
   },
   {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
@@ -531,7 +540,6 @@
   "devices/devicelist",
   "devices/reset",
   "devices/syslog",
-  "devices/users",
   "settings/asset",
   "settings/general",
   "software/deploy",

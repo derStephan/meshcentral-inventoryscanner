@@ -175,9 +175,11 @@ for (const p of partialNames.filter(function (x) { return x.indexOf('js/') === 0
         stray >= 0 ? frag.substring(Math.max(0, stray - 40), stray + 40) : undefined);
 }
 
-// 2c. hover-help registry (issue #9): EVERY static data-help key must exist in HELP. A missing key is not an
+// 2c. hover-help registry (issue #9): EVERY static help key must exist in HELP. A missing key is not an
 //     error at runtime - helpShow() simply hides the box - so the button silently loses its explanation, which
-//     is exactly the "quiet loss" class this repo has been bitten by (v4.9.6). Keys built dynamically
+//     is exactly the "quiet loss" class this repo has been bitten by (v4.9.6, and dl.setpw until v5.8.1).
+//     Two spellings are collected: the markup's data-help="k" and the navigation tree's help: 'k' (renderSubnav
+//     turns the latter into data-help at runtime, so a typo there was invisible). Keys built dynamically
 //     (data-help="' + x + '") cannot be checked here and are skipped.
 const helpFile = path.join(partialsDir, 'js', 'help.handlebars');
 if (fs.existsSync(helpFile)) {
@@ -191,9 +193,9 @@ if (fs.existsSync(helpFile)) {
     for (const f of viewFilesAll) {
         if (f.rel === 'js/help.handlebars') { continue; }
         const src = fs.readFileSync(f.abs, 'utf8');
-        const ure = /data-help="([A-Za-z0-9_.\-]+)"/g;
+        const ure = /data-help="([A-Za-z0-9_.\-]+)"|help: '([A-Za-z0-9_.\-]+)'/g;
         let um;
-        while ((um = ure.exec(src)) !== null) { used.add(um[1]); }
+        while ((um = ure.exec(src)) !== null) { used.add(um[1] || um[2]); }
     }
     let missing = [];
     for (const k of [...used].sort()) { if (!helpKeys.has(k)) { missing.push(k); } }
