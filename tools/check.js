@@ -6,6 +6,7 @@
  * 2. assessment.handlebars inline <script>: extracts, node --check, and verifies it
  *    contains no accidental '{{' (Handlebars would eat it; only the '{{shortName}}'
  *    server token is allowed).
+ * 2c. every static data-help key of any view/partial exists in the HELP registry of js/help.handlebars.
  * 3. JSON validity of config files.
  * 4. res.render('<name>') calls (entry + lib/) match views/<name>.handlebars files EXACTLY
  *    (case-sensitive; a mismatch is a 500 on Linux but passes on Windows).
@@ -172,6 +173,31 @@ for (const p of partialNames.filter(function (x) { return x.indexOf('js/') === 0
     const stray = frag.replace(/\{\{shortName\}\}/g, '').indexOf('{{');
     report('partial ' + p + ' has no stray {{ (Handlebars would eat it)', stray < 0,
         stray >= 0 ? frag.substring(Math.max(0, stray - 40), stray + 40) : undefined);
+}
+
+// 2c. hover-help registry (issue #9): EVERY static data-help key must exist in HELP. A missing key is not an
+//     error at runtime - helpShow() simply hides the box - so the button silently loses its explanation, which
+//     is exactly the "quiet loss" class this repo has been bitten by (v4.9.6). Keys built dynamically
+//     (data-help="' + x + '") cannot be checked here and are skipped.
+const helpFile = path.join(partialsDir, 'js', 'help.handlebars');
+if (fs.existsSync(helpFile)) {
+    const hsrc = fs.readFileSync(helpFile, 'utf8');
+    const helpKeys = new Set();
+    const hre = /^\s{12}'([A-Za-z0-9_.\-]+)': \[/gm;
+    let hm;
+    while ((hm = hre.exec(hsrc)) !== null) { helpKeys.add(hm[1]); }
+    report('the HELP registry was found in views/partials/js/help.handlebars', helpKeys.size > 50, helpKeys.size + ' key(s)');
+    const used = new Set();
+    for (const f of viewFilesAll) {
+        if (f.rel === 'js/help.handlebars') { continue; }
+        const src = fs.readFileSync(f.abs, 'utf8');
+        const ure = /data-help="([A-Za-z0-9_.\-]+)"/g;
+        let um;
+        while ((um = ure.exec(src)) !== null) { used.add(um[1]); }
+    }
+    let missing = [];
+    for (const k of [...used].sort()) { if (!helpKeys.has(k)) { missing.push(k); } }
+    report('every static data-help key exists in HELP (' + used.size + ' key(s) used)', missing.length === 0, missing.join(', '));
 }
 
 // 3. JSON files

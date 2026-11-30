@@ -3,12 +3,19 @@
                 One row per device, built from the data already stored on this server - opening this page sends no
                 command to any device. Hover any button and its explanation appears in the box at the lower right.
                 <br><br>
+                <strong>This table is where a single device is selected and worked on</strong> - it replaced the long
+                device drop-downs the engines used to carry, so the per-device actions of every engine (software
+                updates, OS updates and upgrades, Windows Update repair, licenses, local users and profiles, log
+                files and stored events) are row buttons or live inside <em>Details</em>. <em>Details</em> also shows
+                the stored accounts and the stored error/warning events of that device, read from this server.
+                <br><br>
                 <strong>Reboot</strong> and a <strong>reset</strong> are the only actions that restart a machine: never
                 batched, never automatic, always per device and with the device name typed to confirm. Everything else
-                here (software updates, OS updates, upgrades, Windows Update repair, license collection) never reboots -
-                a needed restart is only reported. The fleet OS buttons and the upgrade reference are above the table,
-                the OS update log is at the bottom of this page; <em>Details</em> opens everything stored about one device
-                on demand and is kept in memory while the page is open (the button inside refreshes it).
+                here (software updates, OS updates, upgrades, Windows Update repair, license collection, reading
+                accounts and reading logs) never reboots - a needed restart is only reported. The fleet OS buttons and
+                the upgrade reference are above the table, the OS update log is at the bottom of this page;
+                <em>Details</em> is fetched once and kept in memory while the page is open (the button inside
+                refreshes it).
             </div>
             <div class="controls">
                 <button id="dlRefreshBtn" class="small" data-help="dl.refresh">Refresh</button>
@@ -22,8 +29,23 @@
                 <button class="dlRun" data-op="osupgrade" data-help="dl.osupgrade">OS upgrade</button>
                 <button class="dlRun" data-op="troubleshoot" data-help="dl.troubleshoot">Windows Update repair</button>
                 <button class="purple dlRun" data-op="licenses" data-help="dl.licenses">Collect licenses</button>
+                <button class="dlRun" data-op="users" data-help="dl.users">Read users</button>
+                <button class="dlRun" data-op="syslogs" data-help="dl.syslogs">Read logs &amp; events</button>
+                <button class="dlRun" data-op="setpw" data-help="dl.setpw">Set admin password&hellip;</button>
                 <button class="dlRun" data-op="asset" data-help="dl.asset">Push to asset system</button>
                 <span id="dlRunInfo" class="hint"></span>
+            </div>
+            <div class="controls" id="dlSetPwForm" style="display:none;background:#fff6f6;border:1px solid #e0b4b4;border-radius:6px;padding:8px;">
+                <span class="hint">New password for the ticked online devices &mdash;</span>
+                <select id="dlPwTarget" class="filter-select">
+                    <option value="builtin">built-in administrator</option>
+                    <option value="named">account named here:</option>
+                </select>
+                <input id="dlPwName" type="text" placeholder="account name" style="min-width:130px;">
+                <input id="dlPw1" type="password" placeholder="new password (8-120)" style="min-width:190px;" autocomplete="new-password">
+                <input id="dlPw2" type="password" placeholder="repeat" style="min-width:150px;" autocomplete="new-password">
+                <button id="dlPwGo" class="red" data-help="dl.setpw">Set on the ticked devices</button>
+                <button id="dlPwCancel" class="small">Cancel</button>
             </div>
             <div class="controls">
                 <span class="hint">All devices (fleet scope, not the selection):</span>
@@ -48,9 +70,11 @@
                         <th class="nosort" style="width:250px;">Troubleshoot / restart</th>
                         <th data-dlkey="vulns" style="width:86px;">Findings</th>
                         <th data-dlkey="license" style="width:70px;">License</th>
+                        <th data-dlkey="users" style="width:86px;" data-help="dl.userscol">Users</th>
+                        <th data-dlkey="events" style="width:80px;" data-help="dl.eventscol">Events</th>
                         <th class="nosort" style="width:74px;"></th>
                     </tr></thead>
-                    <tbody id="dlDeviceBody"><tr><td colspan="11" style="color:#888">Loading...</td></tr></tbody>
+                    <tbody id="dlDeviceBody"><tr><td colspan="13" style="color:#888">Loading...</td></tr></tbody>
                 </table>
             </div>
             <div id="dlMsg"></div>

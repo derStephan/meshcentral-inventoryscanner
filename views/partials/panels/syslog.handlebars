@@ -4,19 +4,28 @@
                 Reads the <strong>error and warning events</strong> of a device - on Windows the System,
                 Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on
                 Linux the journal at <code>warning</code> priority or, without journalctl, the error/warning
-                lines of <code>/var/log/syslog</code> / <code>/var/log/messages</code> - plus, per device, up to
-                five log <strong>files you configure yourself</strong> (their last 200 lines each). Reading is
-                strictly read-only; the events are stored on this server under the device's data folder and are
-                what the search and the correlation below read.
+                lines of <code>/var/log/syslog</code> / <code>/var/log/messages</code> - plus, per device, log
+                <strong>files you configure yourself</strong> (their last 200 lines each, up to the maximum
+                below). Reading is strictly read-only; the events are stored on this server under the device's
+                data folder and are what the search and the correlation below read.
                 <br><br>
-                <strong>Search</strong> runs over the stored events of all devices, one location or one device
-                (text, level, source, time window). <strong>Correlation</strong> groups stored events by log,
-                event id, level and message <em>shape</em> (digits replaced) and shows the groups seen on more
-                than one device - a hint that a problem is fleet-wide, not a diagnosis. Both need collected
-                data: press <em>Collect</em> per device or for all online devices, or enable the schedule below.
+                Everything about ONE device - collecting its events, looking at its stored events and listing the
+                files of YOUR OWN devices to tail - is in the <strong>Device list</strong>: the <em>Events</em>
+                column shows what is stored, <em>Details</em> opens the events and the file list of that device.
+                This page carries the FLEET part only: search, correlation, the schedule and the log. There is
+                deliberately no device picker here (the long device drop-downs were removed in v5.4.0).
+                <br><br>
+                <strong>Search</strong> runs over the stored events of all devices or of one location (text,
+                level, source, time window). <strong>Correlation</strong> groups stored events by log, event id,
+                level and message <em>shape</em> (digits replaced) and shows the groups seen on more than one
+                device - a hint that a problem is fleet-wide, not a diagnosis. Both need collected data: press
+                <em>Collect</em> per device in the device list or for all online devices here, or enable the
+                schedule below.
                 <br><br>
                 Event text can contain machine names, paths and user names - it stays on this server like the
-                collected license keys; the plugin log records counts only.
+                collected license keys; the plugin log records counts only. Messages arrive from the device as
+                BASE64 of their UTF-8 bytes, so a German <code>f&#252;r</code> in a DCOM or service message
+                cannot be mangled by the device's console code page any more (v5.8.1).
             </div>
             <div class="setgrid">
                 <label for="setSyInterval">Collect logs &amp; events automatically every (hours)</label>
@@ -25,18 +34,22 @@
                     <div class="hint">0 = off (on demand only, the default). The run is the identical read-only
                     collection on every online Windows/Linux device; like the license schedule it needs no extra
                     switch because reading logs changes nothing.</div></div>
+                <label for="setSyMaxFiles">Log files per device (maximum)</label>
+                <div><input type="number" id="setSyMaxFiles" min="1" max="50" style="width:90px">
+                    <select id="setSyMaxFilesSrc" class="srcsel"></select>
+                    <div class="hint">How many own log file paths ONE device may have (1-50, default 12). The
+                    count bounds the device ANSWER, which is capped at 400 events plus 600 file lines, so this
+                    is a configuration limit and not a performance one. Lowering it does not forget the stored
+                    paths of a device - it only stops sending the surplus ones until it is raised again.</div></div>
             </div>
             <div class="controls">
-                <button id="sySaveBtn" data-help="set.save">Save schedule</button>
+                <button id="sySaveBtn" data-help="set.save">Save</button>
                 <span id="syMsg"></span>
             </div>
             <div class="controls">
-                <select id="syDevice" style="min-width:260px;"></select>
-                <button id="syCollectBtn" class="rowbtn act" data-help="sy.collect">Collect from this device</button>
                 <button id="syCollectAllBtn" class="purple" data-help="sy.collectall">Collect from all online devices</button>
                 <span id="syRunInfo" class="hint"></span>
             </div>
-            <div class="hint" id="syDeviceInfo"></div>
             <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Search the stored events</h4>
             <div class="filter-row">
                 <input type="text" id="syText" class="filter-input" placeholder="text in message, provider or source...">
@@ -78,16 +91,6 @@
                     </tr></thead>
                     <tbody id="syCorrBody"><tr><td colspan="6" style="color:#888">Not computed yet.</td></tr></tbody>
                 </table>
-            </div>
-            <h4 style="font-size:13px;color:#0b3d6b;margin:14px 0 6px 0;">Own log files on this device</h4>
-            <div class="hint">One absolute path per line, at most five, no wildcards and no shell characters.
-            They are read with their last 200 lines on the next collection of this device. Unreadable paths are
-            reported as an error event, not as a failed run.</div>
-            <div class="controls">
-                <textarea id="syPaths" rows="3" style="min-width:420px;font-family:monospace;font-size:12px;" placeholder="C:\ProgramData\MyApp\app.log&#10;/var/log/myapp/error.log"></textarea>
-            </div>
-            <div class="controls">
-                <button id="syPathsSaveBtn" data-help="sy.paths">Save the file list for this device</button>
             </div>
             <div class="controls" style="margin-top:16px;">
                 <button id="syLogBtn" class="small" data-help="sy.log">Show the collection log</button>

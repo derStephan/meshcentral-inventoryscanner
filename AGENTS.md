@@ -34,7 +34,8 @@ Sub-folders INSIDE the repository (views/, tools/, lib/) are unpacked as-is and 
 tools/                         self-contained verification for agents (no MeshCentral server needed)
   check.js                     node --check on entry+lib/*, wiring (every module attached, no orphan), thin entry,
                                no __dirname in lib/ (obj.pluginDir), inline-script extraction check,
-                               JSON validity, render-name match over the WHOLE JS tree
+                               JSON validity, render-name match over the WHOLE JS tree,
+                               every static data-help key present in the HELP registry (v5.8.1)
   test-plugin.js               behavioral tests against the real plugin module with mocked MeshCentral
   test-views.js                compiles+renders all three views with Handlebars (needs `npm ci`)
   coverage-benchmark.js        read-only mapping audit against the top NVD products by CVE count (run server-side with --nvd <datapath>/nvd)
@@ -141,7 +142,7 @@ Consequences an agent must respect:
 | `lib/inventory.js` | stored software/patch maps, `pruneSuperseded` (+ `pruneNameKey`/`pruneArchSig`/`pruneNameToken`), `getStoredSoftware`, `getWindowsUpdates` |
 | `lib/collector.js` | agent software/`winupdates` requests, `installRouteHook`, `onAgentResponse` reply ownership, per-node JSON cache, collection schedule, `hook_agentCoreIsStable` |
 | `lib/scheduling.js` | `scannerConfig`, `runScheduledScans`, `notifyAdmins`, `scheduleScans`, `load/saveScans`, `SEVERITY_RANK`, `longTimeout` |
-| `lib/winget.js` | `wgBuildScript`/`wgTransport`/queue/pump/watchdogs, results+log persistence, `wgNodeDue`/`wgSweepOnce`/`scheduleWingetUpdates`, `psTranscriptLines`, `wingetConfig` |
+| `lib/winget.js` | `wgBuildScript`/`wgTransport`/queue/pump/watchdogs, results+log persistence, `wgNodeDue`/`wgSweepOnce`/`scheduleWingetUpdates`, `psTranscriptLines`, `wingetConfig`, and the SHARED answer codec every engine uses: `wgPayloadFromText` (plain JSON), `wgPayloadFromTextB64` (base64 of the UTF-8 JSON, plain JSON still accepted), `wgAnswerPs`/`wgAnswerPsInline`/`wgAnswerSh` (v5.8.1 - one definition of an answer line per shell, see "Answer transport") |
 | `lib/winget-handlers.js` | `wg_get_config`, `wg_save_config`, `wg_toggle_exclude` + `wg_toggle_ignore` (v5.4.0: the atomic single-key routes - see the "never save a whole config form from another view" rule), `wg_run`, `wg_status`, `wg_programs` handlers |
 | `lib/osupdate.js` | OS batch engine: `osBuildWindowsScript`, `osBuildLinuxScript`, `osLinuxTransport`, targeting/`osUpgradeInfo`/`osUrgency`, `os_run` + `os_status` handlers |
 | `lib/devreset.js` | per-device Windows PC reset (v4.5.0, one of the TWO rebooting features - the other is `lib/devreboot.js`): `devBuildProbeScript`/`devBuildResetScript`, `devDispatch`, `devModeAllowed`/`devProbeFresh`/`devBitlockerState` gates, `devHandleResponse`/`devResetTimeout`, `dr_status`/`dr_probe`/`dr_reset` handlers, `device-reset.json` + `device-reset.log` |
@@ -149,7 +150,7 @@ Consequences an agent must respect:
 | `lib/devreboot.js` | per-device force restart + user notice (v4.7.0): `rbBuild*Script`/`rbBuildScript`/`rbProbeLines`/`rbCleanMessage`/`rbB64`, `rbDispatch`, `rbHandleResponse`/`rbTimeout`, `reboot_now`/`reboot_notify` handlers, `device-reboot.json` + `device-reboot.log` |
 | `lib/license.js` | license keys/info in the software CSV (v4.8.0): curated `license-table.json` + remote fetch + custom rules (`applyLicenseTableText`/`sanitizeLicenseRules`/`licenseRulesForApp`), read-only `licenseBuildScript`, `licenseAppRules(rows)` (since v5.1.0 fed by `obj.fetchNodeSoftware`, so a program that only exists in the sysinfo doc is matched too - it used to see fewer programs than the CSV listed), `licDispatch`/`licHandleResponse`/`licTimeout`, `licSweepOnce` (one pass over all online Windows devices - used by BOTH the `all=true` route and the scheduler, v5.2.0), `scheduleLicenseCollection` (only when the master switch is on AND `licenseCollectIntervalHours` > 0; default 0 = on demand only), per-node `data/<node>/license.json`, `lic_status`/`lic_collect`/`get_license_table`/`add_license`/`remove_license`, `license-collection.log`. Since v5.5.0 (issue #10) rules may carry `perUser:true` (registry path written `HKCU:\...` read from every ALREADY-LOADED hive `Registry::HKEY_USERS\<SID>`; file path with a `{{profile}}` placeholder per profile dir) and ONE `*` wildcard (registry subkey segment enumerated, <=20 matches; file leaf pattern, <=5 files); users come read-only from ProfileList, capped at `LIC_MAX_USERS` (20); offline hives are NEVER loaded (`reg load`/`LoadKey` are rejected by the script-shape test); answer items carry `user`; `licenseMapForNode` is FIRST-OK-WINS (the old last-wins let a failing rule mask a found value) and puts the user into the source string (`registry (user: alice)`) for the CSV. Since v5.6.0 the `SoftwareLicensingProduct` read also returns the license TYPE and activation state of every Microsoft license (`Name`/`LicenseFamily` edition, `ProductKeyChannel`, `LicenseStatus`, `GracePeriodRemaining`, `EvaluationEndDate`, `ApplicationID`), translated server-side by `MS_LICENSE_STATUS`/`msLicenseStatusText`/`msLicenseChannelType` and counted by `msLicenseSummary` (a MISSING status counts as `unknown`, never as a violation); still only the last five characters of a key - no `DigitalProductId` decode, no `OA3xOriginalProductKey`, no `slmgr` (pinned by a test) |
 | `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. |
-| `lib/syslogs.js` | logs & events for troubleshooting (issue #14, v5.8.0): READ-ONLY collection of Error+Warning events (`Get-WinEvent -FilterHashtable` over System/Application/Setup/`Microsoft-Windows-WindowsUpdateClient/Operational`, last `SY_MAX_AGE_DAYS`=14 days, capped `SY_MAX_EVENTS`=400; Linux journalctl `-p warning` else the error/warning lines of /var/log/syslog|messages) plus up to `SY_MAX_CUSTOM_FILES`=5 admin-configured log files PER DEVICE (`syCustom`, `syslog-custom.json`, validated by `sySanitizePaths`: absolute, no wildcard/shell chars, capped - per device on purpose so one machine's paths never ship to every server). Stored per node in `data/<node>/syslog.json` (`syInventory`), searched server-side by `sySearch` (text/level/source/scope all|mesh|node, capped `SY_MAX_SEARCH`) and correlated by `syCorrelate` (source+id+level+`syShape` message shape, digits→#, groups with >1 device - a hint, not a diagnosis). Level words are derived from the event NUMBER, never `LevelDisplayName` (localized). Sessions `invscanner-sy-`, marker `@@INVSYL@@`, `syPending` in every pump/dispatch; optional schedule `syslogCollectIntervalHours` (default 0) via `sySweepOnce`/`syScheduleCollection`; routes `sy_status`/`sy_collect`/`sy_get`/`sy_search`/`sy_correlate`/`sy_custom_get`/`sy_custom_save`; log `syslog-collection.log` (counts only - event text can carry names/paths and is never logged). NO transcript on the device is not needed here (nothing secret is embedded), but the engine is read-only so it also never mutates. |
+| `lib/syslogs.js` | logs & events for troubleshooting (issue #14, v5.8.0): READ-ONLY collection of Error+Warning events (`Get-WinEvent -FilterHashtable` over System/Application/Setup/`Microsoft-Windows-WindowsUpdateClient/Operational`, last `SY_MAX_AGE_DAYS`=14 days, capped `SY_MAX_EVENTS`=400; Linux journalctl `-p warning` else the error/warning lines of /var/log/syslog|messages) plus up to `syslogMaxCustomFiles` admin-configured log files PER DEVICE (default `SY_MAX_CUSTOM_FILES`=12, allowed 1..50 - a SERVER setting since v5.8.1, read through `syConfig().maxCustomFiles`; `sySanitizePaths(list, cap)`: absolute, no wildcard/shell chars, capped - per device on purpose so one machine's paths never ship to every server; loading the stored file passes the HARD maximum so a lowered setting only pauses the surplus paths, `syDispatch` sends the first N). The answer line is base64 of its UTF-8 JSON (`obj.wgAnswerPs`/`obj.wgAnswerSh`, v5.8.1) because event messages carry non-ASCII text, and the file-derived lines are additionally capped by `SY_MAX_FILE_EVENTS`. Stored per node in `data/<node>/syslog.json` (`syInventory`), searched server-side by `sySearch` (text/level/source/scope all|mesh|node, capped `SY_MAX_SEARCH`) and correlated by `syCorrelate` (source+id+level+`syShape` message shape, digits→#, groups with >1 device - a hint, not a diagnosis). Level words are derived from the event NUMBER, never `LevelDisplayName` (localized). Sessions `invscanner-sy-`, marker `@@INVSYL@@`, `syPending` in every pump/dispatch; optional schedule `syslogCollectIntervalHours` (default 0) via `sySweepOnce`/`syScheduleCollection`; routes `sy_status`/`sy_collect`/`sy_get`/`sy_search`/`sy_correlate`/`sy_custom_get`/`sy_custom_save`; log `syslog-collection.log` (counts only - event text can carry names/paths and is never logged). NO transcript on the device is not needed here (nothing secret is embedded), but the engine is read-only so it also never mutates. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -390,12 +391,12 @@ POST body `action=`:
 | `lu_setpw` | `nodeIds` (csv, 1-200), `target` ('builtin'\|'named'), `accountName`, `password`, `password2` | (v5.7.0) sets ONE password for the chosen administrator account on every ticked ONLINE device, one run each; 'builtin' is resolved ON the device (RID 500 / uid 0). Offline/unsupported/busy devices are reported in `skipped` with a reason, never queued. Answers immediately `{started, devices, skipped}` |
 | `lu_delprofiles` | `nodeId`, `sids` (csv, 1-60), `confirm` (typed device name) | (v5.7.0) permanently removes the ticked profiles on ONE device. Refuses unless `confirm` equals the device name, unless every SID is in the stored listing, and unless no ticked profile is loaded; the device refuses again (loaded/special profiles, and on Linux a uid with != 1 home directory). Irreversible by design - there is no batch and no schedule for it |
 | `lu_status` / `lu_get` | — / `nodeId` | see the module row above |
-| `sy_status` | — | (v5.8.0, issue #14) every Windows/Linux device `{devices:[{id,host,given,group,meshid,os,platform,online,custom,last:{time,listTime?,events,errors,error}|null,pending}], intervalHours, running}` - counts only, never event text |
+| `sy_status` | — | (v5.8.0, issue #14) every Windows/Linux device `{devices:[{id,host,given,group,meshid,os,platform,online,custom,last:{time,listTime?,events,errors,error}|null,pending}], intervalHours, maxCustomFiles, running}` - counts only, never event text |
 | `sy_collect` | `nodeId` OR `all:'true'` | (v5.8.0) dispatches the READ-ONLY event/log collection on one device or every online Windows/Linux device (paced, `sySweepOnce`); refused offline, on other platforms and while any engine holds the device |
-| `sy_get` | `nodeId` | (v5.8.0) the STORED events + the configured custom paths of one device (`{data, custom, pending}`); no device traffic |
+| `sy_get` | `nodeId` | (v5.8.0) the STORED events + the configured custom paths of one device (`{data, custom, maxCustomFiles, pending}`); no device traffic - since v5.8.1 this is what the device list's Details block renders, which is why no engine page needs a device picker |
 | `sy_search` | `text`, `level`, `source`, `meshId`, `nodeId`, `from`, `to`, optional `groups:'1'` | (v5.8.0) searches the stored events server-side (`{hits:[{nodeId,device,group,time,src,lvl,id,prov,msg}] (<=500, newest first), total, groups?}`); ids are format-validated (a well-formed but unknown mesh id yields no hits, not an error) |
 | `sy_correlate` | — | (v5.8.0) `{groups:[{key,src,id,lvl,prov,shape,devices,deviceNames,count,newest}]}` - stored events grouped by source+id+level+message shape, only groups seen on >1 device, biggest first, capped 50 |
-| `sy_custom_get` / `sy_custom_save` | `nodeId` / `nodeId`, `paths` (array or newline text) | (v5.8.0) the per-device log file list; save validates with `sySanitizePaths` and REFUSES the whole list naming the offenders when one path is unusable (configuring logs must not silently half-apply); stored in `syslog-custom.json` |
+| `sy_custom_get` / `sy_custom_save` | `nodeId` / `nodeId`, `paths` (array or newline text) | (v5.8.0) the per-device log file list (`sy_custom_get` also answers `maxCustomFiles`, v5.8.1); save validates with `sySanitizePaths(list)` against the CONFIGURED maximum and REFUSES the whole list naming the offenders when one path is unusable (configuring logs must not silently half-apply); stored in `syslog-custom.json` |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -411,7 +412,7 @@ POST body `action=`:
 | `remove_cpe` | `index` | legacy index-based removal |
 | `get_settings` | — | `{settings:{...effective...}, sources:{key:'file'|'config.json'|'default', notifyPerGroup:{meshId:src}, revertAllowed:{key:bool}}}` |
 | `save_settings` | full form field set (see `saveSettingsHandler`); `osUpgradeUrgentDays` optional (0..3650, absent/empty keeps a saved value) | validates everything, writes `scanner-settings.json`, runs `rescheduleAll()`, answers with the `get_settings` payload; `reset=true` clears the overrides of THIS tab (`vulnerabilityScanner` + `inventoryScanner`). Save and reset keep every other section of the file, notably `wingetUpdater` (up to v3.5.1 both replaced the whole file and dropped it) |
-| `revert_setting` | one key of `revertScanIntervalHours`/`revertScanMeshes`/`revertNotifyOnScan`/`revertNotifyThreshold`/`revertNotifyUnratedRepeat`/`revertNotify`/`revertUpdateHours`/`revertAnyCveMaxAgeYears`/`revertAutoProductMatch`/`revertCpeTableEnabled`/`revertCpeTableUrl`/`revertDistroManaged`/`revertOsLifecycleEnabled`/`revertOsLifecycleUrl`/`revertOsUpgradeUrgentDays`/`revertCollectIntervalMinutes`/`revertCollectOnAgentConnect` = 'true' | removes that single override so config.json/default applies again |
+| `revert_setting` | one key of `revertScanIntervalHours`/`revertScanMeshes`/`revertNotifyOnScan`/`revertNotifyThreshold`/`revertNotifyUnratedRepeat`/`revertNotify`/`revertUpdateHours`/`revertAnyCveMaxAgeYears`/`revertAutoProductMatch`/`revertCpeTableEnabled`/`revertCpeTableUrl`/`revertDistroManaged`/`revertOsLifecycleEnabled`/`revertOsLifecycleUrl`/`revertOsUpgradeUrgentDays`/`revertCollectIntervalMinutes`/`revertCollectOnAgentConnect`/`revertSyslogCollectIntervalHours`/`revertSyslogMaxCustomFiles` = 'true' | removes that single override so config.json/default applies again |
 
 Every POST: 401 unless `isAuthorizedAdmin`, 403 without header `X-InvScanner-Request: 1`, 400 without an object body
 (pinned for ALL POST actions by the audit-4 gate matrix in tools/test-plugin.js, incl. a sub-domain full admin).
@@ -563,8 +564,12 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   `#<main>/<sub>`: the anchors hold the real hash and are NOT prevented, so the `hashchange` event is the single
   driver (`applyHash`) - a copied link restores the view and the browser back button walks through the visited
   views. An unknown or missing hash lands on `vulns/assessment` (the default since v4.9.0).
-    Devices -> Device list (`loadDeviceList`), Local users (`loadUsersSection`, v5.7.0 issue #11),
-      Logs & events (`loadSyslogSection`, v5.8.0 issue #14), PC reset (`loadDrStatus`), Device report (ONE-CLICK link);
+    Devices -> Device list (`loadDeviceList`) - since v5.8.1 THE device selection for every engine, and the per-device
+      home of local users and of stored events; Local users (`loadUsersSection`, v5.7.0 issue #11: documentation, the
+      fleet summary of stored listings and the log - NO device picker),
+      Logs & events (`loadSyslogSection`, v5.8.0 issue #14: fleet search over the STORED events with an
+      all-devices/one-location scope, correlation, schedule, log - NO device picker), PC reset (`loadDrStatus`),
+      Device report (ONE-CLICK link);
     Software -> Software list (`loadSwFleet`), Software updates (`loadWgTab`, the winget CONFIGURATION),
       Deployment (`loadSwTab`), License keys (`loadLicenseSection`, configuration + rules);
     Vulnerabilities -> Assessment (the findings table + the inline location row, the default landing),
@@ -752,6 +757,40 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 - **Plugin list link:** MeshCentral's `goPlugin()` (views/default.handlebars) opens
   `/pluginadmin.ashx?pin=<shortName>` WITHOUT `action`; up to v4.3.1 `handleAdminReq` answered 404 there
   ("Not Found" when clicking the plugin name). A missing/empty action now means `show`.
+
+## Answer transport and device selection (v5.8.1, verified contracts)
+
+**Every device answer travels as BASE64 of its UTF-8 JSON.** A runcommands answer is one marker line, and what
+the agent reports as `command.result` is the child process' stdout decoded with a CONSOLE CODE PAGE - so any
+non-ASCII character in that text was replaced on the way. Measured on a German Windows 11: the reported DCOM
+10016 message arrived with the u-umlaut of "f" + U+00FC + "r" turned into a plain space, i.e. every event
+message, winget error, apt line, account full name and license value that contains a non-ASCII character was
+silently corrupted before the plugin ever parsed it. Base64 is pure ASCII and is decoded from UTF-8 bytes
+server-side, so the text is byte-exact on any code page.
+
+- The writers are THREE members, one per shape - never hand-roll an answer line in a new engine:
+  `obj.wgAnswerPs(marker, expr, depth)` (statement line, `$invAnsJson = (expr) | ConvertTo-Json ...`),
+  `obj.wgAnswerPsInline(marker, expr, depth)` (for an emission in the middle of a one-line `if (...) { ...; exit }`),
+  `obj.wgAnswerSh(marker, varName)` (POSIX: the caller assembles the JSON into ONE variable, quoted, and this
+  base64s it). The only remaining plain emission is winget's static early exit `{"winget":false}` - a fixed ASCII
+  literal with no device text in it, deliberately unchanged.
+- The reader is `obj.wgPayloadFromTextB64(text, marker)` (every engine's `*HandleResponse` and every console-channel
+  buffer probe in `lib/collector.js`). It accepts a plain-JSON payload as well, so **an answer from a device that
+  still runs an older script keeps working** - switching the transport needs no agent update and cannot orphan a
+  fleet. `obj.wgPayloadFromText` stays for the static literal case only.
+- Pinned by tests: no `| ForEach-Object { Write-Output (` and no shell `printf '%s{` marker form anywhere in
+  `lib/`, exactly one `ToBase64String` occurrence per shell helper, and a real German message round-tripped
+  through `markerAnswerText()`/`wgPayloadFromTextB64` byte for byte. A test that EXECUTES a generated script must
+  decode its answer (`markerAnswerText(text, marker)` in `tools/test-plugin.js`) - asserting on the raw stdout
+  string of a base64 answer is how the v4.3.1 deploy test failed once the transport changed.
+
+**There is exactly one device selection: the Device list.** v5.4.0 removed the long device drop-downs, so a new
+engine must not add a `select` with one option per machine. The pattern instead: the engine's state joins the
+device list merge (`loadDeviceList` posts its `*_status`), the row shows counts, the row's *Details* block does the
+per-device work (it may fetch the engine's stored `*_get` answer in the same `Promise.all`), and a batch runs over
+the ticked rows through the existing routes. An engine page keeps what is genuinely fleet-wide - search,
+correlation, schedules, documentation and its log - and says where the per-device part lives. Its scope select is
+either nothing or LOCATIONS (a short list, e.g. `syScope`), never devices.
 
 ## Winget auto-update engine (verified contracts)
 
@@ -1294,6 +1333,7 @@ longer duplicates it - drift between the two files was the reason for the move):
 | `vulnerabilityScanner.osUpgradeUrgentDays` | `365` | "OS upgrade is urgent this many days before support ends" (0 = only after support ended; drives `urgent` vs `available` in the OS Updates tab) |
 | `inventoryScanner.collectIntervalMinutes` | `1440` | Collect inventory every N minutes (`0` = off) |
 | `inventoryScanner.collectOnAgentConnect` | `true` | "Collect when an agent connects" |
+| `inventoryScanner.syslogMaxCustomFiles` | `12` | Maximum number of admin-configured log FILES per device (1..50, v5.8.1 - it was a hard-coded five); edited in Devices > Logs & events with source select + revert. Lowering it does not delete a device's stored list, it only stops sending the surplus paths |
 | `inventoryScanner.syslogCollectIntervalHours` | `0` | Automatic logs & events collection every N hours (`0` = off, on demand only - v5.8.0); edited in Devices > Logs & events with the usual source select + revert |
 | `wingetUpdater.enabled` | `false` | Automatic winget updates on/off (Updates tab) |
 | `wingetUpdater.updateMeshes` | none | Device groups that receive AUTOMATIC updates (a package/manual run ignores this list, exclusions still apply) |
@@ -1368,7 +1408,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 852 behavioral assertions at v5.8.0 (107 steps; 847 PASS + 5 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 874 behavioral assertions at v5.8.1 (108 steps; 869 PASS + 5 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -2269,7 +2309,7 @@ v5.7.0: issue #11 - manage local users and profiles on Windows and Linux devices
   AGENTS.md the module row, the six route contracts, the nav entry and this history.
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.6.1 -> 5.7.0.
 
-v5.8.0 (this release): issue #14 - logs & events for troubleshooting, stored and searchable on this server.
+v5.8.0: issue #14 - logs & events for troubleshooting, stored and searchable on this server.
 - **New module `lib/syslogs.js` + panel Devices > Logs & events.** Reads, strictly read-only, the Error+Warning
   events of a device: Windows `Get-WinEvent -FilterHashtable` over System, Application, Setup and
   `Microsoft-Windows-WindowsUpdateClient/Operational` (last 14 days, max 400 events - all four verified to exist
@@ -2312,3 +2352,52 @@ v5.8.0 (this release): issue #14 - logs & events for troubleshooting, stored and
 - Docs: README (feature bullet, Devices paragraph, privacy bullet), SECURITY.md (event-text storage and the
   per-device path validation), AGENTS.md (module row, seven route contracts, nav, config table, this history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.7.0 -> 5.8.0.
+
+v5.8.1 (this release): three reported defects on v5.7.0/v5.8.0 - the event messages arrived without their Umlaute,
+the five-file limit was asked about, and the two new engines brought back the device drop-downs that v5.4.0 removed.
+- **Every device answer is now BASE64 of its UTF-8 JSON.** Measured cause: the agent reports the runcommands
+  child stdout decoded with a CONSOLE CODE PAGE, so the reported German DCOM 10016 message arrived as "f r"
+  where the event viewer has "f" + U+00FC + "r" - every non-ASCII character of every event message, winget
+  error, apt line, account full name and license value was silently corrupted before parsing. Base64 is pure
+  ASCII and is decoded from UTF-8 bytes server-side, so the text is byte-exact on any code page. THREE members
+  own the form (obj.wgAnswerPs / obj.wgAnswerPsInline / obj.wgAnswerSh in lib/winget.js) and ONE reader takes
+  both forms (obj.wgPayloadFromTextB64), so all 23 answer lines of the nine engines go through them - and an
+  answer from a device that still runs an older script keeps working, so no agent update is forced and no fleet
+  is orphaned. The single allowed plain emission is winget's static {"winget":false} early exit (a fixed ASCII
+  literal, no device text in it). Pinned: a real German message round-trips byte for byte, no
+  "| ForEach-Object { Write-Output (" and no shell "printf '%s{" marker form is left in lib/, and every
+  generated script of all nine engines carries the encoding (a test that EXECUTES a script decodes it through
+  markerAnswerText - the v4.3.1 deploy real-run test is how that was caught).
+- **The number of own log files per device is a setting** (`inventoryScanner.syslogMaxCustomFiles`, default 12,
+  1..50, full contract: value + source + revert + the optional-field rule). The five was never technical - it bounded
+  the device ANSWER, which is now bounded on its own by SY_MAX_FILE_EVENTS (600 file-derived lines) next to the 400
+  events. `sySanitizePaths(list, cap)` takes the cap: loading a stored file passes the HARD maximum so a lowered
+  setting PAUSES the surplus paths instead of forgetting them, dispatch sends the first N, and a save with more paths
+  than the maximum is refused naming it. `sy_status`/`sy_get`/`sy_custom_get` answer it so every page states the
+  real number instead of a text that could drift.
+- **Issue #11 and #14 live in the Device list - the device drop-downs are gone again.** v5.4.0 removed the long
+  device selections, and the two new pages had silently grown one each (plus a per-device device table). Now
+  `lu_status`/`sy_status` join the row merge: two sortable columns (Users with its administrator and orphan
+  counts, Events with its error count, both showing "reading..." while a run is in flight and the stored timestamp in
+  the tooltip), batch buttons for the ticked devices, and a Details block that fetches `dev_details` + `lu_get` +
+  `sy_get` in ONE Promise.all - the accounts with their per-account buttons and profile checkboxes, and the stored
+  events with a filter over the cached set (no request per keystroke) plus the device's own file list. Local users
+  keeps its full safety documentation, the fleet summary of stored listings and its log; Logs & events keeps search
+  (scope: all devices or ONE location), correlation, the schedule and its log. Neither page has a picker, and the
+  rule is written down in "Answer transport and device selection" so the next engine cannot reintroduce one.
+  `dlPollIfBusy` counts the two new engines, `stopViewPolls` stops the syslog poll too (the v5.4.2 rule was never
+  applied to it), and `tools/check.js` now fails when a static `data-help` key is missing from HELP - five keys
+  (`dl.users`, `dl.syslogs`, `dl.setpw`, `dl.userscol`, `dl.eventscol`) were silently dead, of which
+  `dl.setpw` since v5.7.0.
+- Tests: +1 step / +22 assertions (869 PASS + 5 SKIP / 108 steps): the payload reader (umlaut round trip, plain-JSON
+  fallback, three rejection cases), the three writers, the two source-level transport invariants over 20 generated
+  scripts, the cap as a parameter (pause-vs-forget), the config.json/override/revert chain with the range refusal and
+  the no-field-keeps-value rule, the dispatch slice to the configured maximum, the refuse message naming it, and the
+  cap in sy_status/sy_get. +7 render assertions in test-views (84 PASS) for the two columns and their hover help, the
+  merged pending states, the three-way Details fetch, the batch buttons, the new setting field and the absence of
+  every device picker; panel inventory regenerated (235 ids, 70 help texts, 13 panels - the diff shows exactly the
+  21 controls that lost their dropdown and gained a row button).
+- Docs: README (the three sections, the transport note, the privacy bullet), SECURITY.md (why the answer transport is
+  integrity-relevant, the configurable cap, the range in the validation list), AGENTS.md (the new
+  "Answer transport and device selection" section, module rows, three route contracts, nav, config table, this history).
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.0 -> 5.8.1.

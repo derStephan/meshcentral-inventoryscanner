@@ -225,15 +225,25 @@ Please report security vulnerabilities by opening an issue.
   `sy_get`/`sy_search`/`sy_correlate`, never written to the plugin log (which records `collected N event(s)` and
   nothing else; this engine's console channel is buffered for the marker but deliberately NOT mirrored into the
   log), and never part of the asset push. The per-device custom log file list is admin input that reaches a
-  device, so it is validated like the license rules: absolute path only, no wildcard, no shell metacharacters
-  (`"`, backtick, `$`, `&`, `;`, `|`, `<`, `>`, quotes), at most five entries, and a list containing one bad path
-  is refused in full, naming the offenders - the generated script then only ever uses it as a `LiteralPath`
-  (Windows) or a quoted `tail --` argument (Linux). Bounded by design: 400 events / 14 days, 200 lines per file,
-  400 characters per message, 500 search hits, 50 correlation groups.
+   device, so it is validated like the license rules: absolute path only, no wildcard, no shell metacharacters
+   (`"`, backtick, `$`, `&`, `;`, `|`, `<`, `>`, quotes), at most `syslogMaxCustomFiles` entries per device (12 by
+   default, an admin setting from 1 to 50 - the number bounds the ANSWER, and the answer is additionally capped at
+   600 file-derived lines), and a list containing one bad path is refused in full, naming the offenders - the
+   generated script then only ever uses it as a `LiteralPath`
+   (Windows) or a quoted `tail --` argument (Linux). Bounded by design: 400 events / 14 days, 200 lines per file,
+   400 characters per message, 500 search hits, 50 correlation groups.
+  **The answer transport is integrity-relevant (v5.8.1).** A device answers with one marker line whose payload is
+  now BASE64 of the UTF-8 JSON (one helper per shell: `obj.wgAnswerPs`, `obj.wgAnswerPsInline`, `obj.wgAnswerSh`;
+  `obj.wgPayloadFromTextB64` reads it and still accepts a plain-JSON payload from a device that has not run the
+  new script yet). The reason is not cosmetic: the agent captures the child process' stdout with the console code
+  page, so every non-ASCII character of a German event message, winget error, apt line, account full name or
+  license value arrived mangled on the server when the JSON travelled as text. An admin reading a device is also
+  reading untrusted text, and a payload that cannot be re-decoded by any code page is the honest form of it.
 
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
-  (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license and asset schedules 0-8760 h,
+  (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
+  0-8760 h, urgency window 0-3650 days, own log files per device 1-50); comments = 1000 characters;
   urgency window 0-3650 days); comments ≤ 1000 characters; ignore list ≤ 500 entries.
 - Deploy: extensions whitelisted (msi/msp/exe/deb/rpm/sh/bin), upload chunks 48 KiB below the server's 100 kb
   body limit, files ≤ 2 GiB, ≤ 500 devices per task, ≤ 100 stored tasks, ids regexed before any object lookup

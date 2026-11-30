@@ -1,111 +1,41 @@
-        // ---------- local users & profiles (v5.7.0, issue #11) ----------
+        // ---------- local users & profiles (v5.7.0, issue #11; the per-device UI moved to the device list in v5.8.1) ----------
+        //
+        // This page owns NO device picker. Listing accounts, changing them and deleting profiles are per-device
+        // actions and live in the Device list (its Users column and its Details block, plus its Set-admin-password
+        // batch for many devices) - the long device drop-downs were abolished in v5.4.0 and this engine must not
+        // reintroduce one. What stays here is the honest documentation of an engine that mutates and deletes, the
+        // fleet-wide summary of what the server has stored, and the log.
 
-        var luApp = { devices: [], byId: {}, current: '', data: null };
+        var luApp = { devices: [], byId: {} };
         var luPollTimer = null;
 
-        /** @brief Load the device list for the local-users panel and, if one is selected, its stored listing. */
+        /** @brief Re-read the stored local-users summary over all supported devices (sends no command anywhere). */
         function loadUsersSection() {
             post('lu_status', {}).then(function (d) {
                 if (d.error) { showMsg('luMsg', d.error, false); return; }
                 luApp.devices = d.devices || [];
                 luApp.byId = {};
-                for (var i = 0; i < luApp.devices.length; i++) { luApp.byId[luApp.devices[i].id] = luApp.devices[i]; }
-                luRenderDeviceSelect();
-                luRenderFleet();
-                luRenderInfo(d.running);
-                if (luApp.current && luApp.byId[luApp.current]) { luLoadCurrent(); }
+                var listed = 0, users = 0, admins = 0, profiles = 0, orphans = 0, offline = 0;
+                for (var i = 0; i < luApp.devices.length; i++) {
+                    var x = luApp.devices[i];
+                    luApp.byId[x.id] = x;
+                    if (!x.online) { offline++; }
+                    if (x.last) {
+                        listed++; users += (x.last.users || 0); admins += (x.last.admins || 0);
+                        profiles += (x.last.profiles || 0); orphans += (x.last.orphans || 0);
+                    }
+                }
+                var el = $('luDeviceInfo');
+                if (el) {
+                    el.innerHTML = luApp.devices.length + ' Windows/Linux device(s) on this server' +
+                        (offline ? (', ' + offline + ' offline') : '') + ' &middot; <b>' + listed + '</b> have a stored listing (' +
+                        users + ' account(s), <b>' + admins + '</b> enabled administrator(s), ' + profiles + ' profile(s)' +
+                        (orphans ? (', <b style="color:#a33">' + orphans + ' without a local account</b>') : '') +
+                        ')' + (d.running ? ' &middot; <b>a run is in flight</b>' : '') +
+                        ' - open a device in the <em>Device list</em> to read or change one.';
+                }
                 luPollIfBusy(d);
-            }).catch(function (e) { showMsg('luMsg', 'Failed to load the device list: ' + e.message, false); });
-        }
-
-        function luRenderDeviceSelect() {
-            var sel = $('luDevice');
-            if (!sel) { return; }
-            var keep = luApp.current;
-            var html = '';
-            for (var i = 0; i < luApp.devices.length; i++) {
-                var d = luApp.devices[i];
-                html += '<option value="' + esc(d.id) + '"' + (d.id === keep ? ' selected' : '') + '>' +
-                    esc(d.given || d.host) + ' (' + esc(d.group) + ', ' + esc(d.platform) + (d.online ? '' : ', offline') + ')</option>';
-            }
-            sel.innerHTML = html || '<option value="">no Windows or Linux device</option>';
-            if (!keep && luApp.devices.length) { luApp.current = luApp.devices[0].id; sel.value = luApp.current; }
-            else if (keep) { sel.value = keep; luApp.current = keep; }
-        }
-
-        function luRenderInfo(running) {
-            var el = $('luDeviceInfo');
-            if (!el) { return; }
-            var d = luApp.byId[luApp.current];
-            if (!d) { el.innerHTML = 'No manageable device (Windows or Linux) is known to this server.'; return; }
-            el.innerHTML = esc(d.given || d.host) + ' &middot; ' + esc(d.os) + ' &middot; ' + (d.online ? 'online' : '<b>offline</b>') +
-                (d.last ? (' &middot; listing from ' + esc(d.last.listTime || d.last.time) + ': ' + d.last.users + ' account(s), ' + d.last.admins + ' enabled admin(s), ' + d.last.profiles + ' profile(s)' + (d.last.orphans ? (' of which ' + d.last.orphans + ' without a local account') : '')) + (d.last.time !== d.last.listTime ? (' &middot; last run ' + esc(d.last.time)) : '') : ' &middot; never read') +
-                (running ? ' &middot; <b>a run is in flight</b>' : '');
-        }
-
-        function luRenderFleet() {
-            var html = '';
-            for (var i = 0; i < luApp.devices.length; i++) {
-                var d = luApp.devices[i];
-                html += '<tr><td><input type="checkbox" class="lufc" value="' + esc(d.id) + '"' + (d.online ? '' : ' disabled') + '></td>' +
-                    '<td>' + esc(d.given || d.host) + '</td><td class="hint">' + esc(d.group) + '</td>' +
-                    '<td>' + (d.online ? 'yes' : '<span style="color:#888">no</span>') + '</td>' +
-                    '<td class="hint">' + (d.last ? esc(d.last.time) : 'never') + '</td></tr>';
-            }
-            $('luFleetBody').innerHTML = html || '<tr><td colspan="5" style="color:#888">No manageable device.</td></tr>';
-        }
-
-        function luRenderUsers() {
-            var u = (luApp.data && luApp.data.users) || [];
-            if (u.length === 0) { $('luUsersBody').innerHTML = '<tr><td colspan="8" style="color:#888">No listing yet - read the device first.</td></tr>'; return; }
-            var html = '';
-            for (var i = 0; i < u.length; i++) {
-                var x = u[i];
-                html += '<tr>' +
-                    '<td><b>' + esc(x.name) + '</b>' + (x.builtin ? ' <span class="badge badge-builtin" title="the built-in administrator account: its password can be set, it can never be disabled, renamed or deleted">built-in</span>' : '') + '<div class="hint">' + esc(x.sid) + '</div></td>' +
-                    '<td>' + (x.enabled ? 'yes' : '<span style="color:#888">no</span>') + '</td>' +
-                    '<td>' + (x.admin ? '<span class="badge badge-custom" title="member of the local Administrators group (or the built-in administrator)">admin</span>' : '<span style="color:#888">-</span>') + '</td>' +
-                    '<td class="hint">' + (x.lastLogon ? esc(x.lastLogon) : 'never') + '</td>' +
-                    '<td class="hint">' + (x.pwLastSet ? esc(x.pwLastSet) : '-') + (x.pwExpires ? '<br>exp ' + esc(x.pwExpires) : '') + '</td>' +
-                    '<td class="hint">' + esc(x.fullName || '') + (x.description ? '<br>' + esc(x.description) : '') + '</td>' +
-                    '<td class="hint">' + (x.profilePath ? esc(x.profilePath) + (x.profileLast ? '<br>' + esc(x.profileLast) : '') : '-') + '</td>' +
-                    '<td><div class="cellacts">' +
-                    '<button class="rowbtn" data-luact="setpw" data-name="' + esc(x.name) + '" data-help="lu.onepw">Set password</button>' +
-                    (x.enabled
-                        ? '<button class="rowbtn" data-luact="disable" data-name="' + esc(x.name) + '" data-help="lu.disable">Disable</button>'
-                        : '<button class="rowbtn" data-luact="enable" data-name="' + esc(x.name) + '" data-help="lu.enable">Enable</button>') +
-                    '<button class="rowbtn" data-luact="rename" data-name="' + esc(x.name) + '" data-help="lu.rename">Rename</button>' +
-                    '<button class="rowbtn warn" data-luact="delete" data-name="' + esc(x.name) + '" data-help="lu.delete">Delete</button>' +
-                    '</div></td></tr>';
-            }
-            $('luUsersBody').innerHTML = html;
-        }
-
-        function luRenderProfiles() {
-            var p = (luApp.data && luApp.data.profiles) || [];
-            if (p.length === 0) { $('luProfilesBody').innerHTML = '<tr><td colspan="5" style="color:#888">No profiles reported.</td></tr>'; return; }
-            var html = '';
-            for (var i = 0; i < p.length; i++) {
-                var x = p[i];
-                var state = x.loaded ? '<b style="color:#a33">in use</b>' : (x.orphan ? '<span title="no LOCAL account has this SID - on a domain-joined machine this is often a domain profile, not garbage">no local account</span>' : 'ok');
-                html += '<tr><td><input type="checkbox" class="lupc" value="' + esc(x.sid) + '"' + (x.loaded ? ' disabled' : '') + '></td>' +
-                    '<td>' + (x.name ? esc(x.name) : '<span class="hint">-</span>') + '</td>' +
-                    '<td class="hint">' + esc(x.path) + '</td>' +
-                    '<td class="hint">' + (x.last ? esc(x.last) : '-') + (x.dirMtime ? '<br>' + esc(x.dirMtime) : '') + '</td>' +
-                    '<td>' + state + '</td></tr>';
-            }
-            $('luProfilesBody').innerHTML = html;
-        }
-
-        /** @brief Read the stored listing of the selected device (no device traffic). */
-        function luLoadCurrent() {
-            if (!luApp.current) { return; }
-            post('lu_get', { nodeId: luApp.current }).then(function (d) {
-                luApp.data = d.data || null;
-                luRenderUsers();
-                luRenderProfiles();
-                luRenderInfo(false);
-            }).catch(function (e) { showMsg('luMsg', 'Failed to read the stored listing: ' + e.message, false); });
+            }).catch(function (e) { showMsg('luMsg', 'Failed to load the summary: ' + e.message, false); });
         }
 
         /** @brief Poll while a run is in flight, but only while THIS view is open (v5.4.2 rule). */
@@ -116,106 +46,7 @@
             luPollTimer = setTimeout(function () { luPollTimer = null; if (currentSub === 'users') { loadUsersSection(); } }, 4000);
         }
 
-        /** @brief Send one validated operation list to the selected device. */
-        function luSendOps(ops, pw, msgEl, then) {
-            if (!luApp.current) { showMsg(msgEl, 'Select a device first.', false); return; }
-            post('lu_apply', { nodeId: luApp.current, ops: JSON.stringify(ops), password: (pw || ''), password2: (pw || '') }).then(function (d) {
-                if (d.error) { showMsg(msgEl, d.error, false); return; }
-                showMsg(msgEl, 'Sent ' + d.ops + ' operation(s) to the device - the result appears when the device answers.', true);
-                if (then) { then(); }
-                loadUsersSection();
-            }).catch(function (e) { showMsg(msgEl, e.message, false); });
-        }
-
-        $('luDevice').addEventListener('change', function () { luApp.current = this.value; luApp.data = null; luLoadCurrent(); });
         $('luRefreshBtn').addEventListener('click', function () { loadUsersSection(); });
-        $('luListBtn').addEventListener('click', function () {
-            if (!luApp.current) { showMsg('luMsg', 'Select a device first.', false); return; }
-            post('lu_list', { nodeId: luApp.current }).then(function (d) {
-                if (d.error) { showMsg('luMsg', d.error, false); return; }
-                showMsg('luMsg', 'Read-only listing dispatched - the panel refreshes when the device answers.', true);
-                loadUsersSection();
-            }).catch(function (e) { showMsg('luMsg', e.message, false); });
-        });
-
-        $('luUsersBody').addEventListener('click', function (e) {
-            var el = e.target;
-            if (!el || !el.tagName || el.tagName !== 'BUTTON') { return; }
-            var act = el.getAttribute('data-luact');
-            var name = el.getAttribute('data-name');
-            if (!act || !name) { return; }
-            if (act === 'setpw') { $('luOneName').value = name; $('luOnePw1').focus(); return; }
-            if (act === 'rename') {
-                var nn = window.prompt('New name for "' + name + '" (the profile directory is NOT renamed or moved):', '');
-                if (nn == null || nn.trim() === '') { return; }
-                luSendOps([{ op: 'rename', name: name, newName: nn.trim() }], '', 'luMsg', null);
-                return;
-            }
-            if (act === 'delete') {
-                if (!window.confirm('Delete the local account "' + name + '" on this device? The profile directory stays on disk (remove it below if you want it gone). This cannot be undone.')) { return; }
-                luSendOps([{ op: 'delete', name: name }], '', 'luMsg', null);
-                return;
-            }
-            luSendOps([{ op: act, name: name }], '', 'luMsg', null);
-        });
-
-        $('luAddBtn').addEventListener('click', function () {
-            var nm = $('luAddName').value.trim();
-            var p1 = $('luAddPw1').value, p2 = $('luAddPw2').value;
-            if (!nm) { showMsg('luAddMsg', 'An account name is required.', false); return; }
-            if (p1 !== p2) { showMsg('luAddMsg', 'The two password fields do not match.', false); return; }
-            if (p1 !== '' && (p1.length < 8 || p1.length > 120)) { showMsg('luAddMsg', 'The password must be 8 to 120 characters long.', false); return; }
-            var op = { op: 'add', name: nm, admin: $('luAddAdmin').checked, enabled: $('luAddEnabled').checked, fullName: $('luAddFull').value.trim(), description: $('luAddDesc').value.trim() };
-            luSendOps([op], p1, 'luAddMsg', function () { $('luAddPw1').value = ''; $('luAddPw2').value = ''; });
-        });
-
-        $('luOnePwBtn').addEventListener('click', function () {
-            var nm = $('luOneName').value.trim();
-            var p1 = $('luOnePw1').value, p2 = $('luOnePw2').value;
-            if (!nm) { showMsg('luOneMsg', 'An account name is required.', false); return; }
-            if (p1 !== p2) { showMsg('luOneMsg', 'The two password fields do not match.', false); return; }
-            if (p1.length < 8 || p1.length > 120) { showMsg('luOneMsg', 'The password must be 8 to 120 characters long.', false); return; }
-            if (!window.confirm('Set a new password for "' + nm + '" on this device?')) { return; }
-            luSendOps([{ op: 'setpw', name: nm }], p1, 'luOneMsg', function () { $('luOnePw1').value = ''; $('luOnePw2').value = ''; });
-        });
-
-        $('luDelProfilesBtn').addEventListener('click', function () {
-            var cbs = document.querySelectorAll('#luProfilesBody input.lupc:checked');
-            var sids = [];
-            for (var i = 0; i < cbs.length; i++) { sids.push(cbs[i].value); }
-            if (sids.length === 0) { showMsg('luMsg', 'Tick at least one profile that is not in use.', false); return; }
-            var dev = luApp.byId[luApp.current];
-            var devName = dev ? (dev.given || dev.host) : '';
-            var typed = window.prompt('This PERMANENTLY deletes ' + sids.length + ' profile director(y/ies) and everything in it, on "' + devName + '". Type the device name to confirm:', '');
-            if (typed == null || typed.trim().toLowerCase() !== String(devName).toLowerCase()) { showMsg('luMsg', 'Confirmation does not match the device name - nothing was deleted.', false); return; }
-            post('lu_delprofiles', { nodeId: luApp.current, sids: sids.join(','), confirm: typed.trim() }).then(function (d) {
-                if (d.error) { showMsg('luMsg', d.error, false); return; }
-                showMsg('luMsg', 'Deletion of ' + d.profiles + ' profile(s) dispatched - the result appears when the device answers.', true);
-                loadUsersSection();
-            }).catch(function (e) { showMsg('luMsg', e.message, false); });
-        });
-
-        $('luSetPwBtn').addEventListener('click', function () {
-            var cbs = document.querySelectorAll('#luFleetBody input.lufc:checked');
-            var ids = [];
-            for (var i = 0; i < cbs.length; i++) { ids.push(cbs[i].value); }
-            if (ids.length === 0) { showMsg('luMsg', 'Tick at least one online device.', false); return; }
-            var p1 = $('luPw1').value, p2 = $('luPw2').value;
-            if (p1 !== p2) { showMsg('luMsg', 'The two password fields do not match.', false); return; }
-            if (p1.length < 8 || p1.length > 120) { showMsg('luMsg', 'The password must be 8 to 120 characters long.', false); return; }
-            var tgt = $('luPwTarget').value;
-            var nm = $('luPwName').value.trim();
-            if (tgt === 'named' && !nm) { showMsg('luMsg', 'Name the account whose password should be set.', false); return; }
-            if (!window.confirm('Set a new password for the ' + (tgt === 'builtin' ? 'BUILT-IN administrator' : 'account "' + nm + '"') + ' on ' + ids.length + ' device(s)? Every device gets its own run; offline devices are skipped and reported.')) { return; }
-            post('lu_setpw', { nodeIds: ids.join(','), target: tgt, accountName: nm, password: p1, password2: p2 }).then(function (d) {
-                $('luPw1').value = ''; $('luPw2').value = '';
-                if (d.error) { showMsg('luMsg', d.error, false); return; }
-                var sk = (d.skipped || []).map(function (s) { return s.id.split('/').pop() + ' (' + s.why + ')'; }).join(', ');
-                showMsg('luMsg', 'Started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
-                loadUsersSection();
-            }).catch(function (e) { showMsg('luMsg', e.message, false); });
-        });
-
         $('luLogBtn').addEventListener('click', function () {
             var box = $('luLog');
             if (box.style.display !== 'none') { box.style.display = 'none'; return; }

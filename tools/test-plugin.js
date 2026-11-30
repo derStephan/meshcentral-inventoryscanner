@@ -50,6 +50,19 @@ function runPs(args, opts) {
     }
 }
 
+// v5.8.1: a device answer travels as BASE64 of its UTF-8 JSON (see lib/winget.js obj.wgAnswerPs*), so a test
+// that looks at the OUTPUT of a really executed script must decode it first. This returns the JSON text of the
+// LAST marker in `text`, base64 or plain - one place, so no test re-implements the wire format.
+function markerAnswerText(text, marker) {
+    var s = String(text || '');
+    var at = s.lastIndexOf(marker);
+    if (at < 0) { return ''; }
+    var payload = s.substring(at + marker.length).split(/\r?\n/)[0].trim();
+    if (payload.charAt(0) === '{') { return payload; }
+    if (!/^[A-Za-z0-9+/=]+$/.test(payload)) { return ''; }
+    try { return Buffer.from(payload, 'base64').toString('utf8'); } catch (e) { return ''; }
+}
+
 // audit 4: the old "marker before Stop-Transcript" checks compared indexOf values - a REMOVED marker (-1) passed
 // them. This helper demands that the marker exists and that EVERY marker emission comes before the next
 // Stop-Transcript that follows it (a script may answer on several paths, each must answer before it stops).
@@ -2649,7 +2662,7 @@ steps.push(function (next) {
         var cwd = ''; try { cwd = fs.readFileSync(cwdFile, 'utf8').trim(); } catch (e) { }
         var left = fs.readdirSync(d).filter(function (n) { return /^invsw-run-/.test(n); });
         check('v4.3.1 dll: real run - the program ran from the protected run folder (not the download folder), state ok, folder removed',
-            r != null && !r.failed && /"state":"ok"/.test(r.text) && cwd.indexOf(path.join(d, 'invsw-run-')) === 0 && left.length === 0,
+            r != null && !r.failed && /"state":"ok"/.test(markerAnswerText(r.text, obj.SW_MARKER)) && cwd.indexOf(path.join(d, 'invsw-run-')) === 0 && left.length === 0,
             [cwd, left, r && r.text.substring(0, 200)]);
         try { fs.unlinkSync(cwdFile); } catch (e) { }
         try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) { }
@@ -4838,13 +4851,17 @@ steps.push(function (next) {
 
 // ---- v5.8.0 (issue #14): logs & events - read-only collection, stored search, cross-device correlation ----
 steps.push(function (next) {
-    // path validation: absolute only, no wildcards, no shell metacharacters, capped count
+    // path validation: absolute only, no wildcards, no shell metacharacters, capped count. The cap is the
+    // CONFIGURED maximum (v5.8.1: syslogMaxCustomFiles, default SY_MAX_CUSTOM_FILES) - it was a fixed five.
+    var many = []; for (var mfi = 0; mfi < 20; mfi++) { many.push('/var/log/app' + mfi + '.log'); }
     var sp = obj.sySanitizePaths(['C:\\ProgramData\\MyApp\\app.log', '/var/log/myapp/error.log', '\\\\srv\\share\\app.log',
-        'relative\\app.log', 'C:\\bad|name.log', 'C:\\wild*card.log', 'C:\\x.log; rm -rf /', '', '   ',
-        '/a.log', '/b.log', '/c.log', '/d.log', '/e.log', '/f.log']);
+        'relative\\app.log', 'C:\\bad|name.log', 'C:\\wild*card.log', 'C:\\x.log; rm -rf /', '', '   '].concat(many));
     check('v5.8.0 sy paths: absolute Windows/UNC/POSIX paths pass, relative, wildcard, shell-char and surplus entries are dropped',
-        sp.length === 5 && sp[0] === 'C:\\ProgramData\\MyApp\\app.log' && sp[1] === '/var/log/myapp/error.log' && sp[2] === '\\\\srv\\share\\app.log' &&
-        sp.indexOf('relative\\app.log') < 0 && sp.indexOf('C:\\wild*card.log') < 0 && sp.indexOf('/f.log') < 0, sp);
+        sp.length === obj.syConfig().maxCustomFiles && sp[0] === 'C:\\ProgramData\\MyApp\\app.log' && sp[1] === '/var/log/myapp/error.log' && sp[2] === '\\\\srv\\share\\app.log' &&
+        sp.indexOf('relative\\app.log') < 0 && sp.indexOf('C:\\wild*card.log') < 0 && sp.indexOf('/var/log/app19.log') < 0, sp);
+    check('v5.8.1 sy paths: the cap is a PARAMETER, so loading a stored file never forgets paths an admin only paused',
+        obj.sySanitizePaths(many, 3).length === 3 && obj.sySanitizePaths(many, obj.SY_CUSTOM_FILES_MAX).length === 20 &&
+        obj.sySanitizePaths(many, 0).length === obj.syConfig().maxCustomFiles && obj.sySanitizePaths(many, 9999).length === obj.syConfig().maxCustomFiles);
     check('v5.8.0 sy paths: duplicates collapse and non-arrays are empty', obj.sySanitizePaths(['/a.log', '/a.log']).length === 1 && obj.sySanitizePaths('nope').length === 0 && obj.sySanitizePaths(null).length === 0);
 
     // script shapes
@@ -4902,18 +4919,34 @@ steps.push(function (next) {
                 d1.started === true && sentS.length === 1 && String(sentS[0].sessionid).indexOf('invscanner-sy-') === 0 && sentS[0].type === 1 &&
                 blobFiles.length === 1 && blobFiles[0] === 'C:\\ProgramData\\MyApp\\app.log', blobFiles);
             var ev = function (t, src, lvl, id, prov, msg) { return { t: t, src: src, lvl: lvl, id: id, prov: prov, msg: msg }; };
-            var answer1 = '{"events":[' + JSON.stringify(ev('2026-11-30T06:49:41', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 1234 is missing.')) + ',' +
-                JSON.stringify(ev('2026-11-30T07:30:03', 'System', 'Warning', '10016', 'Microsoft-Windows-DistributedCOM', 'DCOM permission 5678 for app XYZ')) + ',' +
-                JSON.stringify(ev('', 'C:\\ProgramData\\MyApp\\app.log', 'Error', '', 'file', 'app: connection to db 42 refused')) + '],"error":""}';
+            // The reported defect: a GERMAN DCOM/service message lost its Umlaut on the way ("f r" instead of
+            // "f\u00fcr"), because the agent decodes the child's stdout with the console code page. The payload now
+            // travels as BASE64 of its UTF-8 bytes, so this answer is built exactly like the device builds it.
+            var dcomMsg = 'Durch die Berechtigungseinstellungen f\u00fcr "Anwendungsspezifisch" wird dem Benutzer "SOCRAMETRICS\\herrmann" unter der Adresse "LocalHost (unter Verwendung von LRPC)" keine Berechtigung vom Typ "Lokal Aktivierung" verweigert.';
+            var answer1obj = [ev('2026-11-30T06:49:41', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 1234 is missing.'),
+                ev('2026-11-30T07:30:03', 'System', 'Warning', '10016', 'Microsoft-Windows-DistributedCOM', dcomMsg),
+                ev('', 'C:\\ProgramData\\MyApp\\app.log', 'Error', '', 'file', 'app: connection to db 42 refused')];
+            var answer1 = Buffer.from(JSON.stringify({ events: answer1obj, error: '' }), 'utf8').toString('base64');
             var consumed = oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentS[0].sessionid, result: 'x' + oS.SY_MARKER + answer1 + String.fromCharCode(10) }, '', 'node//s1');
             var rec1 = oS.syInventory['s1'];
             check('v5.8.0 sy answer: consumed + stored per node with capped, typed events and the session released',
                 consumed === true && rec1 && rec1.events.length === 3 && rec1.events[0].lvl === 'Error' && rec1.events[2].prov === 'file' &&
                 oS.syPending['node//s1'] == null && fs.existsSync(path.join(oS.inventoryDataPath, 's1', 'syslog.json')), rec1 && rec1.events && rec1.events.length);
-            // a second device with the SAME problem (different numbers) + one unique event
-            oS.syInventory['s2'] = { time: '2026-11-30T08:00:00.000Z', platform: 'windows', events: [
-                ev('2026-11-30T06:50:11', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 9999 is missing.'),
-                ev('2026-11-30T06:51:11', 'Application', 'Error', '1000', 'AppHang', 'only on device two 777')] };
+            check('v5.8.1 sy answer: the base64 payload keeps every Umlaut of a German event message (the reported mojibake)',
+                rec1 && rec1.events[1] && rec1.events[1].msg === dcomMsg && rec1.events[1].msg.indexOf('f\u00fcr') >= 0 &&
+                rec1.events[1].msg.indexOf('LRPC') >= 0 && String(rec1.events[1].msg).indexOf('\u00fc') >= 0, rec1 && rec1.events && rec1.events[1] && rec1.events[1].msg && rec1.events[1].msg.substring(0, 80));
+            // a device still running the OLD (pre-v5.8.1) script answers plain JSON - that must keep working
+            oS.syCustom['node//s3'] = [];
+            sentS.length = 0;
+            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_collect', nodeId: 'node//s3' } }, mockRes(function (d3) {
+                var oldPlain = oS.SY_MARKER + '{"events":[' + JSON.stringify(ev('2026-11-30T09:00:00', 'journal:systemd', 'Error', '', 'journal', 'legacy plain answer')) + '],"error":""}';
+                var okOld = oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentS[0].sessionid, result: oldPlain }, '', 'node//s3');
+                check('v5.8.1 sy answer: a PLAIN-JSON payload from a device still running an older script is still consumed',
+                    okOld === true && oS.syInventory['s3'] && oS.syInventory['s3'].events.length === 1, oS.syInventory['s3'] && oS.syInventory['s3'].events && oS.syInventory['s3'].events.length);
+                // a second device with the SAME problem (different numbers) + one unique event
+                oS.syInventory['s2'] = { time: '2026-11-30T08:00:00.000Z', platform: 'windows', events: [
+                    ev('2026-11-30T06:50:11', 'System', 'Error', '7000', 'Service Control Manager', 'The service DellWAL failed to start because the file 9999 is missing.'),
+                    ev('2026-11-30T06:51:11', 'Application', 'Error', '1000', 'AppHang', 'only on device two 777')] };
             var nodeById = { s1: { _id: 'node//s1', given: 'SysWin', host: 'sh1', group: 'HQ', meshid: 'mesh//grp1' }, s2: { _id: 'node//s2', given: 'SysWin2', host: 'sh2', group: 'HQ', meshid: 'mesh//grp1' }, s3: { _id: 'node//s3', given: 'SysLin', host: 'sh3', group: 'HQ', meshid: 'mesh//grp1' } };
             var hitsAll = oS.sySearch({}, nodeById);
             var hitsTxt = oS.sySearch({ text: 'dellwal' }, nodeById);
@@ -4922,7 +4955,7 @@ steps.push(function (next) {
             var hitsMesh = oS.sySearch({ meshId: 'mesh//grp1' }, nodeById);
             var hitsOther = oS.sySearch({ meshId: 'mesh//grpX' }, nodeById);
             check('v5.8.0 sy search: over the stored events of all devices, filterable by text, level, device and location',
-                hitsAll.length === 5 && hitsTxt.length === 2 && hitsLvl.length === 1 && hitsNode.length === 2 && hitsMesh.length === 5 && hitsOther.length === 0,
+                hitsAll.length === 6 && hitsTxt.length === 2 && hitsLvl.length === 1 && hitsNode.length === 2 && hitsMesh.length === 6 && hitsOther.length === 0,
                 [hitsAll.length, hitsTxt.length, hitsLvl.length, hitsNode.length, hitsMesh.length, hitsOther.length]);
             check('v5.8.0 sy search: newest first and capped at SY_MAX_SEARCH', hitsAll[0].time >= hitsAll[1].time && oS.sySearch({ text: '' }, nodeById).length <= obj.SY_MAX_SEARCH, hitsAll.map(function (h) { return h.time; }));
             var groups = oS.syCorrelate(nodeById);
@@ -4933,7 +4966,8 @@ steps.push(function (next) {
             oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_status' } }, mockRes(function (st) {
                 var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//s1'; })[0] || {};
                 check('v5.8.0 sy_status: only Windows/Linux devices, with event + error counts, custom-file count and the schedule interval',
-                    st.devices.length === 3 && w1.last && w1.last.events === 3 && w1.last.errors === 2 && w1.custom === 1 && st.intervalHours === 0, w1.last);
+                    st.devices.length === 3 && w1.last && w1.last.events === 3 && w1.last.errors === 2 && w1.custom === 1 && st.intervalHours === 0 &&
+                    st.maxCustomFiles === obj.SY_MAX_CUSTOM_FILES, w1.last);
                 oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_search', text: 'dellwal', groups: '1' } }, mockRes(function (se) {
                     check('v5.8.0 sy_search route: returns hits AND (on request) the cross-device groups', se.hits.length === 2 && (se.groups || []).length === 1, [se.hits && se.hits.length, se.groups && se.groups.length]);
                     oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_search', meshId: 'mesh//a:b' } }, mockRes(function (bad) {
@@ -4960,9 +4994,145 @@ steps.push(function (next) {
                                                 check('v5.8.0 sy log: reachable through the whitelist and holds counts, NEVER event text',
                                                     Array.isArray(lg.lines) && lg.file === 'plugins/inventoryscanner/syslog-collection.log' &&
                                                     logTxt.indexOf('DellWAL') < 0 && logTxt.indexOf('collected 3 event(s)') >= 0, lg.file);
-                                                next();
+                                                next();   // the ONE next() of this step - every assertion above ran
                                             }), user);
                                         }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);   // v5.8.1: the extra level is the plain-JSON backward-compatibility collection on node s3
+    }), user);
+}), user);
+});
+
+// ---- v5.8.1: the log-file cap is a server setting, and NO device answer travels as plain text any more ----
+steps.push(function (next) {
+    // (a) the payload reader itself: base64 of the UTF-8 JSON is byte-exact, plain JSON still parses
+    var dcom = 'Durch die Berechtigungseinstellungen f\u00fcr "Anwendungsspezifisch" wird dem Benutzer "SOCRAMETRICS\\herrmann" unter der Adresse "LocalHost (unter Verwendung von LRPC)" keine Berechtigung vom Typ "Lokal Aktivierung" erteilt.';
+    var enc = obj.SY_MARKER + Buffer.from(JSON.stringify({ msg: dcom }), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+    var got = obj.wgPayloadFromTextB64('Transcript noise' + enc, obj.SY_MARKER) || {};
+    check('v5.8.1 payload reader: a base64 payload decodes byte-exact (the reported Umlaute survive a code page)',
+        got.msg === dcom && got.msg.indexOf('f\u00fcr') >= 0 && got.msg.indexOf('LRPC') >= 0, got.msg && got.msg.substring(0, 60));
+    check('v5.8.1 payload reader: a plain-JSON payload from an OLDER device script still parses (no forced agent update)',
+        (obj.wgPayloadFromTextB64(obj.LU_MARKER + '{"users":[],"profiles":[],"results":[],"error":""}', obj.LU_MARKER) || {}).error === '');
+    check('v5.8.1 payload reader: no marker, non-base64 text and truncated base64 all answer null',
+        obj.wgPayloadFromTextB64('nothing here', obj.SY_MARKER) === null &&
+        obj.wgPayloadFromTextB64(obj.SY_MARKER + 'not base64!', obj.SY_MARKER) === null &&
+        obj.wgPayloadFromTextB64(obj.SY_MARKER + Buffer.from('{"a":').toString('base64').substring(0, 6), obj.SY_MARKER) === null);
+
+    // (b) the answer writers: ONE helper per shell, and the old plain-JSON emission is gone from every engine
+    check('v5.8.1 answer helpers emit base64 in both shells',
+        /ToBase64String\(\[Text\.Encoding\]::UTF8\.GetBytes/.test(obj.wgAnswerPs('@@X@@', '$v', 4)) &&
+        /\| base64 \| tr -d/.test(obj.wgAnswerSh('@@X@@', 'v')) &&
+        /ToBase64String/.test(obj.wgAnswerPsInline('@@X@@', '@{ a = 1 }', 3)));
+    var libSrc = pluginSrc();
+    // The ONE allowed exception is winget's static early exit (a fixed ASCII literal, no device text in it).
+    check('v5.8.1 no engine emits its answer as plain JSON any more (only the static winget early exit may)',
+        libSrc.indexOf('| ForEach-Object { Write-Output (') < 0 && /printf '%s\{/.test(libSrc) === false &&
+        (libSrc.match(/Write-Output '" \+ obj\.[A-Z_]+MARKER \+ "\\?\{/g) || []).length === 1,
+        [(libSrc.match(/\| ForEach-Object \{ Write-Output \(/g) || []).length, (libSrc.match(/printf '%s\{/g) || []).length]);
+    check('v5.8.1 the base64 encoding exists in ONE place per shell (no engine hand-rolls its own answer line)',
+        (libSrc.match(/ToBase64String/g) || []).length === 2 && (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length >= 12 &&
+        (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length >= 6,
+        [(libSrc.match(/ToBase64String/g) || []).length, (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length, (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length]);
+    var taskW = { stageFile: 'invsw-0123456789abcdef-fedcba9876543210.msi', sha256: 'ab', ext: 'msi', fileName: 'x.msi', args: '/qn' };
+    var winScripts = {
+        'syslogs': obj.syBuildWinScript([]), 'license': obj.licenseBuildScript([], true),
+        'local users list': obj.luBuildWinListScript(), 'local users apply': obj.luBuildWinApplyScript([{ op: 'setpw', name: 'bob', builtinTarget: true }], 'secret123'),
+        'winget': obj.wgBuildScript({ ignorePackages: [], pinSync: false }, true), 'os update': obj.osBuildWindowsScript('update', null),
+        'wu diagnose': obj.wuBuildDiagnoseScript(), 'wu repair': obj.wuBuildRepairScript(),
+        'reset probe': obj.devBuildProbeScript(), 'reset run': obj.devBuildResetScript('clean', true),
+        'reboot notify': obj.rbBuildNotifyWindowsScript('short note'), 'reboot now': obj.rbBuildRebootWindowsScript('short note', 60),
+        'deploy': obj.swBuildWindowsScript(taskW)
+    };
+    var linScripts = {
+        'syslogs': obj.syBuildLinuxScript([]), 'local users list': obj.luBuildLinuxListScript(),
+        'local users apply': obj.luBuildLinuxApplyScript([{ op: 'enable', name: 'bob' }], ''),
+        'os update': obj.osBuildLinuxScript('update'), 'deploy': obj.swBuildLinuxScript(taskW),
+        'reboot notify': obj.rbBuildNotifyLinuxScript('short note'), 'reboot now': obj.rbBuildRebootLinuxScript('short note', 60)
+    };
+    var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0; });
+    var badLin = Object.keys(linScripts).filter(function (k) { return linScripts[k].indexOf('| base64') < 0; });
+    check('v5.8.1 EVERY generated script encodes its answer (13 PowerShell + 7 shell builders checked)',
+        badWin.length === 0 && badLin.length === 0, 'plain: ' + badWin.concat(badLin).join(', '));
+    // The stronger form of the same rule, line by line: EVERY line of EVERY script that emits a marker must carry
+    // the encoding. A SECOND answer path inside a script (the devreset "launch failed" catch, the deploy early
+    // exits) is exactly where a plain emission hides, and a whole-script indexOf cannot see it.
+    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER];
+    var plainLines = [];
+    Object.keys(winScripts).concat(Object.keys(linScripts)).forEach(function (k) {
+        var s = winScripts[k] != null ? winScripts[k] : linScripts[k];
+        String(s).split(String.fromCharCode(10)).forEach(function (line) {
+            if (!MARKERS.some(function (m) { return line.indexOf(m) >= 0; })) { return; }
+            if (line.indexOf('ToBase64String') >= 0 || line.indexOf('| base64') >= 0) { return; }
+            if (line.indexOf('{"winget":false}') >= 0) { return; }     // the documented static ASCII early exit
+            plainLines.push(k + ': ' + line.substring(0, 70));
+        });
+    });
+    check('v5.8.1 every marker line of every script carries the encoding (a SECOND answer path cannot stay plain)',
+        plainLines.length === 0 && Object.keys(winScripts).length === 13 && Object.keys(linScripts).length === 7,
+        [Object.keys(winScripts).length, Object.keys(linScripts).length].join('/') + ' ' + plainLines.slice(0, 3).join(' | '));
+
+    // (c) the cap: a server setting (config.json -> save_settings -> revert), never a hard-coded five
+    var kNodes = [
+        { _id: 'node//k1', meshid: 'mesh//grp1', rname: 'kh1', name: 'CapDev', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//k2', meshid: 'mesh//grp1', rname: 'kh2', name: 'CapLin', osdesc: 'Ubuntu 24.04.3 LTS' }
+    ];
+    var dbK = { GetAllType: function (t, cb) { cb(null, t === 'node' ? kNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, kNodes.filter(function (n) { return n._id === id; })); } };
+    var sentK = [];
+    var oK = factory({ parent: { db: dbK, datapath: fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-sycap-')), debug: function () { }, config: { settings: { inventoryScanner: { syslogMaxCustomFiles: 3 } } }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: { 'node//k1': { send: function (m) { sentK.push(JSON.parse(m)); } } } }, DispatchEvent: function () { } } });
+    check('v5.8.1 sy config: syslogMaxCustomFiles from config.json wins over the built-in default',
+        oK.syConfig().maxCustomFiles === 3 && obj.syConfig().maxCustomFiles === obj.SY_MAX_CUSTOM_FILES);
+    check('v5.8.1 sy config: an unusable stored value falls back to the default instead of disabling the engine',
+        (function () {
+            oK.pluginSettings = { inventoryScanner: { syslogMaxCustomFiles: 9999 } };
+            var bad = oK.syConfig().maxCustomFiles;
+            oK.pluginSettings = { inventoryScanner: { syslogMaxCustomFiles: 0 } };
+            var zero = oK.syConfig().maxCustomFiles;
+            oK.pluginSettings = {};
+            return bad === obj.SY_MAX_CUSTOM_FILES && zero === obj.SY_MAX_CUSTOM_FILES;
+        })());
+    var five = ['/var/log/a.log', '/var/log/b.log', '/var/log/c.log', '/var/log/d.log', '/var/log/e.log'];
+    oK.syCustom['node//k1'] = five.slice();
+    sentK.length = 0;
+    oK.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_collect', nodeId: 'node//k1' } }, mockRes(function (cd) {
+        var scriptK = cd.started ? require('zlib').gunzipSync(Buffer.from(String(sentK[0].cmds).match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/)[1], 'base64')).toString('utf8') : '';
+        var innerK = scriptK.match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/);
+        var filesK = innerK ? (JSON.parse(Buffer.from(innerK[1], 'base64').toString('utf8')).files || []) : [];
+        check('v5.8.1 sy dispatch: a lowered cap SENDS only the first N paths and forgets nothing (the stored list stays complete)',
+            cd.started === true && filesK.length === 3 && filesK[0] === '/var/log/a.log' && filesK[2] === '/var/log/c.log' &&
+            (oK.syCustom['node//k1'] || []).length === 5, filesK);
+        oK.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_custom_save', nodeId: 'node//k2', paths: five } }, mockRes(function (cs3) {
+            check('v5.8.1 sy_custom_save: more paths than the configured maximum are REFUSED and the message names the maximum',
+                !!cs3.error && /max 3/.test(cs3.error) && /server setting/.test(cs3.error) && (oK.syCustom['node//k2'] || []).length === 0, cs3);
+            oK.handleAdminPostReq({ headers: XHDR, body: { action: 'get_settings' } }, mockRes(function (gk) {
+                check('v5.8.1 get_settings: the cap is reported with its source (config.json here)',
+                    gk.settings.syslogMaxCustomFiles === 3 && gk.sources.syslogMaxCustomFiles === 'config.json' &&
+                    gk.sources.revertAllowed.syslogMaxCustomFiles === false, [gk.settings.syslogMaxCustomFiles, gk.sources.syslogMaxCustomFiles]);
+                oK.handleAdminPostReq({ headers: XHDR, body: { action: 'save_settings', scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440', notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', autoProductMatch: 'true', collectOnAgentConnect: 'true', scanMeshes: '', notifyMeshIds: '', notifySeverities: '', syslogMaxCustomFiles: '20' } }, mockRes(function (svk) {
+                    check('v5.8.1 save_settings: the cap round-trips and is then an override (source file)',
+                        svk.settings.syslogMaxCustomFiles === 20 && svk.sources.syslogMaxCustomFiles === 'file' &&
+                        svk.sources.revertAllowed.syslogMaxCustomFiles === true && oK.syConfig().maxCustomFiles === 20, svk.settings.syslogMaxCustomFiles);
+                    oK.handleAdminPostReq({ headers: XHDR, body: { action: 'save_settings', scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440', notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', autoProductMatch: 'true', collectOnAgentConnect: 'true', scanMeshes: '', notifyMeshIds: '', notifySeverities: '' } }, mockRes(function (svk2) {
+                        check('v5.8.1 save_settings: a page WITHOUT the new field keeps the stored cap (no silent reset)',
+                            svk2.settings.syslogMaxCustomFiles === 20, svk2.settings.syslogMaxCustomFiles);
+                        oK.handleAdminPostReq({ headers: XHDR, body: { action: 'save_settings', scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440', notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', autoProductMatch: 'true', collectOnAgentConnect: 'true', scanMeshes: '', notifyMeshIds: '', notifySeverities: '', syslogMaxCustomFiles: '99' } }, mockRes(function (svk3) {
+                            check('v5.8.1 save_settings: a cap outside 1..50 is refused with the range in the message',
+                                !!svk3.error && /1\.\.50/.test(svk3.error), svk3);
+                            oK.handleAdminPostReq({ headers: XHDR, body: { action: 'revert_setting', revertSyslogMaxCustomFiles: 'true' } }, mockRes(function (rvk) {
+                                check('v5.8.1 revert_setting: reverting the cap lets config.json apply again (back to 3)',
+                                    rvk.settings.syslogMaxCustomFiles === 3 && rvk.sources.syslogMaxCustomFiles === 'config.json', rvk.settings.syslogMaxCustomFiles);
+                                oK.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_status' } }, mockRes(function (stk) {
+                                    check('v5.8.1 sy_status: the cap travels with the device list so the panel can state it',
+                                        stk.maxCustomFiles === 3 && (stk.devices || []).length === 2, stk.maxCustomFiles);
+                                    oK.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_get', nodeId: 'node//k1' } }, mockRes(function (gtk) {
+                                        check('v5.8.1 sy_get: the stored paths AND the cap answer a device Details block',
+                                            (gtk.custom || []).length === 5 && gtk.maxCustomFiles === 3, [gtk.custom && gtk.custom.length, gtk.maxCustomFiles]);
+                                        next();
                                     }), user);
                                 }), user);
                             }), user);

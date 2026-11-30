@@ -62,9 +62,16 @@
   "dlOsUpdAllBtn",
   "dlOsUpgAllBtn",
   "dlOsUpgUrgentBtn",
+  "dlPw1",
+  "dlPw2",
+  "dlPwCancel",
+  "dlPwGo",
+  "dlPwName",
+  "dlPwTarget",
   "dlRefreshBtn",
   "dlRunInfo",
   "dlSelectAll",
+  "dlSetPwForm",
   "drDevBody",
   "drLog",
   "drLogInfo",
@@ -97,36 +104,11 @@
   "locCountTxt",
   "locList",
   "locationPanel",
-  "luAddAdmin",
-  "luAddBtn",
-  "luAddDesc",
-  "luAddEnabled",
-  "luAddFull",
-  "luAddMsg",
-  "luAddName",
-  "luAddPw",
-  "luAddPw2",
-  "luDelProfilesBtn",
-  "luDevice",
   "luDeviceInfo",
-  "luFleetBody",
-  "luListBtn",
   "luLog",
   "luLogBtn",
   "luMsg",
-  "luOneMsg",
-  "luOneName",
-  "luOnePw1",
-  "luOnePw2",
-  "luOnePwBtn",
-  "luProfilesBody",
-  "luPw1",
-  "luPw2",
-  "luPwName",
-  "luPwTarget",
   "luRefreshBtn",
-  "luSetPwBtn",
-  "luUsersBody",
   "mainnav",
   "msg",
   "nvdLog",
@@ -178,6 +160,8 @@
   "setOsUrgentDaysSrc",
   "setSyInterval",
   "setSyIntervalSrc",
+  "setSyMaxFiles",
+  "setSyMaxFilesSrc",
   "setUpdateHours",
   "setUpdateHoursSrc",
   "settingsMsg",
@@ -210,18 +194,13 @@
   "swfSelectUpdatable",
   "swfUpdateAllBtn",
   "syCollectAllBtn",
-  "syCollectBtn",
   "syCorrBody",
   "syCorrBtn",
-  "syDevice",
-  "syDeviceInfo",
   "syHitsBody",
   "syLevel",
   "syLog",
   "syLogBtn",
   "syMsg",
-  "syPaths",
-  "syPathsSaveBtn",
   "syRunInfo",
   "sySaveBtn",
   "syScope",
@@ -370,27 +349,23 @@
   },
   {
    "head": "One row per device, built from the data already stored on this server - opening ",
-   "len": 765
+   "len": 1221
   },
   {
-   "head": "Lists the local accounts of one device - with the administrators highlighted - a",
-   "len": 1697
-  },
-  {
-   "head": "Sets ONE new password for the chosen administrator account on every ticked onlin",
-   "len": 401
+   "head": "Everything about the accounts and profiles of ONE device - listing them with the",
+   "len": 2264
   },
   {
    "head": "Reads the error and warning events of a device - on Windows the System, Applicat",
-   "len": 1114
+   "len": 1768
   },
   {
    "head": "0 = off (on demand only, the default). The run is the identical read-only collec",
    "len": 211
   },
   {
-   "head": "One absolute path per line, at most five, no wildcards and no shell characters. ",
-   "len": 228
+   "head": "How many own log file paths ONE device may have (1-50, default 12). The count bo",
+   "len": 338
   },
   {
    "head": "Every distinct installed program across all devices, with how many carry it, whi",
@@ -507,6 +482,18 @@
   {
    "head": "' + (li.enabled ? 'enabled' : 'disabled (Software &gt; License keys)') + (li.tim",
    "len": 551
+  },
+  {
+   "head": "read ' + esc(fmtLocal(luD.time || '')) + ' &middot; ' + luU.length + ' account(s",
+   "len": 112
+  },
+  {
+   "head": "collected ' + esc(fmtLocal(syD.time || '')) + ' &middot; ' + syE.length + ' even",
+   "len": 146
+  },
+  {
+   "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
+   "len": 92
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

@@ -36,8 +36,9 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
   them, set one administrator password across many devices, and delete old user profiles permanently. Manual
   only, never scheduled, and the device refuses to lock itself out.
 * **Logs & events** - read the error/warning events of a device (Windows event logs, Linux journal/syslog) plus
-  up to five own log files per device, search the stored events across all devices, one location or one device,
-  and see which events appear on several devices at once. Read-only, stored on your server, schedule opt-in.
+  its own log files (how many per device is a setting, 12 by default), search the stored events across all devices
+  or one location, and see which events appear on several devices at once. Read-only, stored on your server,
+  schedule opt-in.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -107,13 +108,18 @@ in a new tab, with one click.
 ### Devices
 
 **Device list** - one row per device with everything the server already knows: online state, operating system and
-release state, pending software updates, findings, collected licenses. Click a column header to sort, filter by
-name/group/OS, and tick several devices to run one operation on all of them.
+release state, pending software updates, findings, collected licenses, the local accounts and the stored
+error/warning events. Click a column header to sort, filter by name/group/OS, and tick several devices to run one
+operation on all of them. **This table is how a device is selected for every engine** - the long device
+drop-downs those pages used to carry are gone.
 
 Per device you can: run a **dry run** or the real **software update**, **exclude**/**include** it from the automatic
 batches, run **OS updates** or an **OS upgrade**, **diagnose** or **repair** Windows Update, send a **message to the
-user**, and **reboot** it. **Details** opens everything stored about that machine on demand - hardware, installed
-programs, its findings, the last run of every engine and the license state. Details are fetched once and kept
+user**, and **reboot** it. With devices ticked you can also **read their users** and **read their logs & events**, and
+set **one administrator password on all of them**. **Details** opens everything stored about that machine on demand -
+hardware, installed programs, its findings, the last run of every engine, the license state, the **local accounts and
+profiles** (with the add/change/enable/disable/rename/delete and profile-cleanup buttons for that device) and the
+**stored events** with a filter box and the list of that device's own log files. Details are fetched once and kept
 while the page is open (sorting, filtering and status updates do not re-fetch them); a button inside refreshes.
 
 Fleet-wide buttons (*force OS updates*, *force OS Upgrade (urgent/all)*) act on every non-excluded device with a
@@ -125,9 +131,11 @@ files. A read-only **Check** must pass first (tool present, build new enough, re
 BitLocker state; it also reports whether the device runs on battery), you must type the device name, and "Remove
 everything" is blocked while BitLocker is on until you confirm that the recovery key is available.
 
-**Local users** (Windows and Linux) - read the local accounts of one device with the **administrators
-highlighted**, then add, change, enable/disable, rename or delete them; set **one administrator password on many
-devices at once**; and remove old user profiles from the disk permanently. Listing is read-only and separate from
+**Local users** (Windows and Linux) - read the local accounts of a device with the **administrators highlighted**,
+then add, change, enable/disable, rename or delete them; set **one administrator password on many devices at once**;
+and remove old user profiles from the disk permanently. All of it is done in the **Device list** (the row's *Users*
+column and its Details block, or the ticked devices for the shared password); the *Local users* page itself carries
+the explanation, the fleet summary and the log - it has no device picker. Listing is read-only and separate from
 changing anything. This is the one engine that deletes data, so it is gated like the reset: nothing runs
 automatically (no switch, no schedule), profile deletion needs the device name typed and only accepts profiles a
 previous listing reported, profiles of logged-on sessions are refused here and again on the device, and a device
@@ -138,13 +146,16 @@ engine writes no transcript file on the device for exactly that reason. Two hone
 no *local* account may belong to a **domain** user (look twice before deleting), and on Linux enable/disable is the
  password lock while a rename does not move the home directory.
 
-**Logs & events** (Windows and Linux) - reads the **error and warning events** of one device: on Windows the
+**Logs & events** (Windows and Linux) - reads the **error and warning events** of a device: on Windows the
 System, Application, Setup and Windows-Update-Client logs of the last 14 days (at most 400 events), on Linux the
 journal at warning priority or, without journalctl, the error/warning lines of `/var/log/syslog` /
-`/var/log/messages`. Plus, per device, up to **five log files you configure yourself** (their last 200 lines
-each) - configured per device, not in a shared table, so one machine's paths never ship to every server.
-Reading is strictly read-only. The events are stored on this server, and then:
-- **Search** runs over the stored events of all devices, one location or one device - free text, level and
+`/var/log/messages`. Plus, per device, **your own log files** (their last 200 lines each, up to
+`syslogMaxCustomFiles` - 12 by default, 1..50) - configured per device in the device list's Details, not in a
+shared table, so one machine's paths never ship to every server. Reading is strictly read-only. The events are
+stored on this server, and then:
+- **One device** is collected, read, filtered and given its file list from the **Device list** (its *Events* column
+  and its Details block). The *Logs & events* page carries the fleet part: search, correlation, schedule, log.
+- **Search** runs over the stored events of all devices or of one location - free text, level and
   source/provider filter. No device is contacted for a search.
 - **Correlation** groups stored events by log, event id, level and message *shape* (digits replaced by `#`)
   and shows the groups seen on **more than one device** - the hint that a problem is fleet-wide. It groups, it
@@ -153,7 +164,10 @@ Reading is strictly read-only. The events are stored on this server, and then:
   Windows/Linux device, like the license schedule.
 
 Event text can contain machine names, paths and user names; it stays on this server like the collected license
-keys, and the plugin log records counts only.
+keys, and the plugin log records counts only. Every device answer - event messages, winget and apt output, account
+names, license values - travels as BASE64 of its UTF-8 bytes, so nothing is mangled by the device's console code
+page: the German DCOM message 10016 reads `für` on the server exactly as it reads in the Windows event viewer
+(v5.8.1; before, non-ASCII characters were replaced on the way).
 
 **Device report** - the printable device inventory: host names, operating system and its support state, program and
 finding counts, one page per location.
@@ -365,7 +379,8 @@ as `unknown`: omitting is allowed, guessing is not.
 * **Log and event text stays on your server.** The collected entries live in
   `<datapath>/plugins/inventoryscanner/data/<node>/syslog.json`, are only ever read back by this plugin's own
   search/correlation, and the plugin log records counts only. Custom log-file paths are stored per device and
-  validated (absolute path, no wildcards, no shell characters, at most five) before a device ever sees them.
+  validated (absolute path, no wildcards, no shell characters, at most `syslogMaxCustomFiles` per device) before a
+  device ever sees them.
 * Admin-only everywhere: every endpoint re-checks your site-administrator rights server-side, and every changing
   request - including a live *Scan & Review* - must come from the plugin's own page (a cross-site request is refused).
 * Deployed packages are verified by SHA-256 on the device before they run, and the verified bytes are the executed

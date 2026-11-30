@@ -52,6 +52,8 @@
                 applyConfigSourceUi($('setLicIntervalSrc'), src.licenseCollectIntervalHours, 'revertLicenseCollectIntervalHours');
                 if (s.syslogCollectIntervalHours !== undefined) { $('setSyInterval').value = s.syslogCollectIntervalHours; }
                 applyConfigSourceUi($('setSyIntervalSrc'), src.syslogCollectIntervalHours, 'revertSyslogCollectIntervalHours');
+                if (s.syslogMaxCustomFiles !== undefined) { $('setSyMaxFiles').value = s.syslogMaxCustomFiles; }
+                applyConfigSourceUi($('setSyMaxFilesSrc'), src.syslogMaxCustomFiles, 'revertSyslogMaxCustomFiles');
                 setBool('setLicMsKeys', s.licenseMsKeys);
                 setBool('setLicTableEnabled', s.licenseTableEnabled);
                 applyConfigSourceUi($('setLicTableEnabledSrc'), src.licenseTableEnabled, 'revertLicenseTableEnabled');
@@ -145,6 +147,7 @@
                 licenseTableEnabled: $('setLicTableEnabled').checked ? 'true' : 'false',
                 licenseTableUrl: $('setLicTableUrl').value.trim(),
                 syslogCollectIntervalHours: $('setSyInterval').value.trim(),
+                syslogMaxCustomFiles: $('setSyMaxFiles').value.trim(),
                 scanMeshes: (allChecked || !anyChecked) ? '' : scanIds.join(','),
                 notifyMeshIds: notifyIds.join(','),
                 notifySeverities: notifySevs.join(',')

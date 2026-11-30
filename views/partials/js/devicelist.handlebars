@@ -8,7 +8,7 @@
         // wg_save_config path reads the whole form from the Updates-tab DOM and would have wiped the updater
         // settings when called from here before that tab was ever opened.
 
-        var dlApp = { devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '', open: {}, details: {} };
+        var dlApp = { devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '', open: {}, details: {}, events: {} };
         var dlPollTimer = null;
 
         function dlSevBadge(n, sev) {
@@ -20,7 +20,8 @@
         function loadDeviceList() {
             var b = $('dlRunInfo'); if (b) { b.textContent = 'merging device states...'; }
             Promise.all([
-                post('os_status', {}), post('wg_status', {}), post('dr_status', {}), post('lic_status', {}), post('sw_fleet', {})
+                post('os_status', {}), post('wg_status', {}), post('dr_status', {}), post('lic_status', {}), post('sw_fleet', {}),
+                post('lu_status', {}), post('sy_status', {})
             ]).then(function (rs) {
                 var byId = {};
                 function ensure(d) {
@@ -74,6 +75,25 @@
                 for (var id in (fx.byDevice || {})) {
                     if (byId[id]) { byId[id].cve = (fx.byDevice[id].cve || 0); byId[id].cveSev = fx.byDevice[id].maxSeverity || ''; }
                 }
+                // v5.8.1: the local-users and logs/events states join the row like every other engine -
+                // counts only, so the device list stays a summary and the detail lives in Details.
+                ((rs[5] && rs[5].devices) || []).forEach(function (d) {
+                    var e = ensure(d);
+                    e.users = d.last ? (d.last.users || 0) : null;
+                    e.usersAdmin = d.last ? (d.last.admins || 0) : null;
+                    e.usersOrphan = d.last ? (d.last.orphans || 0) : null;
+                    e.usersLast = d.last ? (d.last.listTime || d.last.time) : '';
+                    e.luPending = d.pending || null;
+                });
+                ((rs[6] && rs[6].devices) || []).forEach(function (d) {
+                    var e = ensure(d);
+                    e.events = d.last ? (d.last.events || 0) : null;
+                    e.eventsErr = d.last ? (d.last.errors || 0) : null;
+                    e.syTime = d.last ? d.last.time : '';
+                    e.syCustom = d.custom || 0;
+                    e.syPending = d.pending || null;
+                    if (rs[6].maxCustomFiles != null) { e.syMaxFiles = rs[6].maxCustomFiles; }
+                });
                 var arr = Object.keys(byId).map(function (k) { return byId[k]; });
                 dlApp.byId = byId; dlApp.devices = arr;
                 var cur = (rs[0] && rs[0].current) || {};
@@ -99,8 +119,12 @@
         /** @brief Re-read while any engine still has work in flight, so the row states catch up. */
         function dlPollIfBusy() {
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-            // v5.4.2: only while this page is actually open - a poll for a hidden view is pure traffic
-            var busy = (osApp.status && osApp.status.running) || dlApp.devices.some(function (d) { return !!d.wgPending; });
+            // v5.4.2: only while this page is actually open - a poll for a hidden view is pure traffic.
+            // v5.8.1: the local-users and syslog runs count too, so a "Read users"/"Read logs" batch updates
+            // its own columns instead of leaving the rows frozen.
+            var busy = (osApp.status && osApp.status.running) || dlApp.devices.some(function (d) {
+                return !!d.wgPending || !!d.luPending || !!d.syPending;
+            });
             if (busy && currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
         }
 
@@ -114,6 +138,8 @@
                 case 'osstate': return { urgent: 3, available: 2, unknown: 1, current: 0 }[d.osState] != null ? { urgent: 3, available: 2, unknown: 1, current: 0 }[d.osState] : -1;
                 case 'vulns': return d.cve || 0;
                 case 'license': return (d.license == null) ? -1 : (d.license || 0);
+                case 'users': return (d.users == null) ? -1 : (d.users || 0);
+                case 'events': return (d.events == null) ? -1 : (d.eventsErr || 0);
                 default: return String(d.given || d.host || '').toLowerCase();
             }
         }
@@ -191,11 +217,20 @@
                     + '<td>' + dlSevBadge(d.cve || 0, d.cveSev) + '</td>'
                     + '<td>' + (d.license == null ? '<span style="color:#888">-</span>'
                         : ((d.license + ' found') + ((d.licenseBad > 0) ? (' <b style="color:#a33" title="Microsoft licenses on this device whose activation state is not \'licensed\' - open Details for the edition, key channel and state.">' + d.licenseBad + ' not activated</b>') : ''))) + '</td>'
+                    // v5.8.1: the two new summary columns (issue #11/#14 live in the device list, not in dropdowns)
+                    + '<td style="font-size:11px" title="' + esc(d.usersLast ? ('listing from ' + fmtLocal(d.usersLast)) : 'never listed') + '">' + (d.luPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.users == null ? '<span style="color:#888">-</span>'
+                            : (d.users + ' <span class="hint">/ ' + (d.usersAdmin || 0) + ' adm</span>' + ((d.usersOrphan > 0) ? (' <b style="color:#a33" title="user profiles on the disk without a local account - see Details before deleting">' + d.usersOrphan + ' orphan</b>') : '')))) + '</td>'
+                    + '<td style="font-size:11px" title="' + esc(d.syTime ? ('collected ' + fmtLocal(d.syTime)) : 'never collected') + (d.syCustom ? (' - ' + d.syCustom + ' own log file(s)') : '') + '">' + (d.syPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.events == null ? '<span style="color:#888">-</span>'
+                            : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Details">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
                     + '<td><button class="rowbtn" data-dlact="details" data-id="' + esc(d.id) + '" data-help="dl.details">' + (dlApp.open[d.id] ? 'Hide' : 'Details') + '</button></td>'
                     + '</tr>';
-                html += '<tr class="dldetail" style="display:' + (dlApp.open[d.id] ? 'table-row' : 'none') + '"><td colspan="11" style="background:#f6f8fb" id="dld-' + esc(d.id.replace(/[^A-Za-z0-9]/g, '')) + '"><span class="hint">Loading...</span></td></tr>';
+                html += '<tr class="dldetail" style="display:' + (dlApp.open[d.id] ? 'table-row' : 'none') + '"><td colspan="13" style="background:#f6f8fb" id="dld-' + esc(d.id.replace(/[^A-Za-z0-9]/g, '')) + '"><span class="hint">Loading...</span></td></tr>';
             }
-            if (html === '') { html = '<tr><td colspan="11" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="13" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
@@ -221,15 +256,22 @@
             if (!cell) { return; }
             if (!force && dlApp.details[id]) { cell.innerHTML = dlApp.details[id]; return; }
             cell.innerHTML = '<span class="hint">Loading the details of this device...</span>';
-            post('dev_details', { nodeId: id }).then(function (d) {
+            // v5.8.1: the stored local-users and logs/events answers join the details - all three are
+            // STORED data (no device traffic), fetched in parallel and cached like the rest of Details.
+            Promise.all([
+                post('dev_details', { nodeId: id }),
+                post('lu_get', { nodeId: id }).catch(function () { return {}; }),
+                post('sy_get', { nodeId: id }).catch(function () { return {}; })
+            ]).then(function (rr) {
+                var d = rr[0];
                 if (d.error) { cell.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
-                var html = dlDetailsHtml(d);
+                var html = dlDetailsHtml(d, rr[1] || {}, rr[2] || {});
                 dlApp.details[id] = html;   // kept for the lifetime of the open page - details are stored data
                 if (dlApp.open[id]) { cell.innerHTML = html; }
             }).catch(function (e) { cell.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
         }
 
-        function dlDetailsHtml(d) {
+        function dlDetailsHtml(d, lu, sy) {
             var h = '';
             var sec = function (title, body) { return '<div style="margin:6px 0"><b style="color:#0b3d6b">' + title + '</b>' + body + '</div>'; };
             h += '<div style="margin:0 0 6px 0"><button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(d.device.id) + '" data-help="dl.refreshdet">Refresh details</button> '
@@ -303,7 +345,86 @@
                 + msHtml
                 + '<div style="margin-top:4px"><button class="small purple" data-dlact="liccollect" data-id="' + esc(d.device.id) + '" data-help="lic.collect"'
                 + (d.device.online ? '' : ' disabled') + '>Collect licenses on this device</button></div>');
+
+            // ---- v5.8.1: local accounts + profiles (issue #11) live here, per device, no dropdown ----
+            var luD = (lu && lu.data) || null;
+            var luU = (luD && luD.users) || [];
+            var luP = (luD && luD.profiles) || [];
+            var luHtml = '';
+            if (!luD) {
+                luHtml = '<div class="hint">never read</div><div style="margin-top:4px"><button class="small" data-dlact="lulist" data-id="' + esc(d.device.id) + '" data-help="lu.list"' + (d.device.online ? '' : ' disabled') + '>Read accounts &amp; profiles now</button></div>';
+            } else {
+                luHtml = '<div class="hint">read ' + esc(fmtLocal(luD.time || '')) + ' &middot; ' + luU.length + ' account(s), ' + luP.length + ' profile(s)</div>';
+                luHtml += '<div style="max-height:170px;overflow:auto;font-size:11px;margin-top:4px">' + (luU.length ? luU.map(function (u) {
+                    return '<div><b>' + esc(u.name) + '</b> '
+                        + (u.admin ? '<span class="badge badge-custom">admin</span>' : '')
+                        + (u.builtin ? '<span class="badge badge-builtin">built-in</span>' : '')
+                        + (u.enabled ? '' : ' <span class="hint">disabled</span>')
+                        + ' <span class="hint">' + (u.lastLogon ? 'last ' + esc(u.lastLogon) : 'never logged on') + (u.profilePath ? ' &middot; ' + esc(u.profilePath) : '') + '</span>'
+                        + ' <button class="small" data-dlact="lusetpw" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.onepw">pw</button>'
+                        + (u.enabled
+                            ? '<button class="small" data-dlact="ludisable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.disable">disable</button>'
+                            : '<button class="small" data-dlact="luenable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.enable">enable</button>')
+                        + '<button class="small" data-dlact="lurename" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.rename">rename</button>'
+                        + '<button class="small red" data-dlact="ludelete" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.delete">delete</button>'
+                        + '</div>';
+                }).join('') : '<span class="hint">no accounts reported</span>') + '</div>';
+                luHtml += '<div class="controls" style="margin-top:4px">'
+                    + '<input class="dlu-addname" type="text" placeholder="new account" style="min-width:110px;">'
+                    + '<input class="dlu-addfull" type="text" placeholder="full name" style="min-width:110px;">'
+                    + '<input class="dlu-addpw" type="password" placeholder="password (optional)" style="min-width:140px;" autocomplete="new-password">'
+                    + '<label class="dlselall"><input type="checkbox" class="dlu-addadmin"> admin</label>'
+                    + '<button class="small" data-dlact="luadd" data-id="' + esc(d.device.id) + '" data-help="lu.add">Add</button></div>';
+                luHtml += '<div class="controls" style="margin-top:4px">'
+                    + '<input class="dlu-pwname" type="text" placeholder="account (the pw button fills this)" style="min-width:150px;">'
+                    + '<input class="dlu-pw1" type="password" placeholder="new password" style="min-width:140px;" autocomplete="new-password">'
+                    + '<input class="dlu-pw2" type="password" placeholder="repeat" style="min-width:110px;" autocomplete="new-password">'
+                    + '<button class="small" data-dlact="lusetpwnow" data-id="' + esc(d.device.id) + '" data-help="lu.onepw">Set password</button></div>';
+                luHtml += '<div style="max-height:130px;overflow:auto;font-size:11px;margin-top:6px">' + (luP.length ? luP.map(function (p) {
+                    return '<div><label><input type="checkbox" class="dlupc" value="' + esc(p.sid) + '"' + (p.loaded ? ' disabled' : '') + '></label> '
+                        + (p.name ? esc(p.name) : '<span class="hint" title="no LOCAL account has this SID - on a domain member this is often a domain profile">no local account</span>')
+                        + ' <span class="hint">' + esc(p.path) + ' &middot; ' + (p.dirMtime ? esc(p.dirMtime) : (p.last ? esc(p.last) : '?')) + '</span>'
+                        + (p.loaded ? ' <b style="color:#a33">in use</b>' : '') + '</div>';
+                }).join('') : '<span class="hint">no profiles reported</span>') + '</div>'
+                    + '<div style="margin-top:4px"><button class="small red" data-dlact="ludelprof" data-id="' + esc(d.device.id) + '" data-name="' + esc(d.device.given || d.device.host) + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
+            }
+            h += sec('Local users', luHtml);
+
+            // ---- v5.8.1: stored logs & events of this device (issue #14) ----
+            var syD = (sy && sy.data) || null;
+            var syE = (syD && syD.events) || [];
+            dlApp.events[d.device.id] = syE;    // the filter box below re-renders from this, not from the server
+            var syMax = (sy && sy.maxCustomFiles) || 12;
+            var syHtml = '';
+            if (!syD) {
+                syHtml = '<div class="hint">never collected</div><div style="margin-top:4px"><button class="small" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read logs &amp; events now</button></div>';
+            } else {
+                syHtml = '<div class="hint">collected ' + esc(fmtLocal(syD.time || '')) + ' &middot; ' + syE.length + ' event(s)' + (syD.error ? ' &middot; <span style="color:#a33">' + esc(syD.error) + '</span>' : '') + '</div>';
+                syHtml += '<div class="controls" style="margin-top:4px"><input class="dlsy-q" type="text" placeholder="filter these events..." data-id="' + esc(d.device.id) + '" style="min-width:180px;">'
+                    + '<button class="small" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read again</button></div>';
+                syHtml += '<div class="dlsy-list" data-id="' + esc(d.device.id) + '" style="max-height:190px;overflow:auto;font-size:11px;margin-top:4px">' + syRenderEvents(syE, '') + '</div>';
+                syHtml += '<div class="controls" style="margin-top:6px"><textarea class="dlupaths" rows="2" style="min-width:320px;font-family:monospace;font-size:11px;" placeholder="own log files, one absolute path per line (max ' + syMax + ')">' + esc(((sy.custom || []).join('\n'))) + '</textarea>'
+                    + '<button class="small" data-dlact="sysetpaths" data-id="' + esc(d.device.id) + '" data-help="sy.paths">Save file list</button></div>';
+            }
+            h += sec('Logs & events', syHtml);
             return h;
+        }
+
+        /** @brief Render stored syslog events as rows; q filters client-side over the stored set of ONE device. */
+        function syRenderEvents(evs, q) {
+            var f = String(q || '').toLowerCase();
+            var rows = '', shown = 0;
+            for (var i = 0; i < evs.length && shown < 200; i++) {
+                var e = evs[i];
+                if (f && (String(e.msg || '') + ' ' + String(e.prov || '') + ' ' + String(e.src || '')).toLowerCase().indexOf(f) < 0) { continue; }
+                shown++;
+                rows += '<div><span class="hint">' + esc(e.t || '') + '</span> '
+                    + (e.lvl === 'Error' ? '<span class="sev sev-CRITICAL">err</span>' : (e.lvl === 'Warning' ? '<span class="sev sev-MEDIUM">warn</span>' : '<span class="hint">' + esc(e.lvl || 'file') + '</span>'))
+                    + ' <b>' + esc(e.prov || e.src || '') + '</b>' + (e.id ? ' <code>' + esc(e.id) + '</code>' : '')
+                    + ' <span class="hint">' + esc(e.src || '') + '</span><br><span style="font-size:11px">' + esc(e.msg || '') + '</span></div>';
+            }
+            if (!rows) { return '<span class="hint">' + (f ? 'no stored event matches this filter' : 'no stored event') + '</span>'; }
+            return rows + (shown >= 200 ? '<div class="hint">first 200 matches - use the filter or the search on the Logs &amp; events page for the rest.</div>' : '');
         }
 
         function dlCheckedOnline() {
@@ -329,6 +450,14 @@
             else if (op === 'osupdate') { post('os_run', { mode: 'update', nodeIds: ids.join(',') }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'osupgrade') { post('os_run', { mode: 'upgrade', nodeIds: ids.join(',') }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'licenses') { Promise.all(ids.map(function (id) { return post('lic_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
+            else if (op === 'users') { Promise.all(ids.map(function (id) { return post('lu_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
+            else if (op === 'syslogs') { Promise.all(ids.map(function (id) { return post('sy_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
+            else if (op === 'setpw') {
+                // the password is typed into masked fields in the inline form, never into a prompt()
+                var f = $('dlSetPwForm');
+                f.style.display = (f.style.display === 'none') ? 'flex' : 'none';
+                if (f.style.display !== 'none') { $('dlPw1').focus(); }
+            }
             else if (op === 'troubleshoot') { Promise.all(ids.map(function (id) { return post('wu_repair', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'asset') {
                 // the only operation that sends data OFF this server -> explicit consent every time
@@ -373,6 +502,25 @@
         $('dlFilter').addEventListener('input', function () { dlApp.filter = this.value || ''; renderDeviceList(); });
         var dlRunBtns = document.querySelectorAll('.dlRun');
         for (var dri = 0; dri < dlRunBtns.length; dri++) { dlRunBtns[dri].addEventListener('click', dlRunClick); }
+        $('dlPwCancel').addEventListener('click', function () { $('dlSetPwForm').style.display = 'none'; $('dlPw1').value = ''; $('dlPw2').value = ''; });
+        $('dlPwGo').addEventListener('click', function () {
+            var ids = dlCheckedOnline();
+            if (ids.length === 0) { showMsg('dlMsg', 'Tick at least one ONLINE device first.', false); return; }
+            var p1 = $('dlPw1').value, p2 = $('dlPw2').value;
+            if (p1 !== p2) { showMsg('dlMsg', 'The two password fields do not match.', false); return; }
+            if (p1.length < 8 || p1.length > 120) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
+            var tgt = $('dlPwTarget').value;
+            var nm = $('dlPwName').value.trim();
+            if (tgt === 'named' && !nm) { showMsg('dlMsg', 'Name the account whose password should be set.', false); return; }
+            if (!window.confirm('Set a new password for the ' + (tgt === 'builtin' ? 'BUILT-IN administrator' : 'account "' + nm + '"') + ' on ' + ids.length + ' ticked online device(s)?')) { return; }
+            post('lu_setpw', { nodeIds: ids.join(','), target: tgt, accountName: nm, password: p1, password2: p2 }).then(function (d) {
+                $('dlPw1').value = ''; $('dlPw2').value = ''; $('dlSetPwForm').style.display = 'none';
+                if (d.error) { showMsg('dlMsg', d.error, false); return; }
+                var sk = (d.skipped || []).map(function (s) { return String(s.id).split('/').pop() + ' (' + s.why + ')'; }).join(', ');
+                showMsg('dlMsg', 'Password change started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                dlAfterRun({ started: true });
+            }).catch(function (e) { showMsg('dlMsg', e.message, false); });
+        });
         var dlHeads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
         for (var dhi = 0; dhi < dlHeads.length; dhi++) {
             dlHeads[dhi].addEventListener('click', function () {
@@ -397,6 +545,89 @@
             else if (act === 'rbnotify') { rbNotify(id); dlPollIfBusy(); }
             else if (act === 'rbreboot') { rbRestart(id); dlPollIfBusy(); }
             else if (act === 'liccollect') { licCollectOne(id); }
+            // ---- v5.8.1: local users & logs/events actions, per device, inside Details ----
+            else if (act === 'lulist' || act === 'sycollect') {
+                post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Read-only collection dispatched - press the refresh button inside Details when the device answered.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); loadDeviceList(); }, 3000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'lupwfill') {
+                var cell0 = b.closest ? b.closest('td') : null;
+                if (cell0) { var ni = cell0.querySelector('.dlu-pwname'); if (ni) { ni.value = b.getAttribute('data-name') || ''; } var p1 = cell0.querySelector('.dlu-pw1'); if (p1) { p1.focus(); } }
+            }
+            else if (act === 'lusetpwnow') {
+                var cell1 = b.closest ? b.closest('td') : null;
+                var nm1 = cell1 ? (cell1.querySelector('.dlu-pwname') || {}).value : '';
+                var q1 = cell1 ? (cell1.querySelector('.dlu-pw1') || {}).value : '';
+                var q2 = cell1 ? (cell1.querySelector('.dlu-pw2') || {}).value : '';
+                if (!nm1 || !q1) { showMsg('dlMsg', 'Account name and password are required.', false); return; }
+                if (q1 !== q2) { showMsg('dlMsg', 'The two password fields do not match.', false); return; }
+                if (q1.length < 8 || q1.length > 120) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
+                if (!window.confirm('Set a new password for "' + nm1 + '" on this device?')) { return; }
+                post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'setpw', name: nm1 }]), password: q1, password2: q2 }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Password change dispatched.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'luenable' || act === 'ludisable' || act === 'ludelete') {
+                var nm2 = b.getAttribute('data-name') || '';
+                if (act === 'ludelete' && !window.confirm('Delete the local account "' + nm2 + '" on this device? The profile directory stays on disk. This cannot be undone.')) { return; }
+                post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: act.substring(2), name: nm2 }]), password: '', password2: '' }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Operation dispatched.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'lurename') {
+                var nm3 = b.getAttribute('data-name') || '';
+                var nn = window.prompt('New name for "' + nm3 + '" (the profile directory is NOT renamed or moved):', '');
+                if (nn == null || nn.trim() === '') { return; }
+                post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'rename', name: nm3, newName: nn.trim() }]), password: '', password2: '' }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Rename dispatched.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'luadd') {
+                var cell4 = b.closest ? b.closest('td') : null;
+                var an = cell4 ? (cell4.querySelector('.dlu-addname') || {}).value : '';
+                var af = cell4 ? (cell4.querySelector('.dlu-addfull') || {}).value : '';
+                var ap = cell4 ? (cell4.querySelector('.dlu-addpw') || {}).value : '';
+                var aa = cell4 ? (cell4.querySelector('.dlu-addadmin') || {}).checked : false;
+                if (!an) { showMsg('dlMsg', 'An account name is required.', false); return; }
+                if (ap !== '' && (ap.length < 8 || ap.length > 120)) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
+                post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'add', name: an.trim(), fullName: (af || '').trim(), admin: !!aa, enabled: true }]), password: ap, password2: ap }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Account creation dispatched' + (ap === '' ? ' (without a password the account is created disabled)' : '') + '.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'ludelprof') {
+                var cell5 = b.closest ? b.closest('td') : null;
+                var pcs = cell5 ? cell5.querySelectorAll('input.dlupc:checked') : [];
+                var sids = [];
+                for (var pi = 0; pi < pcs.length; pi++) { sids.push(pcs[pi].value); }
+                if (sids.length === 0) { showMsg('dlMsg', 'Tick at least one profile that is not in use.', false); return; }
+                var devName = b.getAttribute('data-name') || '';
+                var typed = window.prompt('This PERMANENTLY deletes ' + sids.length + ' profile director(y/ies) and everything in them on "' + devName + '". Type the device name to confirm:', '');
+                if (typed == null || typed.trim().toLowerCase() !== String(devName).toLowerCase()) { showMsg('dlMsg', 'Confirmation does not match the device name - nothing was deleted.', false); return; }
+                post('lu_delprofiles', { nodeId: id, sids: sids.join(','), confirm: typed.trim() }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Deletion of ' + r.profiles + ' profile(s) dispatched.', true);
+                    setTimeout(function () { dlLoadDetails(id, true); }, 4000);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
+            else if (act === 'sysetpaths') {
+                var cell6 = b.closest ? b.closest('td') : null;
+                var tv = cell6 ? (cell6.querySelector('.dlupaths') || {}).value : '';
+                post('sy_custom_save', { nodeId: id, paths: String(tv || '') }).then(function (r) {
+                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
+                    showMsg('dlMsg', 'Saved ' + r.paths.length + ' log file path(s) for this device - read on its next collection.', true);
+                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+            }
             else if (act === 'dlrefresh') { dlLoadDetails(id, true); }
             else if (act === 'details') {
                 dlApp.open[id] = !dlApp.open[id];
@@ -406,4 +637,14 @@
                 b.textContent = dlApp.open[id] ? 'Hide' : 'Details';
                 if (dlApp.open[id]) { dlLoadDetails(id, false); }
             }
+        });
+        // v5.8.1: the event filter inside a Details block re-renders the STORED events of that one device - it
+        // sends no request and must not touch dlApp.details (the cache holds the unfiltered block).
+        $('dlDeviceBody').addEventListener('input', function (e) {
+            var t = e.target;
+            if (!t || !t.className || String(t.className).indexOf('dlsy-q') < 0) { return; }
+            var did = t.getAttribute('data-id');
+            var row = rowOf(t), box = row ? row.querySelector('.dlsy-list') : null;
+            if (!box) { return; }
+            box.innerHTML = syRenderEvents(dlApp.events[did] || [], t.value || '');
         });
