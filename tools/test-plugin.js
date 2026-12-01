@@ -3844,12 +3844,17 @@ steps.push(function (next) {
     check('v5.2.0 NVD timer: before the fix this was the bug - the delay is no longer the full interval',
         timers[0].ms !== 168 * hour, timers[0].ms);
 
-    // a fresh feed waits (almost) the full interval
+    // a fresh feed waits (almost) the full interval. The delay is measured from Date.now() INSIDE scheduleUpdate,
+    // so a millisecond that passes between the two calls shortens it by exactly that much: this assertion failed on
+    // CI (node 24, v6.2.0) with 601199999 instead of 601200000 - a 1 ms flake, not a bug. Same family as the winget
+    // `due:` fixtures that had to be pinned to local noon: never compare a wall-clock delta for exact equality.
     oN.lastUpdate = new Date(Date.now() - 1 * hour).toISOString();
     timers.length = 0;
     oN.scheduleUpdate();
     check('v5.2.0 NVD timer: a fresh feed waits the remaining interval (167h), not the floor',
-        timers.length === 1 && timers[0].ms === (168 * hour) - (1 * hour), timers.map(function (t) { return t.ms; }));
+        timers.length === 1 && Math.abs(timers[0].ms - ((168 * hour) - (1 * hour))) <= 5000 &&
+        timers[0].ms !== oN.NVD_MIN_DELAY_MS && timers[0].ms !== (168 * hour),
+        timers.map(function (t) { return t.ms; }));
 
     // no lastUpdate at all -> due immediately (floored so the server can settle)
     oN.lastUpdate = null;
