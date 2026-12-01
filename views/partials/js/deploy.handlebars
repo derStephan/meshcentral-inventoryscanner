@@ -73,38 +73,19 @@
             }).catch(function (ex) { $('swSfFolder').innerHTML = '<option value="">load failed</option>'; });
         }
 
+        // v6.0.0: the picker itself lives in js/devpicker.handlebars and is shared with Devices > Bulk
+        // operations, so there is ONE definition of "tick whole locations and/or single devices".
         function renderSwTargets() {
-            var byMesh = {};
-            (swApp.devices || []).forEach(function (d) { var k = d.meshid || '?'; if (!byMesh[k]) { byMesh[k] = []; } byMesh[k].push(d); } );
-            var html = '';
-            (swApp.locations || []).forEach(function (loc) {
-                var devs = byMesh[loc.id] || [];
-                var cells = devs.map(function (d) {
-                    var off = d.online ? '' : ' <span style="color:#a33">(offline)</span>';
-                    var pt = (d.platform === 'other') ? ' <span style="color:#8a6d3b" title="no Windows/Linux OS reported - never touched">[?]</span>' : '';
-                    return '<label style="font-weight:400;display:inline-block;margin:1px 10px 1px 0;white-space:nowrap"><input type="checkbox" class="swDevc" value="' + esc(d.id) + '"' + (d.platform === 'other' ? ' disabled' : '') + '> ' + esc(d.given || d.host) + off + pt + '</label>';
-                }).join('');
-                html += '<tr><td style="vertical-align:top;width:200px"><label style="font-weight:600;white-space:nowrap"><input type="checkbox" class="swLocc" value="' + esc(loc.id) + '"> ' + esc(loc.name) + '</label><div class="hint">' + devs.length + ' device(s)</div></td><td><div style="display:flex;flex-wrap:wrap">' + (cells || '<span class="hint">no devices</span>') + '</div></td></tr>';
+            dpRender('swTargetBody', {
+                infoId: 'swSelInfo',
+                omit: false,   // a device this option cannot use stays visible, disabled, with the reason
+                applicable: function (d) { return d.platform !== 'other'; },
+                why: 'no Windows/Linux OS reported - never touched'
             });
-            if (html === '') { html = '<tr><td colspan="2" style="color:#888">No device groups found.</td></tr>'; }
-            $('swTargetBody').innerHTML = html;
-            swUpdateSelInfo();
         }
 
         function swUpdateSelInfo() {
-            var extra = 0, locs = 0;
-            var trs = document.querySelectorAll('#swTargetBody tr');
-            for (var r = 0; r < trs.length; r++) {
-                var lc = trs[r].querySelector('.swLocc');
-                var locOn = (lc != null && lc.checked);
-                if (locOn) { locs++; continue; }
-                var dc = trs[r].querySelectorAll('.swDevc');
-                for (var i = 0; i < dc.length; i++) { if (dc[i].checked && !dc[i].disabled) { extra++; } }
-            }
-            var txt = '';
-            if (locs > 0) { txt += locs + ' whole location(s)'; }
-            if (extra > 0) { txt += (txt === '' ? '' : ' + ') + extra + ' additional device(s)'; }
-            $('swSelInfo').textContent = (txt === '') ? 'no targets selected' : (txt + ' selected');
+            dpUpdateInfo('swTargetBody', 'swSelInfo');
         }
 
         function renderSwTasks() {
@@ -163,8 +144,10 @@
         }
 
         function loadSwDevices() {
-            return post('sw_devices', {}).then(function (d) {
-                if (d && d.devices) { swApp.devices = d.devices; renderSwTargets(); }
+            // the shared picker owns the sw_devices + get_locations pair now (coalesced, one fetch for both tabs)
+            return dpLoad().then(function () {
+                swApp.devices = dpData.devices || []; swApp.locations = dpData.locations || [];
+                renderSwTargets();
             });
         }
 
@@ -183,8 +166,9 @@
         }
 
         function loadSwTab() {
-            post('get_locations', {}).then(function (l) {
-                if (l && l.locations) { swApp.locations = l.locations; renderSwTargets(); }
+            dpLoad().then(function () {
+                swApp.locations = dpData.locations || []; swApp.devices = dpData.devices || [];
+                renderSwTargets();
                 loadSwFiles().catch(function (ex) { showMsg('swMsg', 'Files: ' + ex.message, false); });
                 loadSwDevices().catch(function () { });
                 loadSwTasks().catch(function () { });
@@ -320,20 +304,10 @@
                 if (!sf || !nm) { showMsg('swMsg', 'Pick a server file first.', false); return; }
                 body.meshId = sf.meshId; body.fileName = nm; name = nm;
             }
-            var nodeIds = [], meshIds = [], c, j;
-            c = document.querySelectorAll('#swTargetBody .swDevc');
-            for (j = 0; j < c.length; j++) { if (c[j].checked) { nodeIds.push(c[j].value); } }
-            c = document.querySelectorAll('#swTargetBody .swLocc');
-            for (j = 0; j < c.length; j++) { if (c[j].checked) { meshIds.push(c[j].value); } }
+            var sel = dpSelection('swTargetBody');
+            var nodeIds = sel.nodeIds, meshIds = sel.meshIds;
             if (nodeIds.length === 0 && meshIds.length === 0) { showMsg('swMsg', 'Select devices or whole locations first.', false); return; }
-            var extra = 0, trs = document.querySelectorAll('#swTargetBody tr');
-            for (j = 0; j < trs.length; j++) {
-                var lc = trs[j].querySelector('.swLocc');
-                if (lc != null && lc.checked) { continue; }
-                var dc = trs[j].querySelectorAll('.swDevc');
-                for (var k3 = 0; k3 < dc.length; k3++) { if (dc[k3].checked && !dc[k3].disabled) { extra++; } }
-            }
-            var tsum = (meshIds.length > 0 ? 'all devices of ' + meshIds.length + ' whole location(s)' : '') + (extra > 0 ? (meshIds.length > 0 ? ' + ' : '') + extra + ' selected device(s)' : '');
+            var tsum = sel.summary;
             if (!window.confirm('Install "' + name + '" on ' + tsum + '?\nOffline devices are queued and install when they reconnect. This runs the installer as SYSTEM/root and never reboots a device.')) { return; }
             body.nodeIds = nodeIds.join(',');
             body.meshIds = meshIds.join(',');

@@ -12,7 +12,7 @@
         // device list (its Details dialog and the batch row), so a page of its own held nothing but prose.
         var navTree = {
             devices: {
-                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'syslog', label: 'Logs & events', help: 'nav.syslog' }, { key: 'reset', label: 'PC reset', help: 'nav.reset' } ],
+                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'bulk', label: 'Bulk operations', help: 'nav.bulk' }, { key: 'syslog', label: 'Logs & events', help: 'nav.syslog' } ],
                 links: [ { href: base + '&action=deviceReport', label: 'Device report', help: 'nav.devreport' } ]
             },
             software: {
@@ -34,7 +34,7 @@
         };
         var subTitles = {
             devicelist: 'Devices', softwarelist: 'Installed Software (all devices)',
-            updates: 'Software Updates (winget)', reset: 'Reset a Windows PC',
+            updates: 'Software Updates (winget)', bulk: 'Bulk Operations',
             syslog: 'Logs & Events',
             deploy: 'Deploy Software', license: 'Software License Keys',
             assessment: 'Vulnerability Assessment',
@@ -44,7 +44,7 @@
         var subLoaders = {
             devicelist: function () { loadDeviceList(); }, softwarelist: function () { loadSwFleet(); },
             updates: function () { loadWgTab(); },
-            deploy: function () { loadSwTab(); }, reset: function () { loadDrStatus(); },
+            deploy: function () { loadSwTab(); }, bulk: function () { loadBulkSection(); },
             syslog: function () { loadSyslogSection(); },
             license: function () { loadLicenseSection(); }, asset: function () { loadAssetSection(); },
             cpe: function () { loadCpeTable(); }, nvd: function () { loadNvdLog(); }
@@ -95,7 +95,7 @@
         function selectSub(main, sub, fromHash) {
             currentMain = main; currentSub = sub;
             stopViewPolls();   // v5.4.2: no background requests for the view we just left
-            if (typeof dlCloseDetails === 'function') { dlCloseDetails(); }   // v5.8.2: a Details dialog never follows you to another page
+            if (typeof dlCloseManage === 'function') { dlCloseManage(); }   // v5.8.2/v6.0.0: a Manage dialog never follows you to another page
             var contents = document.querySelectorAll('.tab-content');
             for (var i = 0; i < contents.length; i++) { contents[i].classList.remove('active'); }
             var target = document.querySelector('.tab-content[data-main="' + main + '"][data-sub="' + sub + '"]');

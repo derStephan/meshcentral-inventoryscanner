@@ -106,6 +106,33 @@
         .helpbox.visible { display: block; }
         .helpbox b { color: #fff; display: block; margin-bottom: 4px; font-size: 12px; }
         .table-container { overflow-x: auto; }
+        /* v6.0.0 (issue #18): the Manage dialog and the Bulk operations register are both a TREE plus one
+           pane - one branch open at a time, so the branch being worked on gets the whole width. */
+        .mtwrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; align-items: start; }
+        .mtree { background: #fff; border: 1px solid #dbe3ec; border-radius: 8px; padding: 6px; max-height: 76vh; overflow: auto; }
+        .mtree-group { display: block; width: 100%; text-align: left; background: #eef3f9; color: #0b3d6b; border: none;
+                       border-radius: 5px; padding: 7px 8px; margin: 2px 0; font-size: 12px; font-weight: 700; cursor: pointer; line-height: 18px; }
+        .mtree-group:hover { background: #e2ebf5; }
+        .mtree-group.open { background: #0b3d6b; color: #fff; }
+        .mtree-twisty { font-size: 9px; margin-right: 3px; }
+        .mtree-item { display: block; width: 100%; text-align: left; background: #fff; color: #243447; border: none;
+                      border-left: 3px solid transparent; border-radius: 0 5px 5px 0; padding: 6px 8px 6px 20px; margin: 1px 0;
+                      font-size: 12px; font-weight: 600; cursor: pointer; line-height: 18px; }
+        .mtree-item:hover { background: #f2f6fb; }
+        .mtree-item.active { background: #e7f0fa; border-left-color: #4a90d9; color: #0b3d6b; }
+        .mtree-item.na { color: #98a3ad; font-weight: 400; }
+        .mtree-na { font-size: 10px; background: #eef0f2; color: #6b7785; border-radius: 3px; padding: 0 4px; }
+        .mcol { min-width: 0; }
+        .mpane { min-height: 180px; }
+        .moff { background: #fff3cd; border-left: 4px solid #ffc107; color: #664d03; padding: 8px 10px;
+                border-radius: 4px; font-size: 12px; margin-bottom: 8px; }
+        .mna { background: #f2f5f9; border-left: 4px solid #c7d2de; padding: 10px 12px; border-radius: 4px;
+               font-size: 13px; color: #4a5866; }
+        /* one message strip for the whole panel: an action started in one register must not write into a
+           message element that only exists on another page (the OS actions are used from several places) */
+        #globalMsgs div { margin: 10px 0 0 0; padding: 10px; border-radius: 4px; font-size: 13px; display: none; }
+        #globalMsgs div.error { background: #f8d7da; color: #721c24; display: block; }
+        #globalMsgs div.success { background: #d4edda; color: #155724; display: block; }
         /* Device Details (v5.8.2): a near page-filling modal instead of an expanded table row. The row was
            13 columns wide and the details block was one flat strip inside it - the same data reads much
            calmer as cards in a grid, and the table keeps its own width. Closes on Escape, on the button and
@@ -157,6 +184,7 @@
 
     <div class="container">
         <h1 id="pageTitle">Vulnerability Assessment</h1>
+        <div id="globalMsgs"><div id="dlMsg"></div><div id="osMsg"></div></div>
         <div class="status">
             <span id="statusMeta">NVD database: {{#if totalCves}}{{#if lastUpdate}}last updated {{lastUpdate}}{{else}}loaded{{/if}}{{else}}not downloaded yet{{/if}} &middot; Indexed CVEs: {{totalCves}} &middot;
             Scheduled scans: {{#if scanIntervalHours}}every {{scanIntervalHours}}h{{else}}disabled{{/if}}{{#if lastScan}} (last run {{lastScan}}){{/if}} &middot;</span> plugin v{{version}}
@@ -167,12 +195,12 @@
 {{> panels/nvd }}
 {{> panels/license }}
 {{> panels/devicelist }}
+{{> panels/bulk }}
 {{> panels/syslog }}
 {{> panels/swlist }}
 {{> panels/asset }}
 {{> panels/updates }}
 {{> panels/deploy }}
-{{> panels/reset }}
     </div>
 
     <!-- v5.8.2: the Device list's Details dialog (filled by js/devicelist, one device at a time) -->
@@ -207,7 +235,9 @@
 {{> js/settings }}
 {{> js/reset }}
 {{> js/license }}
+{{> js/devpicker }}
 {{> js/devicelist }}
+{{> js/bulk }}
 {{> js/syslog }}
 {{> js/netsettings }}
 {{> js/tasksched }}

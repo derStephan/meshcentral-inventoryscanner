@@ -1,14 +1,13 @@
-        // ---------- network settings of one device (v5.9.0, issue #12) ----------
+        // ---------- network settings of one device (v5.9.0, issue #12; tree branches since v6.0.0, issue #18) ----------
         //
-        // The per-device part of the network engine lives in the Device list's Details dialog, like every
-        // other engine since v5.4.0: this fragment builds its three cards (adapters & addresses, routes,
-        // WLAN profiles) and handles their buttons. There is deliberately no page and no device drop-down -
-        // the device is the row that opened the dialog, and the only picker here chooses an INTERFACE of
-        // that one device.
+        // The per-device part of the network engine lives in the Device list's Manage dialog, like every other
+        // engine: this fragment builds its three branches (interfaces & DNS, routes, WLAN profiles) and handles
+        // their buttons. There is deliberately no page and no device drop-down - the device is the row that
+        // opened the dialog, and the only picker here chooses an INTERFACE of that one device.
         //
         // Safety model (the hard gates are server-side, see lib/netsettings.js): listing is read-only and
-        // separate from applying; every change is one device at a time; anything that can drop the device
-        // off the network needs the device name typed AND an explicit risk acknowledgement, and the device
+        // separate from applying; every change is one device at a time; anything that can drop the device off
+        // the network needs the device name typed AND an explicit risk acknowledgement, and the device
         // re-checks the dangerous case itself. A WLAN passphrase is typed twice into masked fields, is
         // compared on the server, and is never stored, logged or shown again.
 
@@ -33,145 +32,165 @@
             return h;
         }
 
+        /** @brief The note every branch of an offline device carries: reading works, acting does not. */
+        function netOfflineNote(device) {
+            return (device && device.online) ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+        }
+
         /**
-         * @brief The three network cards of the Details dialog.
+         * @brief Build one (or all) of the three network branches of the Manage dialog.
          * @param {object} device - The device row of the list (for its name and online state).
          * @param {object} net - The net_get answer: { data, pending }.
-         * @returns {string} HTML for the dialog grid.
+         * @param {string} [only] - 'if' | 'routes' | 'wlan'; absent = all three.
+         * @returns {string} HTML for the dialog pane.
          */
-        function netDetailsCards(device, net) {
+        function netPanes(device, net, only) {
             var d = net && net.data;
             var id = esc(device.id);
             var off = device.online ? '' : ' disabled';
             var h = '';
 
-            // ---- card 1: adapters, addresses, DNS ----
-            var a1 = '';
-            if (!d) {
-                a1 = '<div class="hint">never read - nothing about this device\'s network configuration is stored yet.</div>'
-                    + '<div class="mbar"><button class="rowbtn act" data-dlact="netread" data-id="' + id + '" data-help="net.read"' + off + '>Read the network settings now</button></div>';
-            } else {
-                var ads = d.adapters || [];
-                var adr = d.addresses || [];
-                var dns = d.dns || [];
-                a1 = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
-                    + ads.length + ' adapter(s), ' + adr.length + ' address(es)' + (d.networkManager === false ? ' &middot; no NetworkManager (Linux changes need it)' : '')
-                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
-                    + '<button class="rowbtn" data-dlact="netread" data-id="' + id + '" data-help="net.read"' + off + '>Read again</button></div>';
-                a1 += '<div class="table-container"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Interface</th><th style="cursor:default">State</th><th style="cursor:default">Addresses</th>'
-                    + '<th style="cursor:default">DNS servers</th><th style="cursor:default">MAC</th></tr></thead><tbody>';
-                for (var i = 0; i < ads.length; i++) {
-                    var a = ads[i];
-                    var mine = [], mydns = [];
-                    for (var j = 0; j < adr.length; j++) { if (adr[j].iface === a.name) { mine.push(esc(adr[j].ip) + '/' + esc(String(adr[j].prefix == null ? '?' : adr[j].prefix))); } }
-                    for (var k = 0; k < dns.length; k++) { if (dns[k].iface === a.name) { mydns = mydns.concat((dns[k].servers || []).map(function (x) { return esc(x); })); } }
-                    a1 += '<tr><td><b>' + esc(a.name) + '</b>' + (a.isDefault ? ' <span class="badge badge-custom">default route</span>' : '')
-                        + (a.desc ? '<div class="hint">' + esc(a.desc) + '</div>' : '') + '</td>'
-                        + '<td>' + esc(a.status || '?') + '<div class="hint">' + (a.dhcp === true ? 'DHCP' : (a.dhcp === false ? 'static' : 'DHCP unknown')) + (a.speed ? ' &middot; ' + esc(a.speed) : '') + '</div></td>'
-                        + '<td>' + (mine.length ? mine.join('<br>') : '<span class="hint">none</span>') + '</td>'
-                        + '<td>' + (mydns.length ? mydns.join('<br>') : '<span class="hint">none</span>') + '</td>'
-                        + '<td class="hint">' + esc(a.mac || '') + '</td></tr>';
-                }
-                a1 += '</tbody></table></div>';
-                // the three changes that touch an interface; each form reads only its own fields
-                a1 += '<div class="mbar" style="margin-top:8px"><span class="hint">DNS:</span>'
-                    + '<select class="net-iface filter-select" data-help="net.dns">' + netIfaceOptions(ads) + '</select>'
-                    + '<input class="net-dns filter-input" type="text" style="min-width:220px" placeholder="server addresses, comma separated (empty = automatic)" data-help="net.dns">'
-                    + '<button class="small" data-dlact="netdns" data-id="' + id + '" data-help="net.dns"' + off + '>Set DNS servers</button></div>';
-                a1 += '<div class="mbar"><span class="hint">Static address:</span>'
-                    + '<select class="net-iface-ip filter-select">' + netIfaceOptions(ads) + '</select>'
-                    + '<input class="net-ip filter-input" type="text" style="min-width:120px" placeholder="10.0.0.50">'
-                    + '<input class="net-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
-                    + '<input class="net-gw filter-input" type="text" style="min-width:120px" placeholder="gateway (optional)">'
-                    + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack"> I know this can drop the device off the network</label>'
-                    + '<button class="small" data-dlact="netip" data-id="' + id + '" data-help="net.ip"' + off + '>Set static address</button></div>';
-                a1 += '<div class="mbar"><span class="hint">Back to DHCP:</span>'
-                    + '<select class="net-iface-dhcp filter-select">' + netIfaceOptions(ads) + '</select>'
-                    + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-dhcp"> I know this can drop the device off the network</label>'
-                    + '<button class="small" data-dlact="netdhcp" data-id="' + id + '" data-help="net.dhcp"' + off + '>Obtain an address automatically</button></div>';
-            }
-            h += '<div class="msec wide"><h4>Network &mdash; interfaces, addresses and DNS</h4>' + a1 + '</div>';
-
-            // ---- card 2: routes ----
-            var a2 = '';
-            if (!d) {
-                a2 = '<div class="hint">nothing stored yet - read the network settings first.</div>';
-            } else {
-                var rts = d.routes || [];
-                a2 = '<div class="mlist" style="max-height:200px"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Destination</th><th style="cursor:default">Via</th><th style="cursor:default">Interface</th><th style="cursor:default">Metric</th></tr></thead><tbody>';
-                for (var r = 0; r < rts.length; r++) {
-                    var rt = rts[r];
-                    a2 += '<tr><td><b>' + esc(rt.dest || '') + (rt.prefixLen != null ? ('/' + esc(String(rt.prefixLen))) : '') + '</b>'
-                        + (rt.isDefault ? ' <span class="badge badge-custom">default</span>' : '') + '</td>'
-                        + '<td>' + (rt.nextHop ? esc(rt.nextHop) : '<span class="hint">on-link</span>') + '</td>'
-                        + '<td class="hint">' + esc(rt.iface || (rt.ifIndex != null ? ('#' + rt.ifIndex) : '')) + '</td>'
-                        + '<td class="hint">' + esc(String(rt.metric == null ? '' : rt.metric)) + '</td></tr>';
-                }
-                a2 += '</tbody></table></div>';
-                if (!rts.length) { a2 = '<div class="hint">no route stored for this device.</div>'; }
-                a2 += '<div class="mbar" style="margin-top:6px"><span class="hint">Add:</span>'
-                    + '<input class="net-rt-dest filter-input" type="text" style="min-width:120px" placeholder="192.168.9.0">'
-                    + '<input class="net-rt-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
-                    + '<input class="net-rt-nh filter-input" type="text" style="min-width:120px" placeholder="via 10.0.0.254">'
-                    + '<input class="net-rt-metric filter-input" type="text" style="min-width:64px" placeholder="metric">'
-                    + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-rt"> I know a wrong route can cut the device off</label>'
-                    + '<button class="small" data-dlact="netrouteadd" data-id="' + id + '" data-help="net.routeadd"' + off + '>Add route</button></div>';
-                a2 += '<div class="mbar"><span class="hint">Delete:</span>'
-                    + '<input class="net-rtd-dest filter-input" type="text" style="min-width:120px" placeholder="192.168.9.0">'
-                    + '<input class="net-rtd-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
-                    + '<input class="net-rtd-nh filter-input" type="text" style="min-width:120px" placeholder="via 10.0.0.254">'
-                    + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-rtd"> I know deleting a route can cut the device off</label>'
-                    + '<button class="small red" data-dlact="netroutedel" data-id="' + id + '" data-help="net.routedel"' + off + '>Delete route</button></div>';
-                a2 += '<div class="hint">Routes added on Linux are applied with <code>ip route</code> and are therefore gone after a reboot - the answer says so per operation.</div>';
-            }
-            h += '<div class="msec wide"><h4>Network &mdash; routes</h4>' + a2 + '</div>';
-
-            // ---- card 3: stored WLAN profiles ----
-            var a3 = '';
-            if (!d) {
-                a3 = '<div class="hint">nothing stored yet - read the network settings first.</div>';
-            } else {
-                var ws = d.wifis || [];
-                if (!ws.length) {
-                    a3 = '<div class="hint">no stored WLAN profile was reported (no wireless adapter, or none configured).</div>';
+            // ---- branch: interfaces, addresses, DNS ----
+            if (!only || only === 'if') {
+                var a1 = '';
+                if (!d) {
+                    a1 = '<div class="hint">never read - nothing about this device\'s network configuration is stored yet.</div>'
+                        + '<div class="mbar"><button class="rowbtn act" data-dlact="netread" data-id="' + id + '" data-help="net.read"' + off + '>Read the network settings now</button></div>';
                 } else {
-                    a3 = '<div class="mlist" style="max-height:200px">';
-                    for (var w = 0; w < ws.length; w++) {
-                        var p = ws[w];
-                        a3 += '<div style="padding:3px 0;border-bottom:1px solid #eef2f7"><b>' + esc(p.name || '') + '</b>'
-                            + (p.ssid && p.ssid !== p.name ? ' <span class="hint">SSID ' + esc(p.ssid) + '</span>' : '')
-                            + (p.connected ? ' <span class="badge badge-custom">connected</span>' : '')
-                            + ' <span class="hint">' + esc(p.auth || '') + (p.cipher ? (' / ' + esc(p.cipher)) : '') + (p.mode ? (' &middot; ' + esc(p.mode)) : '')
-                            + (p.autoConnect === false ? ' &middot; manual connect' : '') + (p.source ? (' &middot; ' + esc(p.source)) : '') + '</span>'
-                            + '<span class="mbar" style="margin:2px 0 0 0">'
-                            + '<button class="small" data-dlact="netwificonnect" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wificonnect"' + off + '>Connect</button>'
-                            + (p.connected ? '<button class="small" data-dlact="netwifidisconnect" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wifidisconnect"' + off + '>Disconnect</button>' : '')
-                            + '<button class="small red" data-dlact="netwifidel" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wifidel"' + off + '>Delete profile</button>'
-                            + '</span></div>';
+                    var ads = d.adapters || [];
+                    var adr = d.addresses || [];
+                    var dns = d.dns || [];
+                    a1 = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                        + ads.length + ' adapter(s), ' + adr.length + ' address(es)' + (d.networkManager === false ? ' &middot; no NetworkManager (Linux changes need it)' : '')
+                        + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                        + '<button class="rowbtn" data-dlact="netread" data-id="' + id + '" data-help="net.read"' + off + '>Read again</button></div>';
+                    a1 += '<div class="table-container"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Interface</th><th style="cursor:default">State</th><th style="cursor:default">Addresses</th>'
+                        + '<th style="cursor:default">DNS servers</th><th style="cursor:default">MAC</th></tr></thead><tbody>';
+                    for (var i = 0; i < ads.length; i++) {
+                        var a = ads[i];
+                        var mine = [], mydns = [];
+                        for (var j = 0; j < adr.length; j++) { if (adr[j].iface === a.name) { mine.push(esc(adr[j].ip) + '/' + esc(String(adr[j].prefix == null ? '?' : adr[j].prefix))); } }
+                        for (var k = 0; k < dns.length; k++) { if (dns[k].iface === a.name) { mydns = mydns.concat((dns[k].servers || []).map(function (x) { return esc(x); })); } }
+                        a1 += '<tr><td><b>' + esc(a.name) + '</b>' + (a.isDefault ? ' <span class="badge badge-custom">default route</span>' : '')
+                            + (a.desc ? '<div class="hint">' + esc(a.desc) + '</div>' : '') + '</td>'
+                            + '<td>' + esc(a.status || '?') + '<div class="hint">' + (a.dhcp === true ? 'DHCP' : (a.dhcp === false ? 'static' : 'DHCP unknown')) + (a.speed ? ' &middot; ' + esc(a.speed) : '') + '</div></td>'
+                            + '<td>' + (mine.length ? mine.join('<br>') : '<span class="hint">none</span>') + '</td>'
+                            + '<td>' + (mydns.length ? mydns.join('<br>') : '<span class="hint">none</span>') + '</td>'
+                            + '<td class="hint">' + esc(a.mac || '') + '</td></tr>';
                     }
-                    a3 += '</div>';
+                    a1 += '</tbody></table></div>';
+                    // the three changes that touch an interface; each form reads only its own fields
+                    a1 += '<div class="mbar" style="margin-top:8px"><span class="hint">DNS:</span>'
+                        + '<select class="net-iface filter-select" data-help="net.dns">' + netIfaceOptions(ads) + '</select>'
+                        + '<input class="net-dns filter-input" type="text" style="min-width:220px" placeholder="server addresses, comma separated (empty = automatic)" data-help="net.dns">'
+                        + '<button class="small" data-dlact="netdns" data-id="' + id + '" data-help="net.dns"' + off + '>Set DNS servers</button></div>';
+                    a1 += '<div class="mbar"><span class="hint">Static address:</span>'
+                        + '<select class="net-iface-ip filter-select">' + netIfaceOptions(ads) + '</select>'
+                        + '<input class="net-ip filter-input" type="text" style="min-width:120px" placeholder="10.0.0.50">'
+                        + '<input class="net-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
+                        + '<input class="net-gw filter-input" type="text" style="min-width:120px" placeholder="gateway (optional)">'
+                        + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack"> I know this can drop the device off the network</label>'
+                        + '<button class="small" data-dlact="netip" data-id="' + id + '" data-help="net.ip"' + off + '>Set static address</button></div>';
+                    a1 += '<div class="mbar"><span class="hint">Back to DHCP:</span>'
+                        + '<select class="net-iface-dhcp filter-select">' + netIfaceOptions(ads) + '</select>'
+                        + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-dhcp"> I know this can drop the device off the network</label>'
+                        + '<button class="small" data-dlact="netdhcp" data-id="' + id + '" data-help="net.dhcp"' + off + '>Obtain an address automatically</button></div>';
                 }
-                a3 += '<div class="mbar" style="margin-top:6px"><span class="hint">Add a profile:</span>'
-                    + '<input class="net-w-name filter-input" type="text" style="min-width:120px" placeholder="profile name">'
-                    + '<input class="net-w-ssid filter-input" type="text" style="min-width:120px" placeholder="SSID">'
-                    + '<select class="net-w-auth filter-select" data-help="net.wifiadd">'
-                    + '<option value="WPA2PSK">WPA2-Personal (AES)</option><option value="WPA2PSKWPA3SAE">WPA2/WPA3-Personal</option>'
-                    + '<option value="WPA3SAE">WPA3-Personal</option><option value="open">open (no encryption)</option></select>'
-                    + '<input class="net-w-key filter-input" type="password" style="min-width:140px" placeholder="passphrase" autocomplete="new-password">'
-                    + '<input class="net-w-key2 filter-input" type="password" style="min-width:110px" placeholder="repeat" autocomplete="new-password">'
-                    + '<label class="dlselall"><input type="checkbox" class="net-w-auto" checked> connect automatically</label>'
-                    + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-w"> I know this can move the device to another network</label>'
-                    + '<button class="small" data-dlact="netwifiadd" data-id="' + id + '" data-help="net.wifiadd"' + off + '>Add profile</button></div>';
-                a3 += '<div class="hint">The passphrase is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again; a run that carries one writes no transcript on the device. On Linux only an OPEN profile can be created here, because nmcli would carry a passphrase as a command argument.</div>';
+                h += '<div class="msec wide"><h4>Interfaces, addresses and DNS</h4>' + netOfflineNote(device) + a1 + '</div>';
             }
-            h += '<div class="msec wide"><h4>Network &mdash; stored WLAN profiles</h4>' + a3 + '</div>';
+
+            // ---- branch: routes ----
+            if (!only || only === 'routes') {
+                var a2 = '';
+                if (!d) {
+                    a2 = '<div class="hint">nothing stored yet - read the network settings first (branch <em>Interfaces, addresses and DNS</em>).</div>';
+                } else {
+                    var rts = d.routes || [];
+                    if (!rts.length) {
+                        a2 = '<div class="hint">no route stored for this device.</div>';
+                    } else {
+                        a2 = '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                            + '<th style="cursor:default">Destination</th><th style="cursor:default">Via</th><th style="cursor:default">Interface</th><th style="cursor:default">Metric</th></tr></thead><tbody>';
+                        for (var r = 0; r < rts.length; r++) {
+                            var rt = rts[r];
+                            a2 += '<tr><td><b>' + esc(rt.dest || '') + (rt.prefixLen != null ? ('/' + esc(String(rt.prefixLen))) : '') + '</b>'
+                                + (rt.isDefault ? ' <span class="badge badge-custom">default</span>' : '') + '</td>'
+                                + '<td>' + (rt.nextHop ? esc(rt.nextHop) : '<span class="hint">on-link</span>') + '</td>'
+                                + '<td class="hint">' + esc(rt.iface || (rt.ifIndex != null ? ('#' + rt.ifIndex) : '')) + '</td>'
+                                + '<td class="hint">' + esc(String(rt.metric == null ? '' : rt.metric)) + '</td></tr>';
+                        }
+                        a2 += '</tbody></table></div>';
+                    }
+                    a2 += '<div class="mbar" style="margin-top:6px"><span class="hint">Add:</span>'
+                        + '<input class="net-rt-dest filter-input" type="text" style="min-width:120px" placeholder="192.168.9.0">'
+                        + '<input class="net-rt-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
+                        + '<input class="net-rt-nh filter-input" type="text" style="min-width:120px" placeholder="via 10.0.0.254">'
+                        + '<input class="net-rt-metric filter-input" type="text" style="min-width:64px" placeholder="metric">'
+                        + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-rt"> I know a wrong route can cut the device off</label>'
+                        + '<button class="small" data-dlact="netrouteadd" data-id="' + id + '" data-help="net.routeadd"' + off + '>Add route</button></div>';
+                    a2 += '<div class="mbar"><span class="hint">Delete:</span>'
+                        + '<input class="net-rtd-dest filter-input" type="text" style="min-width:120px" placeholder="192.168.9.0">'
+                        + '<input class="net-rtd-prefix filter-input" type="text" style="min-width:52px" placeholder="/24">'
+                        + '<input class="net-rtd-nh filter-input" type="text" style="min-width:120px" placeholder="via 10.0.0.254">'
+                        + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-rtd"> I know deleting a route can cut the device off</label>'
+                        + '<button class="small red" data-dlact="netroutedel" data-id="' + id + '" data-help="net.routedel"' + off + '>Delete route</button></div>';
+                    a2 += '<div class="hint">Routes added on Linux are applied with <code>ip route</code> and are therefore gone after a reboot - the answer says so per operation.</div>';
+                }
+                h += '<div class="msec wide"><h4>Routes</h4>' + netOfflineNote(device) + a2 + '</div>';
+            }
+
+            // ---- branch: stored WLAN profiles ----
+            if (!only || only === 'wlan') {
+                var a3 = '';
+                if (!d) {
+                    a3 = '<div class="hint">nothing stored yet - read the network settings first (branch <em>Interfaces, addresses and DNS</em>).</div>';
+                } else {
+                    var ws = d.wifis || [];
+                    if (!ws.length) {
+                        a3 = '<div class="hint">no stored WLAN profile was reported (no wireless adapter, or none configured).</div>';
+                    } else {
+                        a3 = '<div class="mlist" style="max-height:none">';
+                        for (var w = 0; w < ws.length; w++) {
+                            var p = ws[w];
+                            a3 += '<div style="padding:3px 0;border-bottom:1px solid #eef2f7"><b>' + esc(p.name || '') + '</b>'
+                                + (p.ssid && p.ssid !== p.name ? ' <span class="hint">SSID ' + esc(p.ssid) + '</span>' : '')
+                                + (p.connected ? ' <span class="badge badge-custom">connected</span>' : '')
+                                + ' <span class="hint">' + esc(p.auth || '') + (p.cipher ? (' / ' + esc(p.cipher)) : '') + (p.mode ? (' &middot; ' + esc(p.mode)) : '')
+                                + (p.autoConnect === false ? ' &middot; manual connect' : '') + (p.source ? (' &middot; ' + esc(p.source)) : '') + '</span>'
+                                + '<span class="mbar" style="margin:2px 0 0 0">'
+                                + '<button class="small" data-dlact="netwificonnect" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wificonnect"' + off + '>Connect</button>'
+                                + (p.connected ? '<button class="small" data-dlact="netwifidisconnect" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wifidisconnect"' + off + '>Disconnect</button>' : '')
+                                + '<button class="small red" data-dlact="netwifidel" data-id="' + id + '" data-name="' + esc(p.name || '') + '" data-help="net.wifidel"' + off + '>Delete profile</button>'
+                                + '</span></div>';
+                        }
+                        a3 += '</div>';
+                    }
+                    a3 += '<div class="mbar" style="margin-top:6px"><span class="hint">Add a profile:</span>'
+                        + '<input class="net-w-name filter-input" type="text" style="min-width:120px" placeholder="profile name">'
+                        + '<input class="net-w-ssid filter-input" type="text" style="min-width:120px" placeholder="SSID">'
+                        + '<select class="net-w-auth filter-select" data-help="net.wifiadd">'
+                        + '<option value="WPA2PSK">WPA2-Personal (AES)</option><option value="WPA2PSKWPA3SAE">WPA2/WPA3-Personal</option>'
+                        + '<option value="WPA3SAE">WPA3-Personal</option><option value="open">open (no encryption)</option></select>'
+                        + '<input class="net-w-key filter-input" type="password" style="min-width:140px" placeholder="passphrase" autocomplete="new-password">'
+                        + '<input class="net-w-key2 filter-input" type="password" style="min-width:110px" placeholder="repeat" autocomplete="new-password">'
+                        + '<label class="dlselall"><input type="checkbox" class="net-w-auto" checked> connect automatically</label>'
+                        + '<label class="dlselall" data-help="net.risk"><input type="checkbox" class="net-ack-w"> I know this can move the device to another network</label>'
+                        + '<button class="small" data-dlact="netwifiadd" data-id="' + id + '" data-help="net.wifiadd"' + off + '>Add profile</button></div>';
+                    a3 += '<div class="hint">The passphrase is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again; a run that carries one writes no transcript on the device. On Linux only an OPEN profile can be created here, because nmcli would carry a passphrase as a command argument.</div>';
+                }
+                h += '<div class="msec wide"><h4>Stored WLAN profiles</h4>' + netOfflineNote(device) + a3 + '</div>';
+            }
             return h;
         }
 
+        /** @brief The three branches of the Manage dialog tree, one call each. */
+        function netIfPane(device, net) { return netPanes(device, net, 'if'); }
+        function netRoutesPane(device, net) { return netPanes(device, net, 'routes'); }
+        function netWlanPane(device, net) { return netPanes(device, net, 'wlan'); }
+
         /**
-         * @brief The buttons of the three network cards. Every change goes through net_apply with a DATA-ONLY
+         * @brief The buttons of the three network branches. Every change goes through net_apply with a DATA-ONLY
          * operation list (the browser never sends command text), and the risky ones carry the typed device
          * name plus the risk acknowledgement - both are re-checked server-side.
          * @param {string} act - The data-dlact value.
@@ -184,14 +203,14 @@
             var devName = String(dev.given || dev.host || '');
             var val = function (sel) { var e = scope ? scope.querySelector(sel) : null; return e ? String(e.value || '') : ''; };
             var chk = function (sel) { var e = scope ? scope.querySelector(sel) : null; return !!(e && e.checked); };
-            var after = function (ms) { setTimeout(function () { dlLoadDetails(id, true); loadDeviceList(); }, ms || 4000); };
+            var after = function (ms) { setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, ms || 4000); };
 
             if (act === 'netread') {
                 post('net_list', { nodeId: id }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Read-only network listing dispatched - press Refresh details when the device answered.', true);
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only network listing dispatched - press Refresh when the device answered.', true);
                     after(4000);
-                }).catch(function (e) { showMsg('dlMsg', e.message, false); });
+                }).catch(function (e) { dlSay(e.message, false); });
                 return;
             }
 
@@ -199,15 +218,15 @@
             if (act === 'netdns') {
                 var dif = val('.net-iface');
                 var srv = val('.net-dns').trim();
-                if (!dif) { showMsg('dlMsg', 'Choose the interface whose DNS servers should change.', false); return; }
+                if (!dif) { dlSay('Choose the interface whose DNS servers should change.', false); return; }
                 ops = [{ op: 'setdns', iface: dif, servers: srv ? srv.split(/[\s,;]+/) : [] }];
                 what = srv ? ('the DNS servers of "' + dif + '" to ' + srv) : ('"' + dif + '" back to automatically obtained DNS servers');
             } else if (act === 'netip' || act === 'netdhcp') {
                 var iif = (act === 'netip') ? val('.net-iface-ip') : val('.net-iface-dhcp');
-                if (!iif) { showMsg('dlMsg', 'Choose the interface first.', false); return; }
+                if (!iif) { dlSay('Choose the interface first.', false); return; }
                 if (act === 'netip') {
                     var ip = val('.net-ip').trim(), pf = val('.net-prefix').trim().replace(/^\//, ''), gw = val('.net-gw').trim();
-                    if (!ip || !pf) { showMsg('dlMsg', 'An address and a prefix length are required (for example 10.0.0.50 and 24).', false); return; }
+                    if (!ip || !pf) { dlSay('An address and a prefix length are required (for example 10.0.0.50 and 24).', false); return; }
                     ops = [{ op: 'setip', iface: iif, ip: ip, prefix: pf, gateway: gw }];
                     what = 'a STATIC address ' + ip + '/' + pf + (gw ? (' with gateway ' + gw) : ' without a gateway') + ' on "' + iif + '"';
                     ack = chk('.net-ack');
@@ -220,7 +239,7 @@
             } else if (act === 'netrouteadd' || act === 'netroutedel') {
                 var pre = (act === 'netrouteadd') ? '.net-rt-' : '.net-rtd-';
                 var dest = val(pre + 'dest').trim(), pl = val(pre + 'prefix').trim().replace(/^\//, ''), nh = val(pre + 'nh').trim();
-                if (!dest || !pl || !nh) { showMsg('dlMsg', 'A route needs a destination, a prefix length and the next hop (via).', false); return; }
+                if (!dest || !pl || !nh) { dlSay('A route needs a destination, a prefix length and the next hop (via).', false); return; }
                 var o = { op: (act === 'netrouteadd' ? 'addroute' : 'delroute'), dest: dest, prefixLen: pl, nextHop: nh };
                 if (act === 'netrouteadd') { var mt = val('.net-rt-metric').trim(); if (mt) { o.metric = mt; } }
                 ops = [o];
@@ -229,7 +248,7 @@
                 what = (act === 'netrouteadd' ? 'the route ' : 'deleting the route ') + dest + '/' + pl + ' via ' + nh;
             } else if (act === 'netwificonnect' || act === 'netwifidisconnect' || act === 'netwifidel') {
                 var nm = String(b.getAttribute('data-name') || '');
-                if (!nm) { showMsg('dlMsg', 'That profile has no name.', false); return; }
+                if (!nm) { dlSay('That profile has no name.', false); return; }
                 ops = [{ op: (act === 'netwificonnect' ? 'connectwifi' : (act === 'netwifidisconnect' ? 'disconnectwifi' : 'delwifi')), name: nm }];
                 risky = (act === 'netwifidel');
                 what = (act === 'netwificonnect'
@@ -240,11 +259,11 @@
             } else if (act === 'netwifiadd') {
                 var wn = val('.net-w-name').trim(), ws = val('.net-w-ssid').trim(), wa = val('.net-w-auth');
                 var k1 = val('.net-w-key'), k2 = val('.net-w-key2');
-                if (!wn) { showMsg('dlMsg', 'A profile name is required.', false); return; }
+                if (!wn) { dlSay('A profile name is required.', false); return; }
                 var wo = { op: 'addwifi', name: wn, ssid: (ws || wn), auth: (wa === 'open' ? 'open' : wa), cipher: (wa === 'open' ? 'none' : 'AES'), autoConnect: chk('.net-w-auto') };
                 if (wa !== 'open') {
-                    if (k1 !== k2) { showMsg('dlMsg', 'The two passphrase fields do not match.', false); return; }
-                    if (k1.length < 8 || k1.length > 63) { showMsg('dlMsg', 'A WLAN passphrase must be 8 to 63 characters long.', false); return; }
+                    if (k1 !== k2) { dlSay('The two passphrase fields do not match.', false); return; }
+                    if (k1.length < 8 || k1.length > 63) { dlSay('A WLAN passphrase must be 8 to 63 characters long.', false); return; }
                     wifiKey = k1;
                 }
                 ops = [wo];
@@ -258,20 +277,20 @@
             var body = { nodeId: id, ops: JSON.stringify(ops) };
             if (risky) {
                 var typed = window.prompt('This changes the network configuration of "' + devName + '": ' + what + '. Type the device name to confirm:', '');
-                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { showMsg('dlMsg', 'Confirmation does not match the device name - nothing was sent.', false); return; }
+                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { dlSay('Confirmation does not match the device name - nothing was sent.', false); return; }
                 body.confirm = typed.trim();
             } else if (!window.confirm(what.charAt(0).toUpperCase() + what.substring(1) + ' on "' + devName + '"?')) { return; }
             if (risky && (act === 'netip' || act === 'netdhcp' || act === 'netrouteadd' || act === 'netroutedel' || act === 'netwifiadd')) {
-                if (!ack) { showMsg('dlMsg', 'Tick the risk acknowledgement - this change can drop the device off the network and the device refuses it without one.', false); return; }
+                if (!ack) { dlSay('Tick the risk acknowledgement - this change can drop the device off the network and the device refuses it without one.', false); return; }
                 body.riskAck = 'true';
             }
             if (wifiKey !== '') { body.wifiKey = wifiKey; body.wifiKey2 = wifiKey; }
             post('net_apply', body).then(function (r) {
-                if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                showMsg('dlMsg', 'Network change dispatched (' + r.ops + ' operation(s)). The device may drop offline while it re-configures itself - the answer is stored either way.', true);
+                if (r.error) { dlSay(r.error, false); return; }
+                dlSay('Network change dispatched (' + r.ops + ' operation(s)). The device may drop offline while it re-configures itself - the answer is stored either way.', true);
                 // the fields of a passphrase run are cleared immediately, they are never kept in the DOM
                 var k = scope ? scope.querySelectorAll('.net-w-key, .net-w-key2') : [];
                 for (var i = 0; i < k.length; i++) { k[i].value = ''; }
                 after(6000);
-            }).catch(function (e) { showMsg('dlMsg', e.message, false); });
+            }).catch(function (e) { dlSay(e.message, false); });
         }

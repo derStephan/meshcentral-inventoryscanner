@@ -1,0 +1,315 @@
+'use strict';
+/**
+ * @file tools/test-panel.js
+ * @brief Executes the composed panel script (v6.0.0, issue #18) - the one check the other tools cannot do.
+ *
+ * Why this exists: `check.js` proves the panel script PARSES and that every function it calls is defined, and
+ * `test-views.js` proves the rendered page contains the right markup. Neither one ever RUNS the code. But the
+ * panel binds ~64 listeners at load time and renders 18 dialog branches from data shapes the server defines -
+ * so the failure modes that matter most after a restructure are runtime ones:
+ *   - a binding target that no longer exists throws at load and kills the WHOLE panel before any button works,
+ *   - a branch renderer that reads `d.reset.modes.keepfiles` on an undefined object only fails when an admin
+ *     opens exactly that branch,
+ *   - an option that stopped applying to a platform silently disappears instead of explaining itself.
+ * This tool runs the real script in Node's `vm` against a minimal DOM stub and then calls the renderers with
+ * mock answers whose shapes are taken from the engines (lib/fleetindex.js, lib/localusers.js, lib/syslogs.js,
+ * lib/netsettings.js, lib/tasksched.js). No dependencies, no network, no files written (so it needs no
+ * tools/workdir.js scratch).
+ *
+ * The internals are reachable because the script is injected with an export hook just before its IIFE closes -
+ * the panel itself is untouched.
+ */
+
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.join(__dirname, '..');
+let failures = 0;
+function check(name, cond, extra) {
+    if (cond) { console.log('PASS ' + name); }
+    else { failures++; console.log('FAIL ' + name + (extra !== undefined ? ' -> ' + JSON.stringify(extra).substring(0, 200) : '')); }
+}
+
+// ---------- compose the panel script exactly the way check.js does ----------
+const shell = fs.readFileSync(path.join(ROOT, 'views', 'assessment.handlebars'), 'utf8');
+const block = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(shell);
+if (!block) { console.log('FAIL the panel has no inline <script>'); process.exit(1); }
+function inlinePartials(text, depth) {
+    if (depth > 6) { return text; }
+    return text.replace(/\{\{\s*>\s*([A-Za-z0-9_.\-/]+)\s*\}\}/g, function (all, name) {
+        const f = path.join(ROOT, 'views', 'partials', name + '.handlebars');
+        return fs.existsSync(f) ? inlinePartials(fs.readFileSync(f, 'utf8'), depth + 1) : all;
+    });
+}
+let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
+
+// expose the internals to this test: inject right before the IIFE closes
+const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+    'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
+    'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
+    'netIfaceOptions', 'tskHex', 'syRenderEvents'];
+const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
+    return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
+}).join(', ') + ' };';
+const close = code.lastIndexOf('})();');
+if (close < 0) { console.log('FAIL the panel script is not a single IIFE'); process.exit(1); }
+code = code.slice(0, close) + hook + code.slice(close);
+
+// ---------- the static ids the real markup provides ----------
+const ids = {};
+const viewFiles = [path.join(ROOT, 'views', 'assessment.handlebars')];
+['panels', 'js'].forEach(function (d) {
+    fs.readdirSync(path.join(ROOT, 'views', 'partials', d)).forEach(function (f) {
+        viewFiles.push(path.join(ROOT, 'views', 'partials', d, f));
+    });
+});
+viewFiles.forEach(function (f) {
+    const t = fs.readFileSync(f, 'utf8');
+    const re = /id="([A-Za-z0-9_]+)"/g; let m;
+    while ((m = re.exec(t)) !== null) { ids[m[1]] = 1; }
+});
+
+// ---------- minimal DOM ----------
+function makeEl(id, tag) {
+    const el = {
+        id: id || '', tagName: (tag || 'div').toUpperCase(), value: '', textContent: '', _html: '', className: '',
+        checked: false, disabled: false, style: {}, options: [], files: [], children: [],
+        setAttribute: function (k, v) { this['_attr_' + k] = String(v); },
+        getAttribute: function (k) { return this['_attr_' + k] != null ? this['_attr_' + k] : null; },
+        addEventListener: function (t, fn) { (this._l = this._l || {})[t] = fn; },
+        querySelector: function () { return null; }, querySelectorAll: function () { return []; },
+        appendChild: function (c) { this.children.push(c); return c; },
+        closest: function () { return null; }, focus: function () { }, click: function () { },
+        classList: { add: function () { }, remove: function () { }, toggle: function () { }, contains: function () { return false; } }
+    };
+    Object.defineProperty(el, 'innerHTML', {
+        get: function () { return this._html; },
+        set: function (v) { this._html = String(v == null ? '' : v); }
+    });
+    return el;
+}
+const cache = {};
+const missingIds = [];
+let lookup = function (id) {
+    if (!(id in ids)) { if (missingIds.indexOf(id) < 0) { missingIds.push(id); } return null; }
+    if (!cache[id]) { cache[id] = makeEl(id); }
+    return cache[id];
+};
+const document = {
+    getElementById: function (id) { return lookup(id); },
+    querySelector: function () { return null; },
+    querySelectorAll: function () { return []; },
+    addEventListener: function () { },
+    createElement: function (t) { return makeEl('', t); },
+    body: makeEl('body', 'body')
+};
+const sandbox = {
+    document: document, console: console,
+    location: { hash: '', href: 'https://server/pluginadmin.ashx?pin=inventoryscanner&action=show' },
+    navigator: { userAgent: 'node' },
+    setTimeout: function () { return 0; }, clearTimeout: function () { }, setInterval: function () { return 0; }, clearInterval: function () { },
+    fetch: function () { return Promise.reject(new Error('offline in the panel test')); },
+    XMLHttpRequest: function () { this.open = function () { }; this.setRequestHeader = function () { }; this.send = function () { }; },
+    FileReader: function () { }, Blob: function () { },
+    URL: { createObjectURL: function () { return 'blob:x'; }, revokeObjectURL: function () { } },
+    btoa: function (s) { return Buffer.from(s, 'binary').toString('base64'); },
+    atob: function (s) { return Buffer.from(s, 'base64').toString('binary'); },
+    CSS: { escape: function (s) { return s; } }, Intl: Intl, Uint8Array: Uint8Array, ArrayBuffer: ArrayBuffer,
+    alert: function () { }, confirm: function () { return false; }, prompt: function () { return null; }
+};
+sandbox.window = sandbox;
+sandbox.window.addEventListener = function () { };
+sandbox.window.location = sandbox.location;
+sandbox.window.confirm = sandbox.confirm;
+sandbox.window.prompt = sandbox.prompt;
+sandbox.window.localStorage = { getItem: function () { return null; }, setItem: function () { } };
+sandbox.localStorage = sandbox.window.localStorage;
+sandbox.globalThis = sandbox;
+sandbox.self = sandbox;
+
+// ---------- 1. the whole panel must survive loading ----------
+try {
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox, { timeout: 30000, filename: 'panel.js' });
+    check('the composed panel script runs to completion (every load-time binding executed)', true);
+} catch (e) {
+    check('the composed panel script runs to completion (every load-time binding executed)', false,
+        String((e && e.message) || e) + ' | ' + String((e && e.stack) || '').split(String.fromCharCode(10))[1]);
+    console.log(String((e && e.stack) || '').split(String.fromCharCode(10)).slice(1, 5).join(String.fromCharCode(10)));
+}
+const inv = sandbox.__inv;
+check('the export hook reached the panel internals', !!inv && typeof inv.dlTree === 'function');
+check('no element the script touched at load time is missing from the markup', missingIds.length === 0, missingIds);
+check('every function this test needs is defined in the panel',
+    EXPORTS.filter(function (f) { return inv && inv[f] == null; }).length === 0,
+    inv ? EXPORTS.filter(function (f) { return inv[f] == null; }) : 'no hook');
+if (!inv || typeof inv.dlTree !== 'function') {
+    console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
+    process.exit(failures === 0 ? 0 : 1);
+}
+
+// ---------- 2. mock answers in the shapes the engines really return ----------
+const WIN = {
+    id: 'node//w1', host: 'win-host', given: 'Büro-PC 1', group: 'HQ', online: true, platform: 'windows',
+    isWindows: true, os: 'Microsoft Windows 11 Pro', osState: 'available', target: '25H2', upgradable: true,
+    osNote: '', cve: 3, cveSev: 'HIGH', license: 2, licenseBad: 1, users: 4, usersAdmin: 2, usersOrphan: 1,
+    events: 12, eventsErr: 3, netIp: '10.0.2.224', netAdapters: 2, netAddresses: 4, netRoutes: 21, netWifis: 1,
+    tskTasks: 199, tskOwn: 9, tskTotal: 199, tskDisabled: 1, tskFailed: 2, excluded: false,
+    appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
+    netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
+};
+const LIN = Object.assign({}, WIN, {
+    id: 'node//l1', platform: 'linux', isWindows: false, os: 'Ubuntu 24.04.3 LTS', given: 'Ubuntu-Server',
+    tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1
+});
+const details = {
+    device: WIN,
+    hardware: { manufacturer: 'LENOVO', model: 'ThinkPad X1', serial: 'PF12345', cpu: 'Intel i7', memoryTotalText: '16 GB', gpus: ['Intel UHD'], storage: [{}, {}], bios: { version: 'N34ET' }, network: { ip: '10.0.2.224' } },
+    findings: [{ id: 'CVE-2024-12345', severity: 'HIGH', software: 'Firefox', version: '120.0', status: 'CVE' }],
+    coverage: [{ software: 'Acme Driver', status: 'drivers are not covered by CVE data' }],
+    software: [{ name: 'Firefox', version: '120.0', licenseType: 'MPL-2.0' }],
+    winget: { last: { time: '2026-11-01T10:00:00Z', dry: false }, rows: [{ name: 'Firefox', id: 'Mozilla.Firefox', from: '120.0', to: '121.0', state: 'failed', exit: -1978335189, log: '0x8A15000F' }], pending: null },
+    os: { last: { state: 'ok', mode: 'update', time: '2026-11-01T10:00:00Z', platform: 'windows', installed: 3, found: 4 }, pending: null },
+    wu: { kind: 'diag', state: 'ok', services: [{ name: 'wuauserv', status: 'Running' }], events: [] }, wuPending: null,
+    rb: { kind: 'notify', state: 'sent', time: '2026-11-01T10:00:00Z', users: 'herrmann' }, rbPending: null,
+    reset: { hasProbe: true, probe: { state: 'ok', systemreset: true, build: '26100', winre: 'enabled', bitlocker: 'off', domain: false, battery: false, onac: true, user: 'herrmann' }, modes: { clean: true, keepfiles: true }, last: { state: 'resetting', mode: 'keepfiles', time: '2026-10-01T10:00:00Z' } },
+    license: { enabled: true, time: '2026-11-02T10:00:00Z', found: 3, ms: 2, msSummary: { total: 2, licensed: 1, notLicensed: 1, unknown: 0 }, msLicenses: [{ product: 'Windows 11 Pro', family: 'Windows-11', channel: 'OEM:DM', channelType: 'Retail', status: '5', statusText: 'notification mode', grace: '120', evalEnd: '' }] }
+};
+const lu = { data: { time: '2026-11-03T09:00:00Z', users: [{ name: 'Administrator', admin: true, builtin: true, enabled: true, lastLogon: '2026-11-02', profilePath: 'C:\\Users\\Administrator' }], profiles: [{ sid: 'S-1-5-21-1', name: 'Gross', path: 'C:\\Users\\Gross', loaded: false, dirMtime: '2026-01-01', orphan: false }] } };
+const sy = { data: { time: '2026-11-03T09:30:00Z', events: [{ t: '2026-11-03 08:00', lvl: 'Error', src: 'DCOM', id: '10016', prov: 'Microsoft-Windows-DistributedCOM', msg: 'Für die Berechtigung wurde keine Freigabe erteilt.' }] }, custom: ['/var/log/syslog'], maxCustomFiles: 12 };
+const net = { data: { time: '2026-11-03T09:40:00Z', listTime: '2026-11-03T09:40:00Z', adapters: [{ name: 'Ethernet', desc: 'Intel I219', status: 'Up', mac: 'B8-85-84', speed: '1 Gbps', ifIndex: 14, dhcp: true, isDefault: true }], addresses: [{ iface: 'Ethernet', ip: '10.0.2.224', prefix: 16, family: 'IPv4' }], routes: [{ dest: '0.0.0.0', prefixLen: 0, nextHop: '10.0.0.254', iface: 'Ethernet', metric: 0, isDefault: true }], dns: [{ iface: 'Ethernet', family: 'IPv4', servers: ['10.0.0.16'] }], wifis: [{ name: 'Büro WLAN', ssid: 'Büro WLAN', auth: 'WPA2PSK', cipher: 'AES', mode: 'auto', source: 'registry', connected: true }], results: [], networkManager: false } };
+const tsk = { data: { time: '2026-11-03T09:50:00Z', listTime: '2026-11-03T09:50:00Z', tasks: [{ name: 'Backup nächtlich', path: '\\', state: 'Ready', enabled: true, isProtected: false, action: 'C:\\tools\\backup.exe', kind: 'execute', args: '--full', workdir: 'C:\\tools', actions: 1, runAs: 'SYSTEM', logonType: 'ServiceAccount', runLevel: 'Highest', triggers: 'daily', startBoundary: '2026-12-02 03:30', lastRun: '2026-12-01 03:30', nextRun: '2026-12-02 03:30', lastResult: '0', missed: 0 }, { name: 'Windows Update', path: '\\Microsoft\\Windows\\WindowsUpdate\\', state: 'Ready', enabled: true, isProtected: true, action: 'com-handler', kind: 'com-handler', triggers: 'generic', lastResult: '267011' }], crons: [{ name: 'backup', source: 'cron.d', user: 'root', schedule: '30 2 * * *', command: '/usr/local/bin/backup.sh', enabled: true, editable: true }, { name: 'etc-crontab', source: 'crontab', user: 'root', schedule: '*/5 * * * *', command: '/usr/lib/x', enabled: true, editable: false }], timers: [{ name: 'apt-daily.timer', last: 'n/a', next: 'Mon 2026-12-01', comment: 'apt-daily.service' }], total: 199, results: [] } };
+
+// ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
+inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
+[WIN, LIN].forEach(function (row) {
+    inv.dlApp.modalId = row.id;
+    inv.dlApp.dlg = {
+        id: row.id, row: row,
+        d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
+        lu: lu, sy: sy, net: net, tsk: tsk
+    };
+    const tree = inv.dlTree();
+    const keys = [];
+    tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
+    check('the Manage tree of a ' + row.platform + ' device has 18 branches in 7 groups', keys.length === 18 && tree.length === 7, keys.length + '/' + tree.length);
+    keys.forEach(function (k) {
+        let html = '';
+        try { html = inv.dlBranchHtml(k); }
+        catch (e) { check('branch "' + k + '" renders on ' + row.platform, false, String((e && e.message) || e)); return; }
+        let item = null;
+        tree.forEach(function (g) { g.items.forEach(function (it) { if (it.key === k) { item = it; } }); });
+        const applies = (item && typeof item.ok === 'function') ? !!item.ok(row) : true;
+        check('branch "' + k + '" renders on ' + row.platform + ' (' + html.length + ' chars' + (applies ? '' : ', listed as n/a') + ')',
+            typeof html === 'string' && html.length > 40 && html.indexOf('<div class="msec') === 0, html.substring(0, 60));
+        if (!applies) {
+            check('branch "' + k + '" carries a reason why it does not apply to ' + row.platform,
+                !!(item && item.why && item.why.length > 20), item && item.why);
+        }
+    });
+});
+
+// ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
+inv.dlApp.modalId = WIN.id;
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk };
+inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
+const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
+try {
+    inv.dlRenderTree();
+    check('the tree renders groups and items into #dlTree',
+        !!treeEl && treeEl.innerHTML.indexOf('mtree-group') >= 0 && treeEl.innerHTML.indexOf('mtree-item') >= 0 && treeEl.innerHTML.indexOf('Overview') >= 0,
+        treeEl && treeEl.innerHTML.length);
+    inv.dlSelectBranch('cron');
+    check('selecting a branch that does not apply shows the explanation, not an empty pane',
+        !!paneEl && paneEl.innerHTML.indexOf('Not available on this device') >= 0 && paneEl.innerHTML.indexOf('cron is the Linux scheduler') >= 0,
+        paneEl && paneEl.innerHTML.substring(0, 120));
+    check('only ONE branch pane is rendered at a time (no second card from the previous branch)',
+        (paneEl.innerHTML.match(/<div class="msec/g) || []).length === 1);
+    inv.dlSelectBranch('overview');
+    check('selecting an applicable branch renders its card', !!paneEl && paneEl.innerHTML.indexOf('State at a glance') >= 0);
+    inv.dlSelectBranch('reset');
+    check('the PC reset branch shows the stored check facts and both reset buttons (the register is gone)',
+        !!paneEl && paneEl.innerHTML.indexOf('systemreset ok') >= 0 && paneEl.innerHTML.indexOf('drkeep') >= 0 && paneEl.innerHTML.indexOf('drclean') >= 0);
+    inv.dlSelectBranch('devlogs');
+    check('the log branch offers every plugin log (' + inv.DL_DEVLOGS.length + ') and can filter to this device',
+        !!paneEl && paneEl.innerHTML.indexOf('dl-logtype') >= 0 && inv.DL_DEVLOGS.length >= 12 && paneEl.innerHTML.indexOf('only the lines of this device') >= 0,
+        inv.DL_DEVLOGS.length);
+    inv.dlSelectBranch('taskswin');
+    check('the task branch marks an operating-system task as protected instead of offering buttons for it',
+        !!paneEl && paneEl.innerHTML.indexOf('>protected</span>') >= 0 && paneEl.innerHTML.indexOf('data-dlact="tskdelete"') >= 0);
+    inv.dlSelectBranch('events');
+    check('the events branch renders the stored event text with its Umlaut intact',
+        !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
+} catch (e) { check('tree navigation', false, String((e && e.message) || e)); }
+
+// ---------- 5. the bulk register ----------
+try {
+    const bt = inv.bkTree();
+    const bkeys = [];
+    bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'licenses', 'syslogs', 'asset'];
+    const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
+    check('the bulk tree still offers all ELEVEN former batch operations (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0, lost);
+    check('every bulk option has an explanation, a device filter and an online policy',
+        bkeys.every(function (k) {
+            let it = null;
+            bt.forEach(function (g) { g.items.forEach(function (i) { if (i.key === k) { it = i; } }); });
+            return !!(it && typeof it.fit === 'function' && typeof it.online === 'boolean' && inv.bkExplain(k).length > 40);
+        }));
+    check('a bulk option only admits the devices it can use (winget: Windows; asset push: everything)',
+        (function () {
+            let wgIt = null, asIt = null;
+            bt.forEach(function (g) { g.items.forEach(function (i) { if (i.key === 'appupdates') { wgIt = i; } if (i.key === 'asset') { asIt = i; } }); });
+            return wgIt.fit({ platform: 'windows' }) === true && wgIt.fit({ platform: 'linux' }) === false && asIt.fit({ platform: 'other' }) === true;
+        })());
+} catch (e) { check('bulk tree', false, String((e && e.message) || e)); }
+
+// ---------- 6. the shared picker: omit vs show-disabled, and location expansion ----------
+try {
+    inv.dpData.devices = [
+        { id: 'node//w1', host: 'w1', given: 'Win 1', meshid: 'mesh//g1', online: true, platform: 'windows' },
+        { id: 'node//l1', host: 'l1', given: 'Lin 1', meshid: 'mesh//g1', online: false, platform: 'linux' },
+        { id: 'node//o1', host: 'o1', given: 'Other', meshid: 'mesh//g2', online: true, platform: 'other' }
+    ];
+    inv.dpData.locations = [{ id: 'mesh//g1', name: 'HQ' }, { id: 'mesh//g2', name: 'Remote' }];
+    inv.dpData.loading = null;
+    const tbody = makeEl('pk'); tbody.id = 'pk';
+    const realLookup = lookup;
+    lookup = function (id) { return (id === 'pk') ? tbody : realLookup(id); };
+    inv.dpRender('pk', { applicable: function (d) { return d.platform === 'windows'; }, omit: true, why: 'windows only', infoId: null });
+    check('picker with omit=true (bulk) leaves a device the option cannot use out entirely',
+        tbody.innerHTML.indexOf('Win 1') >= 0 && tbody.innerHTML.indexOf('Lin 1') < 0 && tbody.innerHTML.indexOf('Other') < 0 &&
+        tbody.getAttribute('data-dp-hidden') === '2', tbody.getAttribute('data-dp-hidden'));
+    inv.dpRender('pk', { applicable: function (d) { return d.platform === 'windows'; }, omit: false, why: 'windows only', infoId: null });
+    check('picker with omit=false (deployment) shows the same device disabled, with the reason',
+        tbody.innerHTML.indexOf('Other') >= 0 && tbody.innerHTML.indexOf('disabled') >= 0 && tbody.innerHTML.indexOf('windows only') >= 0);
+    check('picker flags an offline device instead of hiding it', tbody.innerHTML.indexOf('(offline)') >= 0);
+    check('picker offers one select-all box for what the option can use', tbody.innerHTML.indexOf('swAllc') >= 0);
+    tbody.querySelectorAll = function (sel) {
+        if (sel === 'tr') {
+            return [{
+                querySelector: function () { return { checked: true, value: 'mesh//g1' }; },
+                querySelectorAll: function () { return [{ value: 'node//w1', checked: true, disabled: false }, { value: 'node//l1', checked: true, disabled: false }]; }
+            }];
+        }
+        return [];
+    };
+    const sel = inv.dpSelection('pk');
+    check('a ticked location expands into its device ids, split into online and offline, with a summary',
+        sel.nodeIds.join(',') === 'node//w1,node//l1' && sel.meshIds.join(',') === 'mesh//g1' &&
+        sel.onlineIds.join(',') === 'node//w1' && sel.offline === 1 && sel.summary.indexOf('whole location') >= 0, sel);
+    lookup = realLookup;
+} catch (e) { check('shared picker', false, String((e && e.message) || e)); }
+
+// ---------- 7. small formatters the branches rely on ----------
+check('a Windows task result code is shown in hex too (2147806726 -> 0x8004EE06, 267011 -> 0x41303); 0 stays empty',
+    inv.tskHex('2147806726') === ' (0x8004EE06)' && inv.tskHex('267011') === ' (0x41303)' && inv.tskHex('0') === '');
+check('the Network column sorts an IPv4 address as a NUMBER, so 10.0.0.9 stays before 10.0.0.10',
+    inv.netIpNum('10.0.0.9') < inv.netIpNum('10.0.0.10') && inv.netIpNum('fe80::1') === -1 && inv.netIpNum('') === -1);
+check('the interface picker lists the adapters of the open device and marks the one with the default route',
+    inv.netIfaceOptions([{ name: 'Ethernet', isDefault: true, dhcp: true }, { name: 'WLAN', status: 'Disconnected' }]).indexOf('Ethernet (default route) - DHCP') >= 0);
+check('the reset check facts render from a stored probe', inv.drCheckText({ hasProbe: true, probe: details.reset.probe }).indexOf('BitLocker off') >= 0);
+
+console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
+process.exit(failures === 0 ? 0 : 1);

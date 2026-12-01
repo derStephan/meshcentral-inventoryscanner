@@ -1,20 +1,44 @@
-        // ---------- unified device list (v4.9.5, reworked by issue #9; Details dialog since v5.8.2) ----------
+        // ---------- unified device list (v4.9.5, reworked by issue #9; tree dialog since v6.0.0, issue #18) ----------
         //
         // One row per device, merged from data already stored on this server (os_status, wg_status, dr_status,
-        // lic_status, lu_status, sy_status and the read-only fleet index) - opening this view sends NO command to
-        // any device. The per-device buttons reuse the SAME functions as the engine views (wgRunOne, osDeviceUpdate,
-        // osDeviceUpgrade, wuDiag, wuDeviceRepair, rbNotify, rbRestart) so there is one definition of what an
-        // action asks and does. Excluding a device goes through the atomic wg_toggle_exclude route: the old
-        // wg_save_config path reads the whole form from the Updates-tab DOM and would have wiped the updater
-        // settings when called from here before that tab was ever opened.
+        // lic_status, lu_status, sy_status, net_status, tsk_status and the read-only fleet index) - opening this
+        // view sends NO command to any device.
         //
-        // Details is a MODAL (v5.8.2), not an expanded row: the answer of dev_details + lu_get + sy_get is a lot of
-        // text, and inside a 13-column row it read as one flat strip. The dialog lays it out as cards, is closed by
-        // Escape / the button / a click beside it, and keeps the v5.4.1 rule - the rendered HTML is cached per
-        // device for the lifetime of the open page, so a re-render or a status poll never refetches it.
+        // Since v6.0.0 the table is INFORMATION ONLY and every device has exactly one button: Manage. It opens a
+        // dialog with a tree on the left (grouped like Windows Computer Management) and one branch at a time on
+        // the right, because a device has a lot to show and an accordion of everything at once was unreadable.
+        // Options that do not apply to the device are LISTED anyway, with the reason - an admin must be able to
+        // see that winget is Windows-only instead of wondering where it went.
+        //
+        // Everything that acts on SEVERAL devices lives in Devices > Bulk operations (js/bulk.handlebars); the
+        // per-device actions here call the SAME functions that own them (wgRunOne, osDeviceUpdate,
+        // osDeviceUpgrade, wuDiag, wuDeviceRepair, rbNotify, rbRestart, drProbe, drReset, licCollectOne), so
+        // there is one definition of what an action asks and does.
+        //
+        // The answers behind the dialog are cached per device for the lifetime of the open page (v5.4.1): a
+        // re-render or a status poll never refetches them, only the Refresh button does.
 
-        var dlApp = { devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '', modalId: '', details: {}, events: {} };
+        var dlApp = {
+            devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '',
+            modalId: '', branch: 'overview', group: 'device', details: {}, events: {}, dlg: null,
+            drMinBuild: 0, osCurrent: null
+        };
         var dlPollTimer = null;
+
+        /**
+         * @brief Message feedback that works both on the page and inside the dialog. The dialog covers the
+         * page, so a message written to the page strip would be invisible - inside the dialog it goes to the
+         * dialog's own strip, and in both cases the toast (which floats above everything) shows it too.
+         */
+        function dlSay(text, ok) {
+            if (dlApp.modalId) {
+                var e = $('dlDlgMsg');
+                if (e) { e.textContent = text; e.className = ok ? 'success' : 'error'; e.style.display = 'block'; }
+            } else {
+                showMsg('dlMsg', text, ok);
+            }
+            floatMsg(text, ok);
+        }
 
         function dlSevBadge(n, sev) {
             if (!n) { return '<span style="color:#888">none</span>'; }
@@ -45,11 +69,14 @@
                     var e = ensure(d);
                     e.osState = d.releaseState || ''; e.outdated = !!d.outdated; e.urgent = !!d.urgent;
                     e.upgradable = !!d.upgradable; e.target = d.target || ''; e.osNote = d.note || '';
-                    e.excluded = !!d.excluded; e.rb = d.rb || null;
+                    e.excluded = !!d.excluded; e.rb = d.rb || null; e.wu = d.wu || null;
+                    e.wuPending = d.wuPending || null; e.rbPending = d.rbPending || null;
+                    e.osLast = d.last || null; e.osPending = d.pending || null;
                 });
                 // the fleet OS actions (osUpgradeFleet) count over osApp.status - feed it from the same answer
                 // instead of keeping a second copy of the device list
                 osApp.status = rs[0] || null;
+                dlApp.osCurrent = (rs[0] && rs[0].current) || null;
                 ((rs[1] && rs[1].devices) || []).forEach(function (d) {
                     var e = ensure(d); if (!e.platform) { e.platform = 'windows'; }
                     e.isWindows = true;
@@ -69,6 +96,10 @@
                     var e = ensure(d); if (!e.platform) { e.platform = 'windows'; }
                     e.isWindows = true; e.resetReady = !!d.hasProbe; e.resetModes = d.modes || null;
                 });
+                if (rs[2] && rs[2].minBuild) { dlApp.drMinBuild = rs[2].minBuild; }
+                // the PC reset branch labels its device and reads the BitLocker state from this - the same
+                // answer the merge already fetched, so no second request and no stale fallback
+                drApp.status = rs[2] || null;
                 ((rs[3] && rs[3].devices) || []).forEach(function (d) {
                     var e = ensure(d); if (!e.platform) { e.platform = 'windows'; }
                     e.isWindows = true; e.license = d.collected ? (d.collected.found || 0) : null;
@@ -80,8 +111,8 @@
                 for (var id in (fx.byDevice || {})) {
                     if (byId[id]) { byId[id].cve = (fx.byDevice[id].cve || 0); byId[id].cveSev = fx.byDevice[id].maxSeverity || ''; }
                 }
-                // v5.8.1: the local-users and logs/events states join the row like every other engine -
-                // counts only, so the device list stays a summary and the detail lives in Details.
+                // v5.8.1 / v5.9.0 / v5.10.0: the read-only engines join the row the same way - counts only, so
+                // the table stays a summary and the detail lives in the Manage dialog.
                 ((rs[5] && rs[5].devices) || []).forEach(function (d) {
                     var e = ensure(d);
                     e.users = d.last ? (d.last.users || 0) : null;
@@ -99,8 +130,6 @@
                     e.syPending = d.pending || null;
                     if (rs[6].maxCustomFiles != null) { e.syMaxFiles = rs[6].maxCustomFiles; }
                 });
-                // v5.9.0 (issue #12): the network state joins the row the same way - the primary address and
-                // the counts only, everything else lives in the Details dialog.
                 ((rs[7] && rs[7].devices) || []).forEach(function (d) {
                     var e = ensure(d);
                     e.netAdapters = d.last ? (d.last.adapters || 0) : null;
@@ -112,8 +141,6 @@
                     e.netError = d.last ? (d.last.error || '') : '';
                     e.netPending = d.pending || null;
                 });
-                // v5.10.0 (issue #13): the scheduled tasks join the row the same way - counts only. The
-                // operating-system tasks are counted apart, because this plugin never changes those.
                 ((rs[8] && rs[8].devices) || []).forEach(function (d) {
                     var e = ensure(d);
                     e.tskTasks = d.last ? (d.last.tasks || 0) : null;
@@ -133,65 +160,30 @@
                 var ref = [];
                 ref.push(cur.windows11 ? ('Windows 11 ' + cur.windows11) : ('Windows 11: unknown (' + (cur.windows11Reason || 'no data') + ')'));
                 ref.push(cur.ubuntuLts ? ('Ubuntu ' + cur.ubuntuLts + ' LTS') : ('Ubuntu: unknown (' + (cur.ubuntuLtsReason || 'no data') + ')'));
-                var cnt = (rs[0] && rs[0].counts) || {};
-                $('dlOsRefInfo').textContent = 'Upgrade reference: ' + ref.join(' · ')
-                    + ' · outdated: ' + (cnt.outdated || 0) + ', urgent: ' + (cnt.urgent || 0)
-                    + ((rs[0] && rs[0].urgentDays != null) ? (' · a release counts as urgent ' + rs[0].urgentDays + ' day(s) before its support ends (Settings)') : '');
-                // the OS batch state that the former OS register showed (issue #9: it lives here now)
-                var ors = $('dlOsRunState');
-                if (ors) {
-                    ors.textContent = (rs[0] && rs[0].running)
-                        ? ('OS ' + (rs[0].mode || '') + ' batch running - ' + (rs[0].active || 0) + ' active, ' + (rs[0].queued || 0) + ' queued')
-                        : '';
-                }
+                var el = $('dlOsRefInfo');
+                if (el) { el.textContent = 'Upgrade reference: ' + ref.join(' · '); }
                 renderDeviceList();
                 dlPollIfBusy();
-            }).catch(function (e) { if (b) { b.textContent = ''; } showMsg('dlMsg', 'Failed to load the device list: ' + e.message, false); });
+            }).catch(function (e) { showMsg('dlMsg', 'Failed to load device states: ' + e.message, false); });
         }
 
-        /** @brief Re-read while any engine still has work in flight, so the row states catch up. */
+        /** @brief Poll while any engine has a run in flight for a listed device - only while this page is open. */
         function dlPollIfBusy() {
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
-            // v5.4.2: only while this page is actually open - a poll for a hidden view is pure traffic.
-            // v5.8.1: the local-users and syslog runs count too, so a "Read users"/"Read logs" batch updates
-            // its own columns instead of leaving the rows frozen.
-            var busy = (osApp.status && osApp.status.running) || dlApp.devices.some(function (d) {
-                return !!d.wgPending || !!d.luPending || !!d.syPending || !!d.netPending || !!d.tskPending;
+            var busy = dlApp.devices.some(function (d) {
+                return !!d.wgPending || !!d.luPending || !!d.syPending || !!d.netPending || !!d.tskPending ||
+                    !!d.osPending || !!d.wuPending || !!d.rbPending;
             });
-            if (busy && currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
-        }
-
-        function dlSortValue(d, key) {
-            switch (key) {
-                case 'device': return String(d.given || d.host || '').toLowerCase();
-                case 'group': return String(d.group || '').toLowerCase();
-                case 'online': return d.online ? 1 : 0;
-                case 'os': return String(d.os || '').toLowerCase();
-                case 'apps': return (d.appUpdates == null) ? -1 : (d.appUpdates || 0);
-                case 'osstate': return { urgent: 3, available: 2, unknown: 1, current: 0 }[d.osState] != null ? { urgent: 3, available: 2, unknown: 1, current: 0 }[d.osState] : -1;
-                case 'vulns': return d.cve || 0;
-                case 'license': return (d.license == null) ? -1 : (d.license || 0);
-                case 'users': return (d.users == null) ? -1 : (d.users || 0);
-                case 'events': return (d.events == null) ? -1 : (d.eventsErr || 0);
-            // v5.9.0: the Network column sorts by the primary IPv4 address as a NUMBER, so 10.0.0.9 stays
-            // before 10.0.0.10; a device without a stored listing sorts first (-1).
-            case 'net': return netIpNum(d.netIp);
-            case 'tasks': return (d.tskTasks == null) ? -1 : (d.tskOwn || 0);
-                default: return String(d.given || d.host || '').toLowerCase();
-            }
+            if (!busy) { return; }
+            if (currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
         }
 
         function dlVisible() {
-            var f = dlApp.filter.toLowerCase();
-            var out = [];
-            for (var i = 0; i < dlApp.devices.length; i++) {
-                var d = dlApp.devices[i];
-                if (f !== '') {
-                    var hay = (String(d.given || '') + ' ' + String(d.host || '') + ' ' + String(d.group || '') + ' ' + String(d.os || '')).toLowerCase();
-                    if (hay.indexOf(f) < 0) { continue; }
-                }
-                out.push(d);
-            }
+            var f = (dlApp.filter || '').toLowerCase();
+            var out = dlApp.devices.filter(function (d) {
+                if (!f) { return true; }
+                return ((d.given || '') + ' ' + (d.host || '') + ' ' + (d.group || '') + ' ' + (d.os || '')).toLowerCase().indexOf(f) >= 0;
+            });
             var key = dlApp.sortKey, dir = dlApp.sortDir;
             out.sort(function (a, b) {
                 var va = dlSortValue(a, key), vb = dlSortValue(b, key);
@@ -202,6 +194,27 @@
             return out;
         }
 
+        function dlSortValue(d, key) {
+            switch (key) {
+                case 'device': return String(d.given || d.host || '').toLowerCase();
+                case 'group': return String(d.group || '').toLowerCase();
+                case 'online': return d.online ? 1 : 0;
+                case 'os': return String(d.os || '').toLowerCase();
+                case 'vulns': return d.cve || 0;
+                case 'license': return (d.license == null) ? -1 : (d.license || 0);
+                case 'users': return (d.users == null) ? -1 : (d.users || 0);
+                case 'events': return (d.events == null) ? -1 : (d.eventsErr || 0);
+                // v5.9.0: the Network column sorts by the primary IPv4 address as a NUMBER, so 10.0.0.9 stays
+                // before 10.0.0.10; a device without a stored listing sorts first (-1).
+                case 'net': return netIpNum(d.netIp);
+                case 'tasks': return (d.tskTasks == null) ? -1 : (d.tskOwn || 0);
+                case 'apps': return (d.appUpdates == null) ? -1 : (d.appUpdates || 0);
+                case 'osstate': return (d.osState === 'urgent') ? 3 : ((d.osState === 'available') ? 2 : ((d.osState === 'unknown') ? 1 : 0));
+                default: return String(d.given || d.host || '').toLowerCase();
+            }
+        }
+
+        /** @brief The table: information per device, one Manage button, no bulk controls (issue #18). */
         function renderDeviceList() {
             var rows = dlVisible();
             var html = '';
@@ -210,9 +223,8 @@
                 var win = (d.platform === 'windows') || d.isWindows === true;
                 var lin = (d.platform === 'linux');
                 var pf = win ? 'Win' : (lin ? 'Linux' : (d.platform || '?'));
-                var dis = d.online ? '' : 'disabled ';
 
-                // software updates cell
+                // software updates cell (information only - the buttons are in the Manage dialog)
                 var apps;
                 if (d.appUpdates == null) { apps = '<span style="color:#888">not run yet</span>'; }
                 else if (d.appError) { apps = '<span style="color:#a33">' + esc(d.appError).substring(0, 60) + '</span>'; }
@@ -220,42 +232,38 @@
                 else if (d.appDry) { apps = '<b>' + (d.appUpdates || 0) + '</b> would update'; }
                 else { apps = (d.appOk || 0) + ' updated' + (d.appFailed ? ', <b style="color:#a33">' + d.appFailed + ' failed</b>' : ''); }
                 if (d.wgPending) { apps = '<span style="color:#06c">running...</span>'; }
+                if (d.excluded) { apps += '<div class="hint">excluded from batches</div>'; }
 
-                // OS cell
+                // OS state cell
                 var oss;
                 if (!d.osState) { oss = '<span style="color:#888">-</span>'; }
                 else if (d.osState === 'urgent') { oss = '<span style="color:#a33;font-weight:600">Upgrade urgent</span>' + (d.target ? ' &rarr; ' + esc(d.target) : ''); }
                 else if (d.osState === 'available') { oss = '<span style="color:#8a6d3b;font-weight:600">Upgrade available</span>' + (d.target ? ' &rarr; ' + esc(d.target) : ''); }
                 else if (d.osState === 'unknown') { oss = '<span style="color:#8a6d3b">unknown</span>'; }
                 else { oss = '<span style="color:#1d7a3a">current</span>'; }
-                if (d.excluded) { oss += '<div class="hint">excluded from batches</div>'; }
+                if (d.osNote) { oss += '<div class="hint">' + esc(String(d.osNote).substring(0, 70)) + '</div>'; }
 
                 html += '<tr>'
-                    + '<td><input type="checkbox" class="dlc" value="' + esc(d.id) + '" data-online="' + (d.online ? '1' : '0') + '"></td>'
                     + '<td><b>' + esc(d.given || d.host) + '</b><div class="hint">' + esc(d.host) + '</div></td>'
                     + '<td>' + esc(d.group) + '</td>'
                     + '<td>' + (d.online ? 'yes' : '<span style="color:#a33">offline</span>') + '</td>'
                     + '<td style="font-size:11px">' + esc(d.os || '') + '<div class="hint">' + pf + '</div></td>'
-                    // the four READ-ONLY summary columns sit left of the action columns (v5.8.2): what a device
-                    // looks like first, what can be done to it second
                     + '<td>' + dlSevBadge(d.cve || 0, d.cveSev) + '</td>'
-                    + '<td>' + (d.license == null ? '<span style="color:#888">-</span>'
-                        : ((d.license + ' found') + ((d.licenseBad > 0) ? (' <b style="color:#a33" title="Microsoft licenses on this device whose activation state is not \'licensed\' - open Details for the edition, key channel and state.">' + d.licenseBad + ' not activated</b>') : ''))) + '</td>'
+                    + '<td style="font-size:11px">' + (d.license == null ? '<span style="color:#888">-</span>'
+                        : ((d.license + ' found') + ((d.licenseBad > 0) ? (' <b style="color:#a33" title="Microsoft licenses on this device whose activation state is not \'licensed\' - open Manage for the edition, key channel and state.">' + d.licenseBad + ' not activated</b>') : ''))) + '</td>'
                     + '<td style="font-size:11px" title="' + esc(d.usersLast ? ('listing from ' + fmtLocal(d.usersLast)) : 'never listed') + '">' + (d.luPending
                         ? '<span style="color:#06c">reading...</span>'
                         : (d.users == null ? '<span style="color:#888">-</span>'
-                            : (d.users + ' <span class="hint">/ ' + (d.usersAdmin || 0) + ' adm</span>' + ((d.usersOrphan > 0) ? (' <b style="color:#a33" title="user profiles on the disk without a local account - see Details before deleting">' + d.usersOrphan + ' orphan</b>') : '')))) + '</td>'
+                            : (d.users + ' <span class="hint">/ ' + (d.usersAdmin || 0) + ' adm</span>' + ((d.usersOrphan > 0) ? (' <b style="color:#a33" title="user profiles on the disk without a local account - see Manage before deleting">' + d.usersOrphan + ' orphan</b>') : '')))) + '</td>'
                     + '<td style="font-size:11px" title="' + esc(d.syTime ? ('collected ' + fmtLocal(d.syTime)) : 'never collected') + (d.syCustom ? (' - ' + d.syCustom + ' own log file(s)') : '') + '">' + (d.syPending
                         ? '<span style="color:#06c">reading...</span>'
                         : (d.events == null ? '<span style="color:#888">-</span>'
-                            : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Details">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
-                    // v5.9.0 (issue #12): the network summary sits with the other read-only columns
+                            : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Manage">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
                     + '<td style="font-size:11px" title="' + esc(d.netTime ? ('read ' + fmtLocal(d.netTime)) : 'never read') + (d.netError ? (' - ' + d.netError) : '') + '">' + (d.netPending
                         ? '<span style="color:#06c">reading...</span>'
                         : (d.netAddresses == null ? '<span style="color:#888">-</span>'
                             : ((d.netIp ? ('<b>' + esc(d.netIp) + '</b>') : '<span class="hint">no address</span>')
                                 + '<div class="hint">' + (d.netAdapters || 0) + ' adp &middot; ' + (d.netRoutes || 0) + ' rte' + (d.netWifis ? (' &middot; ' + d.netWifis + ' wlan') : '') + '</div>'))) + '</td>'
-                    // v5.10.0 (issue #13): the task summary - own tasks first, the operating-system ones only as a total
                     + '<td style="font-size:11px" title="' + esc(d.tskTime ? ('read ' + fmtLocal(d.tskTime)) : 'never read') + (d.tskError ? (' - ' + d.tskError) : '') + '">' + (d.tskPending
                         ? '<span style="color:#06c">reading...</span>'
                         : (d.tskTasks == null ? '<span style="color:#888">-</span>'
@@ -263,30 +271,21 @@
                                 + ((d.tskDisabled || 0) ? ' <b style="color:#8a6d3b">' + d.tskDisabled + ' off</b>' : '')
                                 + ((d.tskFailed || 0) ? ' <b style="color:#a33" title="the last run of these tasks ended with an error code">' + d.tskFailed + ' failed</b>' : '')
                                 + '<div class="hint">' + (d.tskCrons ? (d.tskCrons + ' cron') : '') + (d.tskTimers ? ((d.tskCrons ? ' &middot; ' : '') + d.tskTimers + ' timer') : '') + ((d.tskTotal && d.tskTotal > (d.tskTasks || 0)) ? (' &middot; ' + d.tskTotal + ' total') : '') + '</div>'))) + '</td>'
-                    + '<td style="font-size:11px">' + apps
-                    + (win ? '<div class="cellacts" style="margin-top:4px"><button class="rowbtn" data-dlact="wgdry" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.dry">Dry run</button>'
-                        + '<button class="rowbtn act" data-dlact="wgrun" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.run1">Update</button>'
-                        + '<button class="rowbtn" data-dlact="' + (d.excluded ? 'wgincl' : 'wgexcl') + '" data-id="' + esc(d.id) + '" data-help="' + (d.excluded ? 'wg.incl' : 'wg.excl') + '">' + (d.excluded ? 'Include' : 'Exclude'
-                        ) + '</button></div>' : '')
-                    + '</td>'
-                    + '<td style="font-size:11px">' + oss
-                    + '<div class="cellacts" style="margin-top:4px"><button class="rowbtn act" data-dlact="osupd" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.devupd">OS updates</button>'
-                    + (d.upgradable ? '<button class="rowbtn act" data-dlact="osupg" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.devupg">OS Upgrade</button>' : '')
-                    + '</div></td>'
-                    + '<td style="font-size:11px"><div class="cellacts">'
-                    + (win ? '<button class="rowbtn" data-dlact="wudiag" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.wud">Diagnose</button>'
-                        + '<button class="rowbtn act" data-dlact="wurepair" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.wur">Troubleshoot</button>' : '')
-                    + ((win || lin) ? '<button class="rowbtn" data-dlact="rbnotify" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.rbn">Notify user</button>'
-                        + '<button class="rowbtn warn" data-dlact="rbreboot" data-id="' + esc(d.id) + '" ' + dis + 'data-help="os.rbr">Reboot</button>' : '<span style="color:#888">n/a</span>')
-                    + '</div></td>'
-                    + '<td><button class="rowbtn" data-dlact="details" data-id="' + esc(d.id) + '" data-help="dl.details">Details</button></td>'
+                    + '<td style="font-size:11px">' + apps + '</td>'
+                    + '<td style="font-size:11px">' + oss + '</td>'
+                    + '<td><button class="rowbtn act" data-dlact="manage" data-id="' + esc(d.id) + '" data-help="dl.manage">Manage</button></td>'
                     + '</tr>';
             }
-            if (html === '') { html = '<tr><td colspan="14" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="13" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
-            // v5.8.2: the fleet aggregate the Local users page used to show lives in the two column headers now
-            // (over ALL devices, never only the filtered ones - it describes the store, not the current view).
+            var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
+            for (var h = 0; h < heads.length; h++) {
+                var k = heads[h].getAttribute('data-dlkey');
+                heads[h].classList.remove('sorted-asc', 'sorted-desc');
+                if (k === dlApp.sortKey) { heads[h].classList.add(dlApp.sortDir === 1 ? 'sorted-asc' : 'sorted-desc'); }
+            }
+            // the fleet totals in the column headers: a summary of the STORE, over all devices, never the filter
             var tu = 0, ta = 0, to = 0, lu = 0, te = 0, terr = 0, le = 0, ln = 0, nAd = 0, nIp = 0, nWl = 0;
             var lt = 0, lOwn = 0, lDis = 0, lCron = 0;
             for (var qi = 0; qi < dlApp.devices.length; qi++) {
@@ -298,50 +297,132 @@
             }
             var ut = $('dlUsersTotal'); if (ut) { ut.innerHTML = lu ? ('<span title="' + ta + ' of them administrator(s)">&Sigma; ' + tu + '</span>' + (to ? ' <b style="color:#a33">' + to + '</b>' : '')) : ''; }
             var et = $('dlEventsTotal'); if (et) { et.innerHTML = le ? ('<span title="' + le + ' device(s) with a stored collection">&Sigma; ' + te + '</span>' + (terr ? ' <b style="color:#a33">' + terr + '</b>' : '')) : ''; }
-            var tt = $('dlTskTotal'); if (tt) { tt.innerHTML = lt ? ('<span title="' + lOwn + ' own task(s), ' + lDis + ' disabled, ' + lCron + ' cron job(s) over ' + lt + ' device(s)">&Sigma; ' + lOwn + '</span>' + (lDis ? ' <b style="color:#8a6d3b">' + lDis + ' off</b>' : '')) : ''; }
             var nt = $('dlNetTotal'); if (nt) { nt.innerHTML = ln ? ('<span title="' + nAd + ' adapter(s), ' + nIp + ' address(es) over ' + ln + ' device(s)">&Sigma; ' + ln + '</span>' + (nWl ? ' <span class="hint">' + nWl + ' wlan</span>' : '')) : ''; }
-            var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
-            for (var h = 0; h < heads.length; h++) {
-                var k = heads[h].getAttribute('data-dlkey');
-                heads[h].classList.remove('sorted-asc', 'sorted-desc');
-                if (k === dlApp.sortKey) { heads[h].classList.add(dlApp.sortDir === 1 ? 'sorted-asc' : 'sorted-desc'); }
-            }
-            // an OPEN Details dialog is not part of the table any more (v5.8.2), so a re-render never touches it;
-            // only the modal's own refresh button re-reads the server.
+            var tt = $('dlTskTotal'); if (tt) { tt.innerHTML = lt ? ('<span title="' + lOwn + ' own task(s), ' + lDis + ' disabled, ' + lCron + ' cron job(s) over ' + lt + ' device(s)">&Sigma; ' + lOwn + '</span>' + (lDis ? ' <b style="color:#8a6d3b">' + lDis + ' off</b>' : '')) : ''; }
         }
 
-        // ---- the Details dialog (v5.8.2) ----
+        // ================= the Manage dialog: a tree, one branch at a time =================
 
-        /** @brief Show the dialog shell for one device (empty body) and fill it from the cache or the server. */
-        function dlOpenDetails(id) {
-            var d = dlApp.byId[id] || {};
+        /**
+         * @brief The tree definition. Order and grouping mirror what a device is made of, and every branch says
+         * whether it applies to THIS device - an option that does not apply is still listed, with the reason,
+         * because a missing entry reads like a bug while a explained one reads like a fact.
+         * @returns {Array<object>} groups with their items.
+         */
+        function dlTree() {
+            var isWin = function (r) { return (r.platform === 'windows') || (r.isWindows === true); };
+            var isLin = function (r) { return r.platform === 'linux'; };
+            var isWL = function (r) { return isWin(r) || isLin(r); };
+            var noOs = 'This device has no Windows or Linux operating system reported, so the plugin has no safe way to talk to it - it is never touched.';
+            return [
+                {
+                    key: 'device', label: 'This device', items: [
+                        { key: 'overview', label: 'Overview', help: 'br.overview' },
+                        { key: 'findings', label: 'Findings', help: 'br.findings' },
+                        { key: 'software', label: 'Installed programs', help: 'br.software' },
+                        { key: 'devlogs', label: 'Logs of this device', help: 'br.devlogs' }
+                    ]
+                },
+                {
+                    key: 'updates', label: 'Updates & restart', items: [
+                        { key: 'winget', label: 'Software updates', help: 'br.winget', ok: isWin, why: 'winget is the Windows package manager. On a Linux device the distribution package manager does this - see OS updates.' },
+                        { key: 'osupd', label: 'OS updates & upgrade', help: 'br.osupd', ok: isWL, why: noOs },
+                        { key: 'wurepair', label: 'Windows Update repair', help: 'br.wurepair', ok: isWin, why: 'The Windows Update troubleshooter repairs the Windows update stack; a Linux device uses its package manager (see OS updates).' },
+                        { key: 'restart', label: 'Restart & user notice', help: 'br.restart', ok: isWL, why: noOs },
+                        { key: 'reset', label: 'PC reset', help: 'br.reset', ok: isWin, why: 'A PC reset uses the built-in Windows systemreset tool - there is no equivalent the plugin drives on Linux.' }
+                    ]
+                },
+                {
+                    key: 'accounts', label: 'Accounts', items: [
+                        { key: 'users', label: 'Local users & profiles', help: 'br.users', ok: isWL, why: noOs }
+                    ]
+                },
+                {
+                    key: 'network', label: 'Network', items: [
+                        { key: 'netif', label: 'Interfaces, addresses & DNS', help: 'br.netif', ok: isWL, why: noOs },
+                        { key: 'netroutes', label: 'Routes', help: 'br.netroutes', ok: isWL, why: noOs },
+                        { key: 'netwlan', label: 'WLAN profiles', help: 'br.netwlan', ok: isWL, why: noOs }
+                    ]
+                },
+                {
+                    key: 'automation', label: 'Scheduled work', items: [
+                        { key: 'taskswin', label: 'Scheduled tasks', help: 'br.taskswin', ok: isWin, why: 'The Windows Task Scheduler does not exist on Linux - this device uses cron jobs and systemd timers instead.' },
+                        { key: 'cron', label: 'Cron jobs', help: 'br.cron', ok: isLin, why: 'cron is the Linux scheduler - a Windows device uses the Task Scheduler instead.' },
+                        { key: 'timers', label: 'systemd timers', help: 'br.timers', ok: isLin, why: 'systemd timers are a Linux facility; Windows schedules through the Task Scheduler.' }
+                    ]
+                },
+                {
+                    key: 'licenses', label: 'Licenses', items: [
+                        { key: 'license', label: 'License keys', help: 'br.license', ok: isWin, why: 'The license rules read the Windows registry, Windows files and WMI; there is no equivalent collection for Linux.' }
+                    ]
+                },
+                {
+                    key: 'diagnostics', label: 'Diagnostics', items: [
+                        { key: 'events', label: 'Logs & events', help: 'br.events', ok: isWL, why: noOs }
+                    ]
+                }
+            ];
+        }
+
+        /** @brief Open the dialog for one device: shell first, then the stored answers, then the first branch. */
+        function dlOpenManage(id) {
+            var d = dlApp.byId[id] || { id: id };
             dlApp.modalId = id;
+            dlApp.dlg = { id: id, row: d, d: null, lu: null, sy: null, net: null, tsk: null };
+            // keep the branch the admin was looking at when the same device is reopened in this page session
+            if (!dlApp.branch) { dlApp.branch = 'overview'; }
             $('invModalTitle').textContent = d.given || d.host || id;
-            $('invModalSub').innerHTML = esc(String(d.group || '')) + (d.os ? (' · ' + esc(d.os)) : '')
-                + (d.online ? ' · <b>online</b>' : ' · offline') + ' · from what this server has stored';
+            dlPaintHead();
             $('invModal').classList.add('open');
-            $('invModalBody').innerHTML = '<div class="hint">Loading the details of this device...</div>';
-            dlLoadDetails(id, false);
+            var body = $('invModalBody');
+            if (body) {
+                body.innerHTML = '<div class="mtwrap"><nav class="mtree" id="dlTree"></nav>'
+                    + '<div class="mcol"><div id="dlDlgMsg"></div><section class="mpane" id="dlPane">'
+                    + '<div class="hint">Loading what this server has stored about this device...</div></section></div></div>';
+            }
+            dlRenderTree();
+            dlLoadDlg(id, false);
         }
 
-        function dlCloseDetails() {
+        /** @brief The dialog sub-title: group, OS, online state and the age of the stored answers. */
+        function dlPaintHead() {
+            var m = $('invModalSub');
+            if (!m) { return; }
+            var d = (dlApp.dlg && dlApp.dlg.row) || {};
+            var bits = [];
+            if (d.group) { bits.push(esc(d.group)); }
+            if (d.os) { bits.push(esc(d.os)); }
+            bits.push(d.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
+            if (d.usersLast) { bits.push('accounts read ' + esc(fmtLocal(d.usersLast))); }
+            if (d.syTime) { bits.push('events ' + esc(fmtLocal(d.syTime))); }
+            m.innerHTML = bits.join(' · ');
+        }
+
+        function dlCloseManage() {
             dlApp.modalId = '';
+            dlApp.dlg = null;
             var m = $('invModal');
             if (m) { m.classList.remove('open'); }
         }
 
-        /** @brief The element a Details action may look for its inputs in - one card of the open dialog. */
+        /** @brief The element an action may look for its sibling inputs in - one card of the open branch. */
         function dlScopeOf(el) {
             if (!el || !el.closest) { return null; }
             return el.closest('.msec') || el.closest('td');
         }
 
-        /** @brief Fetch (or reuse the cached) details of one device into the dialog. force=true re-reads. */
-        function dlLoadDetails(id, force) {
-            if (!force && dlApp.details[id]) { dlShowDetails(id, dlApp.details[id]); return; }
-            var body = $('invModalBody');
-            if (body && dlApp.modalId === id) { body.innerHTML = '<div class="hint">Loading the details of this device...</div>'; }
-            // the three answers are STORED data (no device traffic), fetched in parallel and cached
+        /**
+         * @brief Fetch (or reuse) the five STORED answers behind the dialog in one go. No device is contacted,
+         * so switching branches is instant and a status poll cannot turn into a request loop (v5.4.1).
+         */
+        function dlLoadDlg(id, force) {
+            if (!force && dlApp.details[id]) {
+                dlApp.dlg = dlApp.details[id];
+                dlSelectBranch(dlApp.branch);
+                return;
+            }
+            var pane = $('dlPane');
+            if (pane && dlApp.modalId === id) { pane.innerHTML = '<div class="hint">Loading what this server has stored about this device...</div>'; }
             Promise.all([
                 post('dev_details', { nodeId: id }),
                 post('lu_get', { nodeId: id }).catch(function () { return {}; }),
@@ -350,55 +431,111 @@
                 post('tsk_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
-                if (d.error) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                var html = dlDetailsHtml(d, rr[1] || {}, rr[2] || {}, rr[3] || {}, rr[4] || {});
-                dlApp.details[id] = html;   // kept for the lifetime of the open page - details are stored data
-                if (dlApp.modalId === id) { dlShowDetails(id, html); }
-            }).catch(function (e) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
+                if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {} };
+                dlApp.details[id] = dlg;
+                if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
+            }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
         }
 
-        /** @brief Put rendered details into the dialog and set the sub line with the stored timestamps. */
-        function dlShowDetails(id, html) {
-            var body = $('invModalBody');
-            if (!body) { return; }
-            body.innerHTML = html;
-            var e = dlApp.byId[id] || {};
-            var sub = [];
-            if (e.usersLast) { sub.push('accounts read ' + esc(fmtLocal(e.usersLast))); }
-            if (e.syTime) { sub.push('events collected ' + esc(fmtLocal(e.syTime))); }
-            var m = $('invModalSub');
-            if (m && dlApp.modalId === id) {
-                m.innerHTML = esc(String(e.group || '')) + (e.os ? (' · ' + esc(e.os)) : '') + (e.online ? ' · <b>online</b>' : ' · offline')
-                    + (sub.length ? (' · ' + sub.join(' · ')) : '');
+        /** @brief Paint the tree: one group expanded at a time, every branch listed (n/a ones with a marker). */
+        function dlRenderTree() {
+            var host = $('dlTree');
+            if (!host) { return; }
+            var row = (dlApp.dlg && dlApp.dlg.row) || dlApp.byId[dlApp.modalId] || {};
+            var h = '';
+            dlTree().forEach(function (g) {
+                var open = (g.key === dlApp.group);
+                h += '<button class="mtree-group' + (open ? ' open' : '') + '" data-group="' + g.key + '" data-help="tree.group">'
+                    + '<span class="mtree-twisty">' + (open ? '&#9660;' : '&#9654;') + '</span> ' + esc(g.label) + '</button>';
+                if (!open) { return; }
+                g.items.forEach(function (it) {
+                    var applies = (typeof it.ok === 'function') ? !!it.ok(row) : true;
+                    h += '<button class="mtree-item' + (it.key === dlApp.branch ? ' active' : '') + (applies ? '' : ' na') + '"'
+                        + ' data-branch="' + it.key + '" data-help="' + it.help + '">' + esc(it.label)
+                        + (applies ? '' : ' <span class="mtree-na" title="' + esc(it.why || '') + '">n/a</span>') + '</button>';
+                });
+            });
+            host.innerHTML = h;
+        }
+
+        /** @brief Show exactly one branch (issue #18: one branch open at a time, maximum space for it). */
+        function dlSelectBranch(key) {
+            dlApp.branch = key;
+            var tree = dlTree(), group = null, item = null;
+            tree.forEach(function (g) { g.items.forEach(function (it) { if (it.key === key) { group = g; item = it; } }); });
+            if (group) { dlApp.group = group.key; }
+            dlRenderTree();
+            var pane = $('dlPane');
+            if (!pane) { return; }
+            if (!dlApp.dlg || !dlApp.dlg.d) { pane.innerHTML = '<div class="hint">Loading...</div>'; return; }
+            var row = dlApp.dlg.row || {};
+            var applies = (item && typeof item.ok === 'function') ? !!item.ok(row) : true;
+            if (!applies) {
+                pane.innerHTML = '<div class="msec wide"><h4>' + esc(item ? item.label : key) + '</h4>'
+                    + '<div class="mna"><b>Not available on this device.</b><div>' + esc((item && item.why) || '') + '</div>'
+                    + '<div class="hint" style="margin-top:6px">The branch is listed so you can see that it exists and why it does not apply here - nothing is hidden.</div></div></div>';
+                return;
+            }
+            pane.innerHTML = dlBranchHtml(key);
+        }
+
+        /** @brief The head bar of a branch card: title plus the common offline note. */
+        function dlCard(title, body, id) {
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
+            var off = row.online ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+            return '<div class="msec wide"><h4>' + title + '</h4>' + off + body + '</div>';
+        }
+
+        /** @brief A disabled-state suffix for the action buttons of one branch. */
+        function dlDis() {
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
+            return row.online ? '' : ' disabled';
+        }
+
+        /** @brief Route a branch key to its renderer. */
+        function dlBranchHtml(key) {
+            var dlg = dlApp.dlg || {};
+            var d = dlg.d || {};
+            var dev = d.device || (dlg.row || {});
+            var id = esc(dev.id || dlg.id || '');
+            switch (key) {
+                case 'overview': return dlBrOverview(d, dev);
+                case 'findings': return dlBrFindings(d);
+                case 'software': return dlBrSoftware(d);
+                case 'devlogs': return dlBrDevLogs(dev);
+                case 'winget': return dlBrWinget(d, dev, id);
+                case 'osupd': return dlBrOs(d, dev, id);
+                case 'wurepair': return dlBrWu(d, dev, id);
+                case 'restart': return dlBrRestart(d, dev, id);
+                case 'reset': return dlBrReset(d, dev, id);
+                case 'users': return dlBrUsers(dlg.lu, dev, id);
+                case 'netif': return netIfPane(dev, dlg.net || {});
+                case 'netroutes': return netRoutesPane(dev, dlg.net || {});
+                case 'netwlan': return netWlanPane(dev, dlg.net || {});
+                case 'taskswin': return tskWinPane(dev, dlg.tsk || {});
+                case 'cron': return tskCronPane(dev, dlg.tsk || {});
+                case 'timers': return tskTimersPane(dev, dlg.tsk || {});
+                case 'license': return dlBrLicense(d, dev, id);
+                case 'events': return dlBrEvents(dlg.sy, dev, id);
+                default: return '<div class="msec wide"><div class="hint">unknown branch</div></div>';
             }
         }
 
-        /**
-         * @brief The body of the Details dialog: one card per topic instead of one long strip of bold
-         *        headings inside a table row (v5.8.2). Content and buttons are unchanged - the same data that
-         *        dev_details, lu_get and sy_get return, only laid out in a grid that can be read.
-         */
-        function dlDetailsHtml(d, lu, sy, net, tsk) {
-            var card = function (title, body, wide) {
-                return '<div class="msec' + (wide ? ' wide' : '') + '"><h4>' + title + '</h4>' + body + '</div>';
-            };
+        // ---------- branch renderers ----------
+
+        function dlBrOverview(d, dev) {
+            var hw = d.hardware || {};
             var fact = function (label, value) {
                 return '<div class="f"><span>' + label + '</span>' + ((value === '' || value == null) ? '-' : value) + '</div>';
             };
-            var h = '<div class="mbar" style="margin:0 0 10px 0">'
-                + '<button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(d.device.id) + '" data-help="dl.refreshdet">Refresh details</button>'
-                + '<span class="hint">everything below is what this server has stored - only this button re-reads it, opening the dialog sends no command</span></div>'
-                + '<div class="mgrid">';
-
-            // ---- identity + hardware ----
-            var hw = d.hardware || {};
-            h += card('This device', '<div class="mfacts">'
-                + fact('Name', '<b>' + esc(d.device.given || d.device.host || '') + '</b>')
-                + fact('Host name', esc(d.device.host || ''))
-                + fact('Group', esc(d.device.group || ''))
-                + fact('Online', d.device.online ? '<b style="color:#1d7a3a">yes</b>' : '<span style="color:#a33">offline</span>')
-                + fact('Operating system', esc(d.device.os || '') + (d.device.windowsBuild ? ' <span class="hint">(build ' + esc(d.device.windowsBuild) + ')</span>' : ''))
-                + fact('OS support', esc(d.device.osSupport || 'unknown'))
+            var b = '<div class="mfacts">'
+                + fact('Name', '<b>' + esc(dev.given || dev.host || '') + '</b>')
+                + fact('Host name', esc(dev.host || ''))
+                + fact('Group', esc(dev.group || ''))
+                + fact('Online', dev.online ? '<b style="color:#1d7a3a">yes</b>' : '<span style="color:#a33">offline</span>')
+                + fact('Operating system', esc(dev.os || '') + (dev.windowsBuild ? ' <span class="hint">(build ' + esc(dev.windowsBuild) + ')</span>' : ''))
+                + fact('OS support', esc(dev.osSupport || 'unknown'))
                 + fact('Manufacturer', esc(hw.manufacturer || ''))
                 + fact('Model', esc(hw.model || ''))
                 + fact('Serial number', esc(hw.serial || ''))
@@ -408,51 +545,176 @@
                 + fact('Disks', (hw.storage && hw.storage.length) ? (hw.storage.length + ' device(s)') : '')
                 + fact('BIOS', (hw.bios && hw.bios.version) ? esc(hw.bios.version) : '')
                 + fact('IP address', (hw.network && hw.network.ip) ? esc(hw.network.ip) : '')
-                + '</div>', true);
+                + '</div>';
+            // the state at a glance: the same numbers the row shows, so the dialog answers "where does this
+            // device stand" without walking the branches
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
+            b += '<h4 style="margin-top:12px">State at a glance</h4><div class="mfacts">'
+                + fact('Findings', dlSevBadge(row.cve || 0, row.cveSev))
+                + fact('Licenses', (row.license == null) ? 'never collected' : (row.license + ' found' + ((row.licenseBad > 0) ? (', <b style="color:#a33">' + row.licenseBad + ' not activated</b>') : '')))
+                + fact('Local accounts', (row.users == null) ? 'never read' : (row.users + ' (' + (row.usersAdmin || 0) + ' admin' + ((row.usersOrphan > 0) ? (', <b style="color:#a33">' + row.usersOrphan + ' orphan profile(s)</b>') : '') + ')'))
+                + fact('Stored events', (row.events == null) ? 'never collected' : (row.events + ' (' + (row.eventsErr || 0) + ' error)'))
+                + fact('Network', (row.netAddresses == null) ? 'never read' : ((row.netIp || 'no address') + ', ' + (row.netAdapters || 0) + ' interface(s)'))
+                + fact('Scheduled tasks', (row.tskTasks == null) ? 'never read' : ((row.tskOwn || 0) + ' own, ' + (row.tskTotal || 0) + ' total'))
+                + '</div>'
+                + '<div class="mbar" style="margin-top:10px"><button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(dev.id || '') + '" data-help="dl.refreshdet">Refresh everything in this dialog</button>'
+                + '<span class="hint">read from what this server has stored - no command goes to the device</span></div>';
+            return dlCard('Overview', b);
+        }
 
-            // ---- findings and the blind spots next to them ----
+        function dlBrFindings(d) {
             var f = d.findings || [];
-            h += card('Findings (' + f.length + ')', (f.length === 0 ? '<div class="hint">none</div>'
-                : '<div class="mlist">' + f.map(function (x) {
+            var b = (f.length === 0 ? '<div class="hint">none - nothing stored for this device is known to be vulnerable.</div>'
+                : '<div class="mlist" style="max-height:none">' + f.map(function (x) {
                     return '<div style="font-size:11px"><span class="sev sev-' + esc(/^(CRITICAL|HIGH|MEDIUM|LOW|UNKNOWN)$/.test(x.severity) ? x.severity : 'UNKNOWN') + '">' + esc(x.severity) + '</span> '
                         + '<b>' + esc(x.id) + '</b> ' + esc(x.software) + ' ' + esc(x.version) + ' <span class="hint">' + esc(x.status) + '</span></div>';
                 }).join('') + '</div>')
-                + '<div class="hint" style="margin-top:4px">The same findings the reports and the CSV show for this device.</div>', true);
+                + '<div class="hint" style="margin-top:6px">The same findings the reports and the CSV show for this device. Ratings and false-positive flags are set per location under Vulnerabilities &gt; Assessment.</div>';
             var cov = d.coverage || [];
             if (cov.length) {
-                h += card('Not covered (' + cov.length + ')', '<div class="hint">Programs this plugin could not check - the blind spot of the coverage rate, not a clean result.</div>'
-                    + '<div class="mlist" style="font-size:11px">' + cov.map(function (x) { return '<div>' + esc(x.software) + ' <span class="hint">' + esc(x.status) + '</span></div>'; }).join('') + '</div>');
+                b += '<h4 style="margin-top:12px">Not covered (' + cov.length + ')</h4>'
+                    + '<div class="hint">Programs this plugin could not check - the blind spot of the coverage rate, not a clean result.</div>'
+                    + '<div class="mlist" style="font-size:11px;max-height:220px">' + cov.map(function (x) { return '<div>' + esc(x.software) + ' <span class="hint">' + esc(x.status) + '</span></div>'; }).join('') + '</div>';
             }
+            return dlCard('Findings (' + f.length + ')', b);
+        }
 
-            // ---- installed programs ----
+        function dlBrSoftware(d) {
             var sw = d.software || [];
-            h += card('Installed programs (' + sw.length + ')', '<div class="mlist" style="max-height:280px;column-count:2;column-gap:18px">'
-                + (sw.length ? sw.map(function (s) { return '<div style="break-inside:avoid">' + esc(s.name) + ' <span class="hint">' + esc(s.version) + (s.licenseType ? (' · ' + esc(s.licenseType)) : '') + '</span></div>'; }).join('') : '<span class="hint">nothing collected yet</span>') + '</div>', true);
+            var b = '<div class="mlist" style="max-height:none;column-count:2;column-gap:18px">'
+                + (sw.length ? sw.map(function (s) { return '<div style="break-inside:avoid">' + esc(s.name) + ' <span class="hint">' + esc(s.version) + (s.licenseType ? (' · ' + esc(s.licenseType)) : '') + '</span></div>'; }).join('') : '<span class="hint">nothing collected yet</span>') + '</div>'
+                + '<div class="hint" style="margin-top:6px">The fleet-wide view of one program (which devices have which version) is under Software &gt; Software list.</div>';
+            return dlCard('Installed programs (' + sw.length + ')', b);
+        }
 
-            // ---- the engines' history for this device: one card, five labelled blocks ----
-            var eng = '';
+        function dlBrWinget(d, dev, id) {
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
             var wg = d.winget || {};
-            eng += '<div style="margin:4px 0"><b class="hint">Last software update run</b>' + ((!wg.last && !wg.pending) ? '<div class="hint">never run</div>'
+            var b = '<div class="mbar">'
+                + '<button class="rowbtn" data-dlact="wgdry" data-id="' + id + '" data-help="wg.dry"' + dlDis() + '>Dry run</button>'
+                + '<button class="rowbtn act" data-dlact="wgrun" data-id="' + id + '" data-help="wg.run1"' + dlDis() + '>Update now</button>'
+                + '<button class="rowbtn" data-dlact="' + (row.excluded ? 'wgincl' : 'wgexcl') + '" data-id="' + id + '" data-help="' + (row.excluded ? 'wg.incl' : 'wg.excl') + '">' + (row.excluded ? 'Include in automatic batches' : 'Exclude from automatic batches') + '</button>'
+                + (row.excluded ? '<span class="badge badge-varies">excluded</span>' : '')
+                + '</div>';
+            b += (!wg.last && !wg.pending) ? '<div class="hint">never run on this device.</div>'
                 : (wg.pending ? '<div class="hint">running since ' + esc(fmtLocal(wg.pending.since)) + '</div>'
-                    : '<div class="hint">' + esc(fmtLocal(wg.last.time)) + (wg.last.dry ? ' (dry run)' : '') + (wg.last.error ? ' · ' + esc(wg.last.error) : '') + '</div>'
-                        + ((wg.rows || []).length ? '<div class="hint">Every package of that run with its outcome; a failed row shows the exit code (decimal and hex) and winget message.</div><div class="mlist" style="margin-top:2px">' + wg.rows.map(function (r) {
-                            return '<div>' + esc(r.name) + ' <code>' + esc(r.id) + '</code> ' + esc(r.from) + ' &rarr; ' + esc(r.to) + ' <b>' + esc(r.state) + '</b>'
-                                + (r.exit != null ? ' (exit ' + r.exit + ' / 0x' + wgHexExit(r.exit) + ')' : '') + (r.log ? ' <span class="hint">' + esc(r.log) + '</span>' : '') + '</div>';
-                        }).join('') + '</div>' : ''))) + '</div>';
+                    : '<div class="hint">last run ' + esc(fmtLocal(wg.last.time)) + (wg.last.dry ? ' (dry run)' : '') + (wg.last.error ? ' · ' + esc(wg.last.error) : '') + '</div>'
+                    + ((wg.rows || []).length ? '<div class="hint">Every package of that run with its outcome; a failed row shows the exit code (decimal and hex) and winget message.</div><div class="mlist" style="margin-top:4px">' + wg.rows.map(function (r) {
+                        return '<div>' + esc(r.name) + ' <code>' + esc(r.id) + '</code> ' + esc(r.from) + ' &rarr; ' + esc(r.to) + ' <b>' + esc(r.state) + '</b>'
+                            + (r.exit != null ? ' (exit ' + r.exit + ' / 0x' + wgHexExit(r.exit) + ')' : '') + (r.log ? ' <span class="hint">' + esc(r.log) + '</span>' : '') + '</div>';
+                    }).join('') + '</div>' : ''));
+            b += '<div class="hint" style="margin-top:6px">The automatic updater, its ignore list and the fleet-wide package view live under Software &gt; Software updates.</div>';
+            return dlCard('Software updates (winget)', b);
+        }
+
+        function dlBrOs(d, dev, id) {
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
             var osi = d.os || {};
-            // osLastText/osWuText/rbText return HTML and escape their own dynamic values - no extra esc() here
-            eng += '<div style="margin:6px 0"><b class="hint">Last OS run</b>' + ((!osi.last && !osi.pending) ? '<div class="hint">never run</div>'
+            var cur = dlApp.osCurrent || {};
+            var b = '<div class="mbar">'
+                + '<button class="rowbtn act" data-dlact="osupd" data-id="' + id + '" data-help="os.devupd"' + dlDis() + '>OS updates</button>'
+                + (row.upgradable ? '<button class="rowbtn act" data-dlact="osupg" data-id="' + id + '" data-help="os.devupg"' + dlDis() + '>OS Upgrade</button>' : '<span class="hint">no upgrade path for this device (release is current, unknown, or the distribution is not Ubuntu)</span>')
+                + '</div>';
+            b += '<div class="hint">Release state: <b>' + esc(row.osState || 'unknown') + '</b>' + (row.target ? (' &rarr; ' + esc(row.target)) : '') + (row.osNote ? (' &middot; ' + esc(row.osNote)) : '') + '</div>';
+            b += '<div class="hint">Upgrade reference: ' + esc(cur.windows11 ? ('Windows 11 ' + cur.windows11) : 'Windows 11 unknown') + ' &middot; ' + esc(cur.ubuntuLts ? ('Ubuntu ' + cur.ubuntuLts + ' LTS') : 'Ubuntu unknown') + '</div>';
+            // osLastText returns HTML and escapes its own dynamic values - no extra esc() here
+            b += '<div style="margin-top:6px"><b class="hint">Last OS run</b>' + ((!osi.last && !osi.pending) ? '<div class="hint">never run</div>'
                 : (osi.pending ? '<div class="hint">' + esc(osi.pending.kind || 'run') + ' in flight</div>'
                     : '<div class="hint">' + osLastText({ last: osi.last, pending: null }) + '</div>')) + '</div>';
-            eng += '<div style="margin:6px 0"><b class="hint">Windows Update troubleshooter</b>' + (d.wu ? osWuText({ wu: d.wu, wuPending: d.wuPending }) : '<div class="hint">never run</div>') + '</div>';
-            eng += '<div style="margin:6px 0"><b class="hint">Restart / user notice</b>' + (d.rb ? rbText({ rb: d.rb, rbPending: d.rbPending }) : '<div class="hint">never run</div>') + '</div>';
-            var rs = d.reset || {};
-            eng += '<div style="margin:6px 0"><b class="hint">PC reset</b>' + (!rs.hasProbe && !rs.last ? '<div class="hint">never checked</div>'
-                : '<div class="hint">' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? 'Keep my files ready' : '') + (rs.modes && rs.modes.clean ? ', Remove everything ready' : '')) : 'no fresh check')
-                + (rs.last ? ' · last reset: ' + esc(rs.last.state || '') + ' ' + esc(fmtLocal(rs.last.time || '')) : '') + '</div>') + '</div>';
-            h += card('Engine history', eng, true);
+            b += '<div class="hint" style="margin-top:6px">Fleet-wide OS runs (all non-excluded devices, or only the urgent ones) are under Devices &gt; Bulk operations.</div>';
+            return dlCard('Operating system updates & upgrade', b);
+        }
 
-            // ---- licenses: metadata only, never a collected key value ----
+        function dlBrWu(d, dev, id) {
+            var b = '<div class="mbar">'
+                + '<button class="rowbtn" data-dlact="wudiag" data-id="' + id + '" data-help="os.wud"' + dlDis() + '>Diagnose (read-only)</button>'
+                + '<button class="rowbtn act" data-dlact="wurepair" data-id="' + id + '" data-help="os.wur"' + dlDis() + '>Troubleshoot</button>'
+                + '</div>';
+            b += '<div style="margin-top:4px">' + (d.wu ? osWuText({ wu: d.wu, wuPending: d.wuPending }) : '<div class="hint">never run on this device.</div>') + '</div>';
+            b += '<div class="hint" style="margin-top:6px">The repair restarts the update services and resets the download cache and catroot2. It never reboots, never resets winsock or the proxy, and reports a pending reboot instead.</div>';
+            return dlCard('Windows Update repair', b);
+        }
+
+        function dlBrRestart(d, dev, id) {
+            var b = '<div class="mbar">'
+                + '<button class="rowbtn" data-dlact="rbnotify" data-id="' + id + '" data-help="os.rbn"' + dlDis() + '>Notify user</button>'
+                + '<button class="rowbtn warn" data-dlact="rbreboot" data-id="' + id + '" data-help="os.rbr"' + dlDis() + '>Reboot</button>'
+                + '</div>';
+            b += '<div style="margin-top:4px">' + (d.rb ? rbText({ rb: d.rb, rbPending: d.rbPending }) : '<div class="hint">never run on this device.</div>') + '</div>';
+            b += '<div class="hint" style="margin-top:6px">A reboot is one of only two actions that restart a machine (the other is the PC reset). It is never batched, never automatic, and asks for the device name to be typed.</div>';
+            return dlCard('Restart & user notice', b);
+        }
+
+        function dlBrReset(d, dev, id) {
+            var rs = d.reset || {};
+            var b = '';
+            if (!rs.hasProbe && !rs.last) {
+                b += '<div class="hint">never checked. A reset only becomes possible after a read-only <b>Check</b> passed' + (dlApp.drMinBuild ? (' (Windows build ' + esc(dlApp.drMinBuild) + ' or newer, recovery environment enabled, BitLocker state known)') : '') + '.</div>';
+            } else {
+                b += '<div><b class="hint">Check result</b>' + drCheckText({ hasProbe: rs.hasProbe, probe: rs.probe }) + '</div>';
+                b += '<div style="margin-top:4px"><b class="hint">Last reset</b>' + drLastText({ last: rs.last }) + '</div>';
+            }
+            b += '<div class="mbar" style="margin-top:8px">'
+                + '<button class="rowbtn" data-dlact="drprobe" data-id="' + id + '" data-help="dr.check"' + dlDis() + '>Check</button>'
+                + (rs.modes && rs.modes.keepfiles
+                    ? '<button class="rowbtn act" data-dlact="drkeep" data-id="' + id + '" data-help="dr.keep"' + dlDis() + '>Reset, keep my files</button>'
+                    : '<button class="rowbtn" data-help="dr.keep" disabled>Reset, keep my files</button>')
+                + (rs.modes && rs.modes.clean
+                    ? '<button class="rowbtn warn" data-dlact="drclean" data-id="' + id + '" data-help="dr.clean"' + dlDis() + '>Remove everything</button>'
+                    : '<button class="rowbtn" data-help="dr.clean" disabled title="needs a fresh passing Check">Remove everything</button>')
+                + '</div>';
+            b += '<div class="hint" style="margin-top:6px">This is one of the two features that RESTART the device (into Windows RE). It is strictly per device, needs the exact device name typed, and "Remove everything" is blocked while BitLocker protection is on until you confirm the recovery key. There is no batch and no schedule for it.</div>';
+            return dlCard('PC reset', b);
+        }
+
+        function dlBrUsers(lu, dev, id) {
+            var luD = (lu && lu.data) || null;
+            var luU = (luD && luD.users) || [];
+            var luP = (luD && luD.profiles) || [];
+            var b = '';
+            if (!luD) {
+                b = '<div class="hint">never read - no account data of this device is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="lulist" data-id="' + id + '" data-help="lu.list"' + dlDis() + '>Read accounts &amp; profiles now</button></div>';
+            } else {
+                b = '<div class="mbar" style="margin:0 0 4px 0"><span class="hint">read ' + esc(fmtLocal(luD.time || '')) + ' · ' + luU.length + ' account(s), ' + luP.length + ' profile(s)</span>'
+                    + '<button class="rowbtn" data-dlact="lulist" data-id="' + id + '" data-help="lu.list"' + dlDis() + '>Read again</button></div>';
+                b += '<div class="mlist" style="max-height:none">' + (luU.length ? luU.map(function (u) {
+                    return '<div style="padding:3px 0;border-bottom:1px solid #eef2f7"><b>' + esc(u.name) + '</b> '
+                        + (u.admin ? '<span class="badge badge-custom">admin</span>' : '')
+                        + (u.builtin ? '<span class="badge badge-builtin">built-in</span>' : '')
+                        + (u.enabled ? '' : '<span class="hint"> disabled</span>')
+                        + ' <span class="hint">' + (u.lastLogon ? 'last ' + esc(u.lastLogon) : 'never logged on') + (u.profilePath ? ' · ' + esc(u.profilePath) : '') + '</span>'
+                        + '<span class="mbar" style="margin:2px 0 0 0">'
+                        + '<button class="small" data-dlact="lusetpw" data-id="' + id + '" data-name="' + esc(u.name) + '" data-help="lu.onepw">password</button>'
+                        + (u.enabled
+                            ? '<button class="small" data-dlact="ludisable" data-id="' + id + '" data-name="' + esc(u.name) + '" data-help="lu.disable">disable</button>'
+                            : '<button class="small" data-dlact="luenable" data-id="' + id + '" data-name="' + esc(u.name) + '" data-help="lu.enable">enable</button>')
+                        + '<button class="small" data-dlact="lurename" data-id="' + id + '" data-name="' + esc(u.name) + '" data-help="lu.rename">rename</button>'
+                        + '<button class="small red" data-dlact="ludelete" data-id="' + id + '" data-name="' + esc(u.name) + '" data-help="lu.delete">delete</button>'
+                        + '</span></div>';
+                }).join('') : '<span class="hint">no accounts reported</span>') + '</div>';
+                b += '<div class="mbar" style="margin-top:8px"><span class="hint">add:</span><input class="dlu-addname" type="text" placeholder="account name" style="min-width:110px;">'
+                    + '<input class="dlu-addfull" type="text" placeholder="full name" style="min-width:110px;">'
+                    + '<input class="dlu-addpw" type="password" placeholder="password, optional" style="min-width:140px;" autocomplete="new-password">'
+                    + '<label class="dlselall"><input type="checkbox" class="dlu-addadmin"> admin</label>'
+                    + '<button class="small" data-dlact="luadd" data-id="' + id + '" data-help="lu.add">Add account</button></div>';
+                b += '<div class="mbar"><span class="hint">password:</span><input class="dlu-pwname" type="text" placeholder="account (filled by the button above)" style="min-width:150px;">'
+                    + '<input class="dlu-pw1" type="password" placeholder="new password" style="min-width:140px;" autocomplete="new-password">'
+                    + '<input class="dlu-pw2" type="password" placeholder="repeat" style="min-width:110px;" autocomplete="new-password">'
+                    + '<button class="small" data-dlact="lusetpwnow" data-id="' + id + '" data-help="lu.onepw">Set password</button></div>';
+                b += '<h4 style="margin-top:10px">Profiles on disk</h4><div class="mlist">' + (luP.length ? luP.map(function (p) {
+                    return '<div><label><input type="checkbox" class="dlupc" value="' + esc(p.sid) + '"' + (p.loaded ? ' disabled' : '') + '></label> '
+                        + (p.name ? esc(p.name) : '<span class="hint" title="no LOCAL account has this SID - on a domain member this is often a domain profile">no local account</span>')
+                        + ' <span class="hint">' + esc(p.path) + ' · ' + (p.dirMtime ? esc(p.dirMtime) : (p.last ? esc(p.last) : '?')) + '</span>'
+                        + (p.loaded ? '<b style="color:#a33"> in use</b>' : '') + '</div>';
+                }).join('') : '<span class="hint">no profiles reported</span>') + '</div>'
+                    + '<div class="mbar"><button class="small red" data-dlact="ludelprof" data-id="' + id + '" data-name="' + esc(dev.given || dev.host || '') + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
+                b += '<div class="hint" style="margin-top:6px">Setting one administrator password on SEVERAL devices at once is under Devices &gt; Bulk operations. The device itself refuses to disable, delete or rename its last enabled administrator, and never touches the built-in one except to set its password.</div>';
+            }
+            return dlCard('Local accounts &amp; profiles', b);
+        }
+
+        function dlBrLicense(d, dev, id) {
             var li = d.license || {};
             var msSum = li.msSummary || {};
             var msList = li.msLicenses || [];
@@ -470,82 +732,88 @@
                             + ((m.grace && m.grace !== '0') ? ' · grace ' + esc(m.grace) + ' min' : '') + '</span></div>';
                     }).join('') + '</div>';
             }
-            h += card('Licenses on this device', '<div class="hint">' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; License keys)')
+            var b = '<div class="mbar"><button class="rowbtn act purple" data-dlact="liccollect" data-id="' + id + '" data-help="lic.collect"' + dlDis() + '>Collect licenses on this device</button></div>'
+                + '<div class="hint">' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; License keys)')
                 + (li.time ? ' · last: ' + esc(fmtLocal(li.time)) + ', ' + (li.found || 0) + ' key(s) + ' + (li.ms || 0) + ' Microsoft license(s) stored on this server' : ' · never collected')
                 + ((msSum.total > 0) ? (' · ' + (msSum.licensed || 0) + ' activated' + ((msSum.notLicensed || 0) > 0 ? (', <b style="color:#a33">' + msSum.notLicensed + ' NOT activated</b>') : '') + ((msSum.unknown || 0) > 0 ? (', ' + msSum.unknown + ' without a readable state') : '')) : '')
                 + ' - the collected key VALUES are never shown here</div>'
                 + msHtml
-                + '<div class="mbar"><button class="small purple" data-dlact="liccollect" data-id="' + esc(d.device.id) + '" data-help="lic.collect"'
-                + (d.device.online ? '' : ' disabled') + '>Collect licenses on this device</button></div>', true);
+                + '<div class="hint" style="margin-top:6px">Which program is licensed under what (the curated <em>License Type</em>) is in the Software list; the rules and the fleet collection are under Software &gt; License keys.</div>';
+            return dlCard('Licenses on this device', b);
+        }
 
-            // ---- local accounts + profiles (issue #11; the page of its own is gone since v5.8.2) ----
-            var luD = (lu && lu.data) || null;
-            var luU = (luD && luD.users) || [];
-            var luP = (luD && luD.profiles) || [];
-            var luHtml = '';
-            if (!luD) {
-                luHtml = '<div class="hint">never read - no account data of this device is stored yet.</div>'
-                    + '<div class="mbar"><button class="rowbtn act" data-dlact="lulist" data-id="' + esc(d.device.id) + '" data-help="lu.list"' + (d.device.online ? '' : ' disabled') + '>Read accounts &amp; profiles now</button></div>';
-            } else {
-                luHtml = '<div class="hint">read ' + esc(fmtLocal(luD.time || '')) + ' · ' + luU.length + ' account(s), ' + luP.length + ' profile(s)</div>';
-                luHtml += '<div class="mlist" style="max-height:280px;margin-top:4px">' + (luU.length ? luU.map(function (u) {
-                    return '<div style="padding:3px 0;border-bottom:1px solid #eef2f7"><b>' + esc(u.name) + '</b> '
-                        + (u.admin ? '<span class="badge badge-custom">admin</span>' : '')
-                        + (u.builtin ? '<span class="badge badge-builtin">built-in</span>' : '')
-                        + (u.enabled ? '' : '<span class="hint"> disabled</span>')
-                        + ' <span class="hint">' + (u.lastLogon ? 'last ' + esc(u.lastLogon) : 'never logged on') + (u.profilePath ? ' · ' + esc(u.profilePath) : '') + '</span>'
-                        + '<span class="mbar" style="margin:2px 0 0 0">'
-                        + '<button class="small" data-dlact="lusetpw" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.onepw">password</button>'
-                        + (u.enabled
-                            ? '<button class="small" data-dlact="ludisable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.disable">disable</button>'
-                            : '<button class="small" data-dlact="luenable" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.enable">enable</button>')
-                        + '<button class="small" data-dlact="lurename" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.rename">rename</button>'
-                        + '<button class="small red" data-dlact="ludelete" data-id="' + esc(d.device.id) + '" data-name="' + esc(u.name) + '" data-help="lu.delete">delete</button>'
-                        + '</span></div>';
-                }).join('') : '<span class="hint">no accounts reported</span>') + '</div>';
-                luHtml += '<div class="mbar"><span class="hint">add:</span><input class="dlu-addname" type="text" placeholder="account name" style="min-width:110px;">'
-                    + '<input class="dlu-addfull" type="text" placeholder="full name" style="min-width:110px;">'
-                    + '<input class="dlu-addpw" type="password" placeholder="password, optional" style="min-width:140px;" autocomplete="new-password">'
-                    + '<label class="dlselall"><input type="checkbox" class="dlu-addadmin"> admin</label>'
-                    + '<button class="small" data-dlact="luadd" data-id="' + esc(d.device.id) + '" data-help="lu.add">Add account</button></div>';
-                luHtml += '<div class="mbar"><span class="hint">password:</span><input class="dlu-pwname" type="text" placeholder="account (filled by the button above)" style="min-width:150px;">'
-                    + '<input class="dlu-pw1" type="password" placeholder="new password" style="min-width:140px;" autocomplete="new-password">'
-                    + '<input class="dlu-pw2" type="password" placeholder="repeat" style="min-width:110px;" autocomplete="new-password">'
-                    + '<button class="small" data-dlact="lusetpwnow" data-id="' + esc(d.device.id) + '" data-help="lu.onepw">Set password</button></div>';
-                luHtml += '<div class="mlist" style="margin-top:6px">' + (luP.length ? luP.map(function (p) {
-                    return '<div><label><input type="checkbox" class="dlupc" value="' + esc(p.sid) + '"' + (p.loaded ? ' disabled' : '') + '></label> '
-                        + (p.name ? esc(p.name) : '<span class="hint" title="no LOCAL account has this SID - on a domain member this is often a domain profile">no local account</span>')
-                        + ' <span class="hint">' + esc(p.path) + ' · ' + (p.dirMtime ? esc(p.dirMtime) : (p.last ? esc(p.last) : '?')) + '</span>'
-                        + (p.loaded ? '<b style="color:#a33"> in use</b>' : '') + '</div>';
-                }).join('') : '<span class="hint">no profiles reported</span>') + '</div>'
-                    + '<div class="mbar"><button class="small red" data-dlact="ludelprof" data-id="' + esc(d.device.id) + '" data-name="' + esc(d.device.given || d.device.host) + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
-            }
-            h += card('Local accounts &amp; profiles', luHtml, true);
-
-            // ---- stored logs & events of this device (issue #14) ----
+        function dlBrEvents(sy, dev, id) {
             var syD = (sy && sy.data) || null;
             var syE = (syD && syD.events) || [];
-            dlApp.events[d.device.id] = syE;    // the filter box below re-renders from this, not from the server
+            dlApp.events[dev.id || id] = syE;    // the filter box re-renders from this, not from the server
             var syMax = (sy && sy.maxCustomFiles) || 12;
-            var syHtml = '';
+            var b = '';
             if (!syD) {
-                syHtml = '<div class="hint">never collected - no events of this device are stored yet.</div>'
-                    + '<div class="mbar"><button class="rowbtn act" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read logs &amp; events now</button></div>';
+                b = '<div class="hint">never collected - no events of this device are stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="sycollect" data-id="' + id + '" data-help="sy.collect"' + dlDis() + '>Read logs &amp; events now</button></div>';
             } else {
-                syHtml = '<div class="hint">collected ' + esc(fmtLocal(syD.time || '')) + ' · ' + syE.length + ' event(s)' + (syD.error ? ' · <span style="color:#a33">' + esc(syD.error) + '</span>' : '') + '</div>';
-                syHtml += '<div class="mbar"><input class="dlsy-q" type="text" placeholder="filter these events..." data-id="' + esc(d.device.id) + '" style="min-width:220px;">'
-                    + '<button class="small" data-dlact="sycollect" data-id="' + esc(d.device.id) + '" data-help="sy.collect"' + (d.device.online ? '' : ' disabled') + '>Read again</button></div>';
-                syHtml += '<div class="dlsy-list mlist" data-id="' + esc(d.device.id) + '" style="max-height:320px">' + syRenderEvents(syE, '') + '</div>';
-                syHtml += '<div class="mbar" style="margin-top:8px"><textarea class="dlupaths" rows="2" style="min-width:380px;font-family:monospace;font-size:11px;" placeholder="own log files, one absolute path per line (max ' + syMax + ')">' + esc(((sy.custom || []).join(String.fromCharCode(10)))) + '</textarea>'
-                    + '<button class="small" data-dlact="sysetpaths" data-id="' + esc(d.device.id) + '" data-help="sy.paths">Save file list</button></div>';
+                b = '<div class="mbar" style="margin:0 0 4px 0"><span class="hint">collected ' + esc(fmtLocal(syD.time || '')) + ' · ' + syE.length + ' event(s)' + (syD.error ? ' · <span style="color:#a33">' + esc(syD.error) + '</span>' : '') + '</span>'
+                    + '<button class="rowbtn" data-dlact="sycollect" data-id="' + id + '" data-help="sy.collect"' + dlDis() + '>Read again</button></div>';
+                b += '<div class="mbar"><input class="dlsy-q" type="text" placeholder="filter these events..." data-id="' + id + '" style="min-width:220px" data-help="sy.filterdev"></div>';
+                b += '<div class="dlsy-list mlist" data-id="' + id + '" style="max-height:none">' + syRenderEvents(syE, '') + '</div>';
+                b += '<h4 style="margin-top:10px">Own log files of this device</h4>'
+                    + '<div class="mbar"><textarea class="dlupaths" rows="3" style="min-width:420px;font-family:monospace;font-size:11px;" placeholder="one absolute path per line (max ' + syMax + ')">' + esc(((sy.custom || []).join(String.fromCharCode(10)))) + '</textarea>'
+                    + '<button class="small" data-dlact="sysetpaths" data-id="' + id + '" data-help="sy.paths">Save file list</button></div>';
+                b += '<div class="hint" style="margin-top:6px">Searching the stored events of ALL devices and finding the same event on several of them is under Devices &gt; Logs &amp; events.</div>';
             }
-            h += card('Logs &amp; events of this device', syHtml, true);
-            // v5.9.0 (issue #12): the three network cards - interfaces/addresses/DNS, routes, WLAN profiles.
-            h += netDetailsCards(d.device, net || {});
-            // v5.10.0 (issue #13): scheduled tasks / cron jobs / systemd timers of this device.
-            h += tskDetailsCards(d.device, tsk || {});
-            h += '</div>';
-            return h;
+            return dlCard('Logs &amp; events of this device', b);
+        }
+
+        /** @brief The plugin logs, filtered to this device: every line of these logs starts with the node id. */
+        var DL_DEVLOGS = [
+            { type: 'os', label: 'OS updates (os-update.log)' },
+            { type: 'winget', label: 'Software updates (winget-update.log)' },
+            { type: 'users', label: 'Local users (local-users.log)' },
+            { type: 'net', label: 'Network settings (network-settings.log)' },
+            { type: 'tasks', label: 'Scheduled tasks (scheduled-tasks.log)' },
+            { type: 'syslog', label: 'Logs & events collection (syslog-collection.log)' },
+            { type: 'license', label: 'License collection (license-collection.log)' },
+            { type: 'deploy', label: 'Software deploy (software-deploy.log)' },
+            { type: 'reset', label: 'PC reset (device-reset.log)' },
+            { type: 'wu', label: 'Windows Update repair (wu-troubleshoot.log)' },
+            { type: 'reboot', label: 'Restart & notice (device-reboot.log)' },
+            { type: 'asset', label: 'Asset push (asset-sync.log)' }
+        ];
+
+        function dlBrDevLogs(dev) {
+            var id = String(dev.id || '');
+            var opts = DL_DEVLOGS.map(function (l) { return '<option value="' + l.type + '">' + esc(l.label) + '</option>'; }).join('');
+            var b = '<div class="mbar"><select class="dl-logtype filter-select" data-help="dl.logtype">' + opts + '</select>'
+                + '<label class="dlselall" data-help="dl.logonly"><input type="checkbox" class="dl-logonly" checked> only the lines of this device</label>'
+                + '<button class="rowbtn" data-dlact="devlog" data-id="' + esc(id) + '" data-help="dl.logload">Show log</button>'
+                + '<span class="dl-loginfo hint"></span></div>'
+                + '<pre class="dl-logbox logbox" style="display:none;max-height:420px;overflow:auto;background:#0f1720;color:#cfe3f5;padding:8px;border-radius:6px;font-size:11px;white-space:pre-wrap;">(not loaded yet)</pre>'
+                + '<div class="hint" style="margin-top:6px">These are the plugin\'s own logs on the server. They record what ran and how it ended - never a password, a license key, an event text, a network address or a scheduled command.</div>';
+            return dlCard('Logs of this device', b);
+        }
+
+        /** @brief Load one plugin log into the branch, optionally filtered to the lines of this device. */
+        function dlLoadDevLog(id) {
+            var scope = $('dlPane');
+            if (!scope) { return; }
+            var sel = scope.querySelector('.dl-logtype');
+            var only = scope.querySelector('.dl-logonly');
+            var box = scope.querySelector('.dl-logbox');
+            var info = scope.querySelector('.dl-loginfo');
+            if (!sel || !box) { return; }
+            box.style.display = '';
+            box.textContent = 'loading...';
+            post('get_log', { type: sel.value }).then(function (data) {
+                if (data.error) { box.textContent = data.error; return; }
+                var lines = (data.lines || []).map(function (l) { return localizeLog([l])[0]; });
+                var keep = lines;
+                if (only && only.checked) {
+                    var tail = String(id).split('/').pop();
+                    keep = lines.filter(function (l) { return String(l).indexOf(id) >= 0 || String(l).indexOf(tail) >= 0; });
+                }
+                box.textContent = keep.length ? keep.join(String.fromCharCode(10)) : '(no line matches' + (only && only.checked ? ' this device' : '') + ')';
+                if (info) { info.textContent = keep.length + ' of ' + lines.length + ' line(s) · ' + (data.file || ''); }
+            }).catch(function (e) { box.textContent = 'Failed to load the log: ' + e.message; });
         }
 
         /** @brief Render stored syslog events as rows; q filters client-side over the stored set of ONE device. */
@@ -565,150 +833,40 @@
             return rows + (shown >= 200 ? '<div class="hint">first 200 matches - use the filter or the search on the Logs &amp; events page for the rest.</div>' : '');
         }
 
-        function dlCheckedOnline() {
-            var out = [];
-            var cbs = document.querySelectorAll('#dlDeviceBody input.dlc:checked');
-            for (var i = 0; i < cbs.length; i++) { if (cbs[i].getAttribute('data-online') === '1') { out.push(cbs[i].value); } }
-            return out;
-        }
-
-        function dlAfterRun(d) {
-            var ri = $('dlRunInfo');
-            if (d && d.busy) { if (ri) { ri.textContent = 'another batch is already running - try again when it finishes.'; } return; }
-            if (d && d.error) { showMsg('dlMsg', d.error, false); return; }
-            if (ri) { ri.textContent = 'started - the row states update while the run is in flight.'; }
-            dlPollIfBusy();
-        }
-
-        function dlRun(op) {
-            var ids = dlCheckedOnline();
-            if (ids.length === 0) { showMsg('dlMsg', 'Tick at least one ONLINE device first.', false); return; }
-            if (op === 'osupgrade' && !window.confirm('Upgrade the OS release on ' + ids.length + ' device(s)? They must reboot afterwards (the tool never reboots them).')) { return; }
-            if (op === 'appupdates') { post('wg_run', { nodeIds: ids.join(','), dry: 'false' }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'osupdate') { post('os_run', { mode: 'update', nodeIds: ids.join(',') }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'osupgrade') { post('os_run', { mode: 'upgrade', nodeIds: ids.join(',') }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'licenses') { Promise.all(ids.map(function (id) { return post('lic_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'users') { Promise.all(ids.map(function (id) { return post('lu_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'syslogs') { Promise.all(ids.map(function (id) { return post('sy_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'netlist') { Promise.all(ids.map(function (id) { return post('net_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'tsklist') { Promise.all(ids.map(function (id) { return post('tsk_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'setpw') {
-                // the password is typed into masked fields in the inline form, never into a prompt()
-                var f = $('dlSetPwForm');
-                f.style.display = (f.style.display === 'none') ? 'flex' : 'none';
-                if (f.style.display !== 'none') { $('dlPw1').focus(); }
-            }
-            else if (op === 'troubleshoot') { Promise.all(ids.map(function (id) { return post('wu_repair', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
-            else if (op === 'asset') {
-                // the only operation that sends data OFF this server -> explicit consent every time
-                if (!window.confirm('Push the inventory of ' + ids.length + ' selected device(s) to the external asset-management system? This leaves the server.')) { return; }
-                post('as_push', { nodeIds: ids.join(',') }).then(dlAfterRun).catch(function (e) { showMsg('dlMsg', e.message, false); });
-            }
-        }
-
         /** @brief One device on/off the winget exclusion list - atomic route, never the whole form. */
         function dlToggleExclude(id, want) {
             post('wg_toggle_exclude', { nodeId: id, excluded: want ? 'true' : 'false' }).then(function (d) {
-                if (d.error) { showMsg('dlMsg', d.error, false); return; }
+                if (d.error) { dlSay(d.error, false); return; }
                 var e = dlApp.byId[id]; if (e) { e.excluded = !!d.excluded; }
-                floatMsg((d.excluded ? 'Excluded ' : 'Included ') + (e ? (e.given || e.host) : id) + ' - saved, the batches honour it immediately.', true);
+                dlSay((d.excluded ? 'Excluded ' : 'Included ') + (e ? (e.given || e.host) : id) + ' - saved, the batches honour it immediately.', true);
                 renderDeviceList();
-            }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                if (dlApp.modalId === id) { dlSelectBranch(dlApp.branch); }
+            }).catch(function (ex) { dlSay(ex.message, false); });
         }
 
-        function dlRunClick() { dlRun(this.getAttribute('data-op')); }
-        function dlSelectAllClick() {
-            var cbs = document.querySelectorAll('#dlDeviceBody input.dlc');
-            var on = $('dlSelectAll').checked;
-            for (var i = 0; i < cbs.length; i++) { cbs[i].checked = on; }
-        }
 
-        function dlLoadOsLog() {
-            var pre = $('dlOsLog');
-            pre.style.display = '';
-            post('get_log', { type: 'os' }).then(function (data) {
-                if (data.error) { pre.textContent = data.error; return; }
-                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
-                $('dlOsLogInfo').textContent = data.note || ((data.lines || []).length + ' line(s) · ' + (data.file || ''));
-            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
-        }
-
-        /** @brief The scheduled-tasks log at the bottom of the device list (operations, never a command). */
-        function dlLoadTskLog() {
-            var pre = $('dlTskLog');
-            pre.style.display = '';
-            post('get_log', { type: 'tasks' }).then(function (data) {
-                if (data.error) { pre.textContent = data.error; return; }
-                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
-            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
-        }
-
-        /** @brief The network-settings log at the bottom of the device list (operation kinds and outcomes). */
-        function dlLoadNetLog() {
-            var pre = $('dlNetLog');
-            pre.style.display = '';
-            post('get_log', { type: 'net' }).then(function (data) {
-                if (data.error) { pre.textContent = data.error; return; }
-                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
-            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
-        }
-
-        /** @brief The local-users log, now at the bottom of the device list (the Local users page is gone). */
-        function dlLoadLuLog() {
-            var pre = $('dlLuLog');
-            pre.style.display = '';
-            post('get_log', { type: 'users' }).then(function (data) {
-                if (data.error) { pre.textContent = data.error; return; }
-                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
-            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
-        }
-
-        $('dlRefreshBtn').addEventListener('click', loadDeviceList);
-        $('dlSelectAll').addEventListener('click', dlSelectAllClick);
-        $('dlOsLogBtn').addEventListener('click', dlLoadOsLog);
-        $('dlLuLogBtn').addEventListener('click', dlLoadLuLog);
-        $('dlNetLogBtn').addEventListener('click', dlLoadNetLog);
-        $('dlTskLogBtn').addEventListener('click', dlLoadTskLog);
-        $('dlOsUpdAllBtn').addEventListener('click', osFleetUpdates);
-        $('dlOsUpgUrgentBtn').addEventListener('click', function () { osUpgradeFleet('urgent'); });
-        $('dlOsUpgAllBtn').addEventListener('click', function () { osUpgradeFleet('all'); });
-        $('dlFilter').addEventListener('input', function () { dlApp.filter = this.value || ''; renderDeviceList(); });
-        var dlRunBtns = document.querySelectorAll('.dlRun');
-        for (var dri = 0; dri < dlRunBtns.length; dri++) { dlRunBtns[dri].addEventListener('click', dlRunClick); }
-        $('dlPwCancel').addEventListener('click', function () { $('dlSetPwForm').style.display = 'none'; $('dlPw1').value = ''; $('dlPw2').value = ''; });
-        $('dlPwGo').addEventListener('click', function () {
-            var ids = dlCheckedOnline();
-            if (ids.length === 0) { showMsg('dlMsg', 'Tick at least one ONLINE device first.', false); return; }
-            var p1 = $('dlPw1').value, p2 = $('dlPw2').value;
-            if (p1 !== p2) { showMsg('dlMsg', 'The two password fields do not match.', false); return; }
-            if (p1.length < 8 || p1.length > 120) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
-            var tgt = $('dlPwTarget').value;
-            var nm = $('dlPwName').value.trim();
-            if (tgt === 'named' && !nm) { showMsg('dlMsg', 'Name the account whose password should be set.', false); return; }
-            if (!window.confirm('Set a new password for the ' + (tgt === 'builtin' ? 'BUILT-IN administrator' : 'account "' + nm + '"') + ' on ' + ids.length + ' ticked online device(s)?')) { return; }
-            post('lu_setpw', { nodeIds: ids.join(','), target: tgt, accountName: nm, password: p1, password2: p2 }).then(function (d) {
-                $('dlPw1').value = ''; $('dlPw2').value = ''; $('dlSetPwForm').style.display = 'none';
-                if (d.error) { showMsg('dlMsg', d.error, false); return; }
-                var sk = (d.skipped || []).map(function (s) { return String(s.id).split('/').pop() + ' (' + s.why + ')'; }).join(', ');
-                showMsg('dlMsg', 'Password change started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
-                dlAfterRun({ started: true });
-            }).catch(function (e) { showMsg('dlMsg', e.message, false); });
-        });
-        var dlHeads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
-        for (var dhi = 0; dhi < dlHeads.length; dhi++) {
-            dlHeads[dhi].addEventListener('click', function () {
-                var k = this.getAttribute('data-dlkey');
-                if (dlApp.sortKey === k) { dlApp.sortDir = -dlApp.sortDir; } else { dlApp.sortKey = k; dlApp.sortDir = 1; }
-                renderDeviceList();
-            });
-        }
-        /** @brief ONE delegated action handler for the table rows and the open Details dialog (v5.8.2). */
+        /** @brief ONE delegated action handler for the table rows and the open Manage dialog. */
         function dlActClick(e) {
             var b = e.target;
-            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-dlact'))) { b = b.parentNode; }
+            while (b && b !== this && !(b.getAttribute && (b.getAttribute('data-dlact') || b.getAttribute('data-branch') || b.getAttribute('data-group')))) { b = b.parentNode; }
             if (!b || b === this) { return; }
+            // tree navigation: a group opens (and closes the others), an item shows its branch
+            if (b.getAttribute('data-group')) {
+                var g = b.getAttribute('data-group');
+                dlApp.group = g;
+                var first = null;
+                dlTree().forEach(function (x) { if (x.key === g && x.items.length) { first = x.items[0].key; } });
+                dlRenderTree();
+                if (first) { dlSelectBranch(first); }
+                return;
+            }
+            if (b.getAttribute('data-branch')) { dlSelectBranch(b.getAttribute('data-branch')); return; }
+
             var act = b.getAttribute('data-dlact'), id = b.getAttribute('data-id');
-            if (act === 'wgdry') { wgRunOne(id, true); dlPollIfBusy(); }
+            if (act === 'manage') { dlOpenManage(id); }
+            else if (act === 'dlrefresh') { dlLoadDlg(id, true); }
+            else if (act === 'devlog') { dlLoadDevLog(id); }
+            else if (act === 'wgdry') { wgRunOne(id, true); dlPollIfBusy(); }
             else if (act === 'wgrun') { wgRunOne(id, false); dlPollIfBusy(); }
             else if (act === 'wgexcl') { dlToggleExclude(id, true); }
             else if (act === 'wgincl') { dlToggleExclude(id, false); }
@@ -719,51 +877,64 @@
             else if (act === 'rbnotify') { rbNotify(id); dlPollIfBusy(); }
             else if (act === 'rbreboot') { rbRestart(id); dlPollIfBusy(); }
             else if (act === 'liccollect') { licCollectOne(id); }
-            // ---- v5.8.1: local users & logs/events actions, per device, inside Details ----
+            else if (act === 'drprobe') { drProbe(id); }
+            else if (act === 'drkeep') { drReset(id, 'keepfiles'); }
+            else if (act === 'drclean') { drReset(id, 'clean'); }
+            // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Read-only collection dispatched - press the refresh button inside Details when the device answered.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); loadDeviceList(); }, 3000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only collection dispatched - press Refresh when the device answered.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, 3000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
+            else if (act.indexOf('net') === 0) { netAct(act, id, b); }
+            else if (act.indexOf('tsk') === 0) { tskAct(act, id, b); }
+            // ---- local account mutations (data-only ops, validated server-side) ----
             else if (act === 'lupwfill') {
                 var cell0 = dlScopeOf(b);
                 if (cell0) { var ni = cell0.querySelector('.dlu-pwname'); if (ni) { ni.value = b.getAttribute('data-name') || ''; } var p1 = cell0.querySelector('.dlu-pw1'); if (p1) { p1.focus(); } }
+            }
+            else if (act === 'lusetpw') {
+                var sc = dlScopeOf(b);
+                if (sc) {
+                    var nm0 = sc.querySelector('.dlu-pwname'); if (nm0) { nm0.value = b.getAttribute('data-name') || ''; }
+                    var pw1 = sc.querySelector('.dlu-pw1'); if (pw1) { pw1.focus(); }
+                }
             }
             else if (act === 'lusetpwnow') {
                 var cell1 = dlScopeOf(b);
                 var nm1 = cell1 ? (cell1.querySelector('.dlu-pwname') || {}).value : '';
                 var q1 = cell1 ? (cell1.querySelector('.dlu-pw1') || {}).value : '';
                 var q2 = cell1 ? (cell1.querySelector('.dlu-pw2') || {}).value : '';
-                if (!nm1 || !q1) { showMsg('dlMsg', 'Account name and password are required.', false); return; }
-                if (q1 !== q2) { showMsg('dlMsg', 'The two password fields do not match.', false); return; }
-                if (q1.length < 8 || q1.length > 120) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
+                if (!nm1 || !q1) { dlSay('Account name and password are required.', false); return; }
+                if (q1 !== q2) { dlSay('The two password fields do not match.', false); return; }
+                if (q1.length < 8 || q1.length > 120) { dlSay('The password must be 8 to 120 characters long.', false); return; }
                 if (!window.confirm('Set a new password for "' + nm1 + '" on this device?')) { return; }
                 post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'setpw', name: nm1 }]), password: q1, password2: q2 }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Password change dispatched.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Password change dispatched.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); }, 3000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
             else if (act === 'luenable' || act === 'ludisable' || act === 'ludelete') {
                 var nm2 = b.getAttribute('data-name') || '';
                 if (act === 'ludelete' && !window.confirm('Delete the local account "' + nm2 + '" on this device? The profile directory stays on disk. This cannot be undone.')) { return; }
                 post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: act.substring(2), name: nm2 }]), password: '', password2: '' }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Operation dispatched.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Operation dispatched.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); }, 3000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
             else if (act === 'lurename') {
                 var nm3 = b.getAttribute('data-name') || '';
                 var nn = window.prompt('New name for "' + nm3 + '" (the profile directory is NOT renamed or moved):', '');
                 if (nn == null || nn.trim() === '') { return; }
                 post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'rename', name: nm3, newName: nn.trim() }]), password: '', password2: '' }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Rename dispatched.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Rename dispatched.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); }, 3000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
             else if (act === 'luadd') {
                 var cell4 = dlScopeOf(b);
@@ -771,62 +942,69 @@
                 var af = cell4 ? (cell4.querySelector('.dlu-addfull') || {}).value : '';
                 var ap = cell4 ? (cell4.querySelector('.dlu-addpw') || {}).value : '';
                 var aa = cell4 ? (cell4.querySelector('.dlu-addadmin') || {}).checked : false;
-                if (!an) { showMsg('dlMsg', 'An account name is required.', false); return; }
-                if (ap !== '' && (ap.length < 8 || ap.length > 120)) { showMsg('dlMsg', 'The password must be 8 to 120 characters long.', false); return; }
+                if (!an) { dlSay('An account name is required.', false); return; }
+                if (ap !== '' && (ap.length < 8 || ap.length > 120)) { dlSay('The password must be 8 to 120 characters long.', false); return; }
                 post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'add', name: an.trim(), fullName: (af || '').trim(), admin: !!aa, enabled: true }]), password: ap, password2: ap }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Account creation dispatched' + (ap === '' ? ' (without a password the account is created disabled)' : '') + '.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); }, 3000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Account creation dispatched' + (ap === '' ? ' (without a password the account is created disabled)' : '') + '.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); }, 3000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
             else if (act === 'ludelprof') {
                 var cell5 = dlScopeOf(b);
                 var pcs = cell5 ? cell5.querySelectorAll('input.dlupc:checked') : [];
                 var sids = [];
                 for (var pi = 0; pi < pcs.length; pi++) { sids.push(pcs[pi].value); }
-                if (sids.length === 0) { showMsg('dlMsg', 'Tick at least one profile that is not in use.', false); return; }
+                if (sids.length === 0) { dlSay('Tick at least one profile that is not in use.', false); return; }
                 var devName = b.getAttribute('data-name') || '';
                 var typed = window.prompt('This PERMANENTLY deletes ' + sids.length + ' profile director(y/ies) and everything in them on "' + devName + '". Type the device name to confirm:', '');
-                if (typed == null || typed.trim().toLowerCase() !== String(devName).toLowerCase()) { showMsg('dlMsg', 'Confirmation does not match the device name - nothing was deleted.', false); return; }
+                if (typed == null || typed.trim().toLowerCase() !== String(devName).toLowerCase()) { dlSay('Confirmation does not match the device name - nothing was deleted.', false); return; }
                 post('lu_delprofiles', { nodeId: id, sids: sids.join(','), confirm: typed.trim() }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Deletion of ' + r.profiles + ' profile(s) dispatched.', true);
-                    setTimeout(function () { dlLoadDetails(id, true); }, 4000);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Deletion of ' + r.profiles + ' profile(s) dispatched.', true);
+                    setTimeout(function () { dlLoadDlg(id, true); }, 4000);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
             else if (act === 'sysetpaths') {
                 var cell6 = dlScopeOf(b);
                 var tv = cell6 ? (cell6.querySelector('.dlupaths') || {}).value : '';
                 post('sy_custom_save', { nodeId: id, paths: String(tv || '') }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Saved ' + r.paths.length + ' log file path(s) for this device - read on its next collection.', true);
-                }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Saved ' + r.paths.length + ' log file path(s) for this device - read on its next collection.', true);
+                }).catch(function (ex) { dlSay(ex.message, false); });
             }
-            else if (act.indexOf('net') === 0) { netAct(act, id, b); }
-            else if (act.indexOf('tsk') === 0) { tskAct(act, id, b); }
-            else if (act === 'dlrefresh') { dlLoadDetails(id, true); }
-            else if (act === 'details') { dlOpenDetails(id); }
+        }
+
+        // ---- bindings ----
+        $('dlRefreshBtn').addEventListener('click', loadDeviceList);
+        $('dlFilter').addEventListener('input', function () { dlApp.filter = this.value || ''; renderDeviceList(); });
+        var dlHeads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
+        for (var dhi = 0; dhi < dlHeads.length; dhi++) {
+            dlHeads[dhi].addEventListener('click', function () {
+                var k = this.getAttribute('data-dlkey');
+                if (dlApp.sortKey === k) { dlApp.sortDir = -dlApp.sortDir; } else { dlApp.sortKey = k; dlApp.sortDir = 1; }
+                renderDeviceList();
+            });
         }
         $('dlDeviceBody').addEventListener('click', dlActClick);
         $('invModalBody').addEventListener('click', dlActClick);
 
-        // v5.8.2: the dialog is closed by its button, by a click beside it and by Escape. It holds no state of
-        // its own - the rendered HTML stays in dlApp.details, so reopening one device is instant.
-        $('invModalClose').addEventListener('click', dlCloseDetails);
-        $('invModal').addEventListener('click', function (e) { if (e.target === this) { dlCloseDetails(); } });
+        // the dialog is closed by its button, by a click beside it, by Escape and by leaving the view; it
+        // holds no state of its own - the fetched answers stay cached, so reopening a device is instant
+        $('invModalClose').addEventListener('click', dlCloseManage);
+        $('invModal').addEventListener('click', function (e) { if (e.target === this) { dlCloseManage(); } });
         document.addEventListener('keydown', function (e) {
-            if ((e.key === 'Escape' || e.keyCode === 27) && dlApp.modalId) { dlCloseDetails(); }
+            if ((e.key === 'Escape' || e.keyCode === 27) && dlApp.modalId) { dlCloseManage(); }
         });
 
         // the event filter inside the dialog re-renders the STORED events of that one device - it sends no
-        // request and must not touch dlApp.details (the cache holds the unfiltered block).
+        // request and must not touch the cache (which holds the unfiltered branch)
         $('invModalBody').addEventListener('input', function (e) {
             var t = e.target;
             if (t && t.className && String(t.className).indexOf('tsk-q') >= 0) { tskFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (!t || !t.className || String(t.className).indexOf('dlsy-q') < 0) { return; }
             var did = t.getAttribute('data-id');
-            var box = this.querySelector('.dlsy-list[data-id="' + (window.CSS && CSS.escape ? CSS.escape(did) : did) + '"]');
-            if (!box) { box = this.querySelector('.dlsy-list'); }
+            var box = this.querySelector('.dlsy-list');
             if (!box) { return; }
             box.innerHTML = syRenderEvents(dlApp.events[did] || [], t.value || '');
         });

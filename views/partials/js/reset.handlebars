@@ -1,14 +1,41 @@
-        // ---------- device reset (v4.5.0, issue #4) ----------
+        // ---------- device reset (v4.5.0, issue #4; a branch of the Manage dialog since v6.0.0, issue #18) ----------
+        //
+        // The PC reset has no register of its own any more: it is ONE device at a time by design (never batched,
+        // never scheduled), so it lives in the device's Manage dialog like every other per-device action. What
+        // stays here are the ACTIONS and the text formatters, so there is exactly one definition of what a check
+        // and a reset ask and do - the dialog branch calls these functions and never re-implements them.
+        //
+        // This is one of the two features that RESTART a machine (into Windows RE), which is why it is gated
+        // harder than anything else: a read-only Check must pass first, the exact device name has to be typed,
+        // and "Remove everything" is blocked while BitLocker protection is on until the recovery key is
+        // confirmed. The server re-checks all three.
 
         var drApp = { status: null };
         var drPollTimer = null;
 
+        /** @brief The label of one device, from the reset status or from the device list merge. */
         function drDevLabel(id) {
             var ds = (drApp.status && drApp.status.devices) || [];
             for (var i = 0; i < ds.length; i++) { if (ds[i].id === id) { return ds[i].given || ds[i].host || id; } }
-            return id;
+            var d = (typeof dlApp !== 'undefined' && dlApp.byId) ? dlApp.byId[id] : null;
+            return (d && (d.given || d.host)) || id;
         }
 
+        /**
+         * @brief The BitLocker state of one device: from the reset status when the page loaded it, otherwise
+         * from the stored probe the Manage dialog already has. 'unknown' blocks a clean reset (fail-safe).
+         */
+        function drBitlockerOf(id) {
+            var ds = (drApp.status && drApp.status.devices) || [];
+            for (var i = 0; i < ds.length; i++) {
+                if (ds[i].id === id && ds[i].probe && ds[i].probe.state === 'ok') { return ds[i].probe.bitlocker; }
+            }
+            var dlg = (typeof dlApp !== 'undefined') ? dlApp.dlg : null;
+            if (dlg && dlg.id === id && dlg.d && dlg.d.reset && dlg.d.reset.probe) { return dlg.d.reset.probe.bitlocker; }
+            return 'unknown';
+        }
+
+        /** @brief The facts of a stored check, as one compact line (used by the dialog branch). */
         function drCheckText(d) {
             var p = d.probe;
             if (!d.hasProbe || !p || p.state !== 'ok') { return p && p.state ? ('<span style="color:#a33">' + esc(p.state) + '</span>') : '<span style="color:#888">not checked yet</span>'; }
@@ -24,6 +51,7 @@
             return h;
         }
 
+        /** @brief The last reset of one device, as one compact line (used by the dialog branch). */
         function drLastText(d) {
             var l = d.last;
             if (!l || l.kind === 'probe' || (!l.state && !l.error)) { return '<span style="color:#888">-</span>'; }
@@ -31,68 +59,39 @@
             return '<div style="font-size:11px"><span style="color:' + col + '">' + esc(l.state) + ' (' + esc(l.mode || '') + ')</span><br>' + esc(fmtLocal(l.time)) + '</div>' + (l.note ? '<div style="font-size:10px;color:#666">' + esc(String(l.note).substring(0, 120)) + '</div>' : '');
         }
 
-        function renderDrDevices() {
-            var s = drApp.status || { devices: [] };
-            var html = '';
-            for (var i = 0; i < s.devices.length; i++) {
-                var d = s.devices[i];
-                html += '<tr>';
-                html += '<td>' + esc(d.given || d.host || d.id) + '</td><td>' + esc(d.group) + '</td>';
-                html += '<td style="font-size:11px">' + esc(d.os) + '</td>';
-                html += '<td>' + (d.online ? '<span style="color:#1d7a3a">yes</span>' : '<span style="color:#a33">no</span>') + '</td>';
-                html += '<td>' + drCheckText(d) + '</td>';
-                html += '<td>' + drLastText(d) + '</td>';
-                html += '<td style="white-space:nowrap">';
-                if (d.pending) {
-                    html += '<span class="hint">' + esc(d.pending.kind === 'reset' ? 'reset dispatched' : 'checking') + '…</span>';
-                } else {
-                    html += '<button class="small" data-dract="probe" data-drid="' + esc(d.id) + '" data-help="dr.check">Check</button> ';
-                    if (d.modes.keepfiles) { html += '<button class="small purple" data-dract="keep" data-drid="' + esc(d.id) + '" data-help="dr.keep">Keep my files</button>'; }
-                    if (d.modes.clean) { html += ' <button class="small red" data-dract="clean" data-drid="' + esc(d.id) + '" data-help="dr.clean">Remove everything</button>'; }
-                    else if (!d.hasProbe) { html += ' <span class="hint">reset needs a fresh Check</span>'; }
-                }
-                html += '</td></tr>';
-            }
-            if (html === '') { html = '<tr><td colspan="7" style="color:#888">No Windows devices reported an OS yet.</td></tr>'; }
-            $('drDevBody').innerHTML = html;
-            var nm = document.getElementById('drMinBuild'); if (nm && s.minBuild) { nm.textContent = s.minBuild; }
-            var run = (s.pending && s.pending.length) ? (s.pending.length + ' device(s) have a reset or check in flight.') : '';
-            $('drRunState').textContent = run;
-        }
-
-        function loadDrLog() {
-            post('get_log', { type: 'reset' }).then(function (data) {
-                if (data.error) { $('drLog').textContent = data.error; return; }
-                $('drLog').textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : '(empty)';
-                $('drLogInfo').textContent = data.note || ((data.lines || []).length + ' lines · ' + (data.file || ''));
-            }).catch(function (ex) { $('drLog').textContent = 'Failed: ' + ex.message; });
-        }
-
+        /**
+         * @brief Re-read the stored check/reset states. The register that showed them is gone, so this only
+         * keeps drApp.status fresh (for drDevLabel/drBitlockerOf) and refreshes the open dialog and the list.
+         */
         function loadDrStatus() {
             post('dr_status', {}).then(function (s) {
-                if (s.error) { showMsg('drMsg', s.error, false); return; }
-                drApp.status = s; renderDrDevices(); loadDrLog();
+                if (s.error) { return; }
+                drApp.status = s;
+                if (typeof dlApp !== 'undefined' && dlApp.modalId) { dlLoadDlg(dlApp.modalId, true); }
                 if (drPollTimer != null) { clearTimeout(drPollTimer); drPollTimer = null; }
-                if (s.pending && s.pending.length && currentSub === 'reset') { drPollTimer = setTimeout(loadDrStatus, 5000); }
-            }).catch(function (ex) { showMsg('drMsg', 'Failed to load reset state: ' + ex.message, false); });
+                if (s.pending && s.pending.length && currentSub === 'devicelist') { drPollTimer = setTimeout(loadDrStatus, 5000); }
+            }).catch(function () { });
         }
 
+        /** @brief POST dr_probe: the read-only check that every reset is gated on. */
         function drProbe(id) {
             post('dr_probe', { nodeId: id }).then(function (d) {
-                if (d.error) { showMsg('drMsg', d.error, false); return; }
-                floatMsg('Check started on ' + drDevLabel(id) + ' - the result appears in the table.', true);
+                if (d.error) { dlSay(d.error, false); return; }
+                dlSay('Check started on ' + drDevLabel(id) + ' - the result appears in this branch.', true);
                 setTimeout(loadDrStatus, 2500);
-            }).catch(function (ex) { showMsg('drMsg', 'Check failed: ' + ex.message, false); });
+            }).catch(function (ex) { dlSay('Check failed: ' + ex.message, false); });
         }
 
+        /**
+         * @brief POST dr_reset: the one rebooting action of this engine. Two confirmations for a clean reset
+         * (BitLocker recovery key, then the wipe itself) and always the typed device name - the server
+         * re-checks the name, the fresh probe and the BitLocker acknowledgement.
+         */
         function drReset(id, mode) {
             var label = drDevLabel(id);
-            var needAck = (mode === 'clean');
             var ack = '';
             if (mode === 'clean') {
-                var d = null, ds = (drApp.status && drApp.status.devices) || [];
-                for (var i = 0; i < ds.length; i++) { if (ds[i].id === id) { d = ds[i]; } }
-                var bl = d && d.probe && d.probe.state === 'ok' ? d.probe.bitlocker : 'unknown';
+                var bl = drBitlockerOf(id);
                 if (bl !== 'off') {
                     if (!window.confirm('BitLocker protection is ' + bl + ' on ' + label + '. A "Remove everything" reset usually makes the recovery key necessary on the next boot.\n\nDo you have the BitLocker recovery key of this device available?')) { return; }
                     ack = 'true';
@@ -104,21 +103,8 @@
             var typed = window.prompt('Type the device name exactly to confirm the reset:\n\n' + label);
             if (typed == null) { return; }
             post('dr_reset', { nodeId: id, mode: mode, confirm: typed, bitlockerAck: ack }).then(function (d) {
-                if (d.error) { showMsg('drMsg', d.error, false); return; }
-                floatMsg('Reset (' + mode + ') started - ' + label + ' is restarting into Windows RE.', true);
+                if (d.error) { dlSay(d.error, false); return; }
+                dlSay('Reset (' + mode + ') started - ' + label + ' is restarting into Windows RE.', true);
                 setTimeout(loadDrStatus, 2500);
-            }).catch(function (ex) { showMsg('drMsg', 'Reset failed: ' + ex.message, false); });
+            }).catch(function (ex) { dlSay('Reset failed: ' + ex.message, false); });
         }
-
-        $('drRefreshBtn').addEventListener('click', loadDrStatus);
-        $('refreshDrLogBtn').addEventListener('click', loadDrLog);
-        $('drDevBody').addEventListener('click', function (e) {
-            var b = e.target;
-            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-dract'))) { b = b.parentNode; }
-            if (!b || b === this) { return; }
-            var act = b.getAttribute('data-dract'), id = b.getAttribute('data-drid');
-            if (act === 'probe') { drProbe(id); }
-            else if (act === 'keep') { drReset(id, 'keepfiles'); }
-            else if (act === 'clean') { drReset(id, 'clean'); }
-        });
-

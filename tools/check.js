@@ -33,6 +33,66 @@ let failed = 0;
  * composed of partials can still be syntax-checked here WITHOUT a handlebars dependency - check.js must
  * run anywhere. An unresolvable reference is left as-is; the partial inventory guard below reports it.
  */
+/**
+ * @brief Replace every comment and string literal with a placeholder of the same shape, so that words
+ * inside texts cannot be mistaken for code. Escapes are honoured; regex literals are left alone (they
+ * never contain a comment opener or an unbalanced quote in this codebase, and a false positive there
+ * would show up as a reported name, not as a missed one).
+ * @param {string} src - JavaScript source.
+ * @returns {string} the source with literals and comments removed.
+ */
+function stripLiterals(src) {
+    var out = [], i = 0, n = src.length;
+    // the last significant character decides whether a "/" starts a regex or is a division
+    var last = '';
+    var regexAllowed = function (prev) {
+        if (prev === '') { return true; }
+        return '([{,;:=!&|?+-*%~^<>'.indexOf(prev) >= 0;
+    };
+    while (i < n) {
+        var c = src.charAt(i), d = src.charAt(i + 1);
+        // comments
+        if (c === '/' && d === '/') { while (i < n && src.charAt(i) !== String.fromCharCode(10)) { i++; } continue; }
+        if (c === '/' && d === '*') { i += 2; while (i < n && !(src.charAt(i) === '*' && src.charAt(i + 1) === '/')) { i++; } i += 2; continue; }
+        // string and template literals
+        if (c === '\x22' || c === "'" || c === '`') {
+            var q = c; i++;
+            while (i < n) { if (src.charAt(i) === '\\') { i += 2; continue; } if (src.charAt(i) === q) { i++; break; } i++; }
+            out.push('S'); last = 'S';
+            continue;
+        }
+        // regex literal: only where an expression can start (otherwise it is a division)
+        if (c === '/' && regexAllowed(last === 'S' ? ')' : last)) {
+            i++;
+            var inClass = false;
+            while (i < n) {
+                var rc = src.charAt(i);
+                if (rc === '\\') { i += 2; continue; }
+                if (rc === '[') { inClass = true; }
+                else if (rc === ']') { inClass = false; }
+                else if (rc === '/' && !inClass) { i++; break; }
+                else if (rc === String.fromCharCode(10)) { break; }   // not a regex after all
+                i++;
+            }
+            while (i < n && /[gimsuy]/.test(src.charAt(i))) { i++; }
+            out.push('R'); last = 'R';
+            continue;
+        }
+        out.push(c);
+        if (!/\s/.test(c)) { last = c; }
+        i++;
+    }
+    return out.join('');
+}
+
+// The identifiers a browser provides (plus the few the panel script legitimately expects to exist).
+const PANEL_GLOBALS = ('window document location navigator console localStorage sessionStorage history ' +
+    'JSON Math String Number Boolean Array Object Date RegExp Error Promise Symbol Map Set WeakMap ' +
+    'parseInt parseFloat isNaN encodeURIComponent decodeURIComponent escape unescape ' +
+    'setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame ' +
+    'alert confirm prompt fetch XMLHttpRequest FileReader Uint8Array Uint16Array ArrayBuffer Blob ' +
+    'atob btoa CSS Intl Function Handlebars require module exports process Buffer').split(/\s+/);
+
 function inlinePartials(text, depth) {
     if (depth > 6) { return text; }
     return text.replace(/\{\{\s*>\s*([A-Za-z0-9_.\-/]+)[^}]*\}\}/g, function (_m, name) {
@@ -121,6 +181,39 @@ for (const vf of fs.readdirSync(viewsDir).filter(function (f) { return f.endsWit
         const tmp = workdir.tmpFile('invscanner-inline-check-' + Date.now() + '-' + bi + '.js');
         fs.writeFileSync(tmp, composed, 'utf8');
         jsCheck(tmp, label + ' syntax (partials inlined)');
+        // v6.0.0 (issue #18): every function the composed script CALLS must be defined in it (or be a
+        // browser global). A rename that moves a function into another partial leaves the old caller
+        // behind, and that only fails when an admin clicks the button - a syntax check cannot see it.
+        if (blocks.length && vf === 'assessment.handlebars') {
+            const code = stripLiterals(composed);
+            const defined = new Set(PANEL_GLOBALS);
+            const pats = [
+                /function\s+([A-Za-z_$][\w$]*)\s*\(/g,
+                /(?:var|let|const)\s+([A-Za-z_$][\w$]*)/g,
+                /([A-Za-z_$][\w$]*)\s*=\s*function/g,
+                /catch\s*\(\s*([A-Za-z_$][\w$]*)/g
+            ];
+            pats.forEach(function (re) { var m2; while ((m2 = re.exec(code)) !== null) { defined.add(m2[1]); } });
+            // formal parameters shadow nothing we can track cheaply, but they are never called bare either;
+            // collecting them keeps a callback parameter that is invoked (fn(x)) from being reported
+            var reP = /function\s*[\w$]*\s*\(([^)]*)\)/g, mP;
+            while ((mP = reP.exec(code)) !== null) {
+                mP[1].split(',').forEach(function (pn) {
+                    var t = pn.trim();
+                    if (/^[A-Za-z_$][\w$]*$/.test(t)) { defined.add(t); }
+                });
+            }
+            const called = new Map();
+            var reC = /(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g, mC;
+            while ((mC = reC.exec(code)) !== null) {
+                const nm = mC[2];
+                if (/^(if|for|while|switch|catch|function|return|typeof|instanceof|new|delete|void|do|else|try|finally|in|of|case)$/.test(nm)) { continue; }
+                called.set(nm, (called.get(nm) || 0) + 1);
+            }
+            const unknown = [...called.keys()].filter(function (k) { return !defined.has(k); }).sort();
+            report(label + ': every called function is defined in the panel script or is a browser global (' + called.size + ' call sites)',
+                unknown.length === 0, unknown.slice(0, 12).join(', '));
+        }
         try { fs.unlinkSync(tmp); } catch (e) { }
     });
 }

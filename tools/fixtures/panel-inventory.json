@@ -43,6 +43,19 @@
   "asToken",
   "asTokenHint",
   "asUsername",
+  "bkDry",
+  "bkMsg",
+  "bkOsRef",
+  "bkPane",
+  "bkPw1",
+  "bkPw2",
+  "bkPwName",
+  "bkPwTarget",
+  "bkRunInfo",
+  "bkScope",
+  "bkSelInfo",
+  "bkTargetBody",
+  "bkTree",
   "cpeFilter",
   "cpeLicenseType",
   "cpeMsg",
@@ -52,46 +65,22 @@
   "cpeTableSourceInfo",
   "cpeVendor",
   "dlDeviceBody",
+  "dlDlgMsg",
   "dlEventsTotal",
   "dlFilter",
-  "dlLuLog",
-  "dlLuLogBtn",
   "dlMsg",
-  "dlNetLog",
-  "dlNetLogBtn",
   "dlNetTotal",
-  "dlOsLog",
-  "dlOsLogBtn",
-  "dlOsLogInfo",
   "dlOsRefInfo",
-  "dlOsRunState",
-  "dlOsUpdAllBtn",
-  "dlOsUpgAllBtn",
-  "dlOsUpgUrgentBtn",
-  "dlPw1",
-  "dlPw2",
-  "dlPwCancel",
-  "dlPwGo",
-  "dlPwName",
-  "dlPwTarget",
+  "dlPane",
   "dlRefreshBtn",
   "dlRunInfo",
-  "dlSelectAll",
-  "dlSetPwForm",
-  "dlTskLog",
-  "dlTskLogBtn",
+  "dlTree",
   "dlTskTotal",
   "dlUsersTotal",
-  "drDevBody",
-  "drLog",
-  "drLogInfo",
-  "drMinBuild",
-  "drMsg",
-  "drRefreshBtn",
-  "drRunState",
   "filterSeverity",
   "filterStatus",
   "filterText",
+  "globalMsgs",
   "groupTableBody",
   "helpBox",
   "helpText",
@@ -127,7 +116,6 @@
   "osLifecycleInfo",
   "osMsg",
   "pageTitle",
-  "refreshDrLogBtn",
   "refreshLicLogBtn",
   "refreshNvdLogBtn",
   "refreshSwLogBtn",
@@ -219,12 +207,12 @@
   "syText",
   "tab-assessment",
   "tab-asset",
+  "tab-bulk",
   "tab-cpe",
   "tab-deploy",
   "tab-devicelist",
   "tab-license",
   "tab-nvd",
-  "tab-reset",
   "tab-settings",
   "tab-swlist",
   "tab-syslog",
@@ -365,8 +353,16 @@
    "len": 479
   },
   {
-   "head": "One row per device, built from the data already stored on this server - opening ",
-   "len": 909
+   "head": "One row per device with everything this server already knows - opening this page",
+   "len": 708
+  },
+  {
+   "head": "Everything this plugin can run on several devices at once , as a tree - one opti",
+   "len": 720
+  },
+  {
+   "head": "Choose an option on the left.",
+   "len": 29
   },
   {
    "head": "This page is the FLEET part: a search over the error/warning events this server ",
@@ -437,16 +433,16 @@
    "len": 240
   },
   {
-   "head": "This is one of the two features that restart a device (the other is Reboot in th",
-   "len": 1195
+   "head": "' + esc(fmtLocal(t.created)) + ' by ' + esc(t.createdBy || '?') + (t.sourceType ",
+   "len": 125
   },
   {
    "head": "' + devs.length + ' device(s)",
    "len": 29
   },
   {
-   "head": "' + esc(fmtLocal(t.created)) + ' by ' + esc(t.createdBy || '?') + (t.sourceType ",
-   "len": 125
+   "head": "' + esc(String(d.osNote).substring(0, 70)) + '",
+   "len": 46
   },
   {
    "head": "' + (d.netAdapters || 0) + ' adp &middot; ' + (d.netRoutes || 0) + ' rte' + (d.n",
@@ -457,32 +453,56 @@
    "len": 230
   },
   {
-   "head": "Loading the details of this device...",
-   "len": 37
+   "head": "Loading what this server has stored about this device...",
+   "len": 56
   },
   {
-   "head": "Loading the details of this device...",
-   "len": 37
+   "head": "Loading what this server has stored about this device...",
+   "len": 56
   },
   {
-   "head": "The same findings the reports and the CSV show for this device.",
-   "len": 63
+   "head": "The branch is listed so you can see that it exists and why it does not apply her",
+   "len": 102
+  },
+  {
+   "head": "none - nothing stored for this device is known to be vulnerable.",
+   "len": 64
+  },
+  {
+   "head": "The same findings the reports and the CSV show for this device. Ratings and fals",
+   "len": 156
   },
   {
    "head": "Programs this plugin could not check - the blind spot of the coverage rate, not ",
    "len": 95
   },
   {
+   "head": "The fleet-wide view of one program (which devices have which version) is under S",
+   "len": 107
+  },
+  {
    "head": "running since ' + esc(fmtLocal(wg.pending.since)) + '",
    "len": 53
   },
   {
-   "head": "' + esc(fmtLocal(wg.last.time)) + (wg.last.dry ? ' (dry run)' : '') + (wg.last.e",
-   "len": 123
+   "head": "last run ' + esc(fmtLocal(wg.last.time)) + (wg.last.dry ? ' (dry run)' : '') + (",
+   "len": 132
   },
   {
    "head": "Every package of that run with its outcome; a failed row shows the exit code (de",
    "len": 114
+  },
+  {
+   "head": "The automatic updater, its ignore list and the fleet-wide package view live unde",
+   "len": 113
+  },
+  {
+   "head": "Release state: ' + esc(row.osState || 'unknown') + ' ' + (row.target ? (' &rarr;",
+   "len": 166
+  },
+  {
+   "head": "Upgrade reference: ' + esc(cur.windows11 ? ('Windows 11 ' + cur.windows11) : 'Wi",
+   "len": 196
   },
   {
    "head": "' + esc(osi.pending.kind || 'run') + ' in flight",
@@ -493,32 +513,72 @@
    "len": 53
   },
   {
-   "head": "' + (rs.hasProbe ? ('check passed: ' + (rs.modes && rs.modes.keepfiles ? 'Keep m",
-   "len": 297
+   "head": "Fleet-wide OS runs (all non-excluded devices, or only the urgent ones) are under",
+   "len": 110
   },
   {
-   "head": "' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; Licen",
-   "len": 571
+   "head": "The repair restarts the update services and resets the download cache and catroo",
+   "len": 174
+  },
+  {
+   "head": "A reboot is one of only two actions that restart a machine (the other is the PC ",
+   "len": 167
+  },
+  {
+   "head": "never checked. A reset only becomes possible after a read-only Check passed' + (",
+   "len": 222
+  },
+  {
+   "head": "This is one of the two features that RESTART the device (into Windows RE). It is",
+   "len": 282
   },
   {
    "head": "never read - no account data of this device is stored yet.",
    "len": 58
   },
   {
-   "head": "read ' + esc(fmtLocal(luD.time || '')) + ' · ' + luU.length + ' account(s), ' + ",
-   "len": 105
+   "head": "Setting one administrator password on SEVERAL devices at once is under Devices &",
+   "len": 250
+  },
+  {
+   "head": "' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; Licen",
+   "len": 571
+  },
+  {
+   "head": "Which program is licensed under what (the curated License Type ) is in the Softw",
+   "len": 162
   },
   {
    "head": "never collected - no events of this device are stored yet.",
    "len": 58
   },
   {
-   "head": "collected ' + esc(fmtLocal(syD.time || '')) + ' · ' + syE.length + ' event(s)' +",
-   "len": 132
+   "head": "Searching the stored events of ALL devices and finding the same event on several",
+   "len": 129
+  },
+  {
+   "head": "These are the plugin\\'s own logs on the server. They record what ran and how it ",
+   "len": 177
   },
   {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
    "len": 92
+  },
+  {
+   "head": "Explicitly selected devices run even when they are on the winget exclusion list;",
+   "len": 174
+  },
+  {
+   "head": "One password for the chosen administrator account on every selected ONLINE devic",
+   "len": 295
+  },
+  {
+   "head": "Reads the error and warning events of the last 14 days plus each device\\'s own l",
+   "len": 177
+  },
+  {
+   "head": "This is the only action that lets data LEAVE the server, and it works from what ",
+   "len": 226
   },
   {
    "head": "never read - nothing about this device\\'s network configuration is stored yet.",
@@ -529,8 +589,8 @@
    "len": 130
   },
   {
-   "head": "nothing stored yet - read the network settings first.",
-   "len": 53
+   "head": "nothing stored yet - read the network settings first (branch Interfaces, address",
+   "len": 93
   },
   {
    "head": "no route stored for this device.",
@@ -541,8 +601,8 @@
    "len": 121
   },
   {
-   "head": "nothing stored yet - read the network settings first.",
-   "len": 53
+   "head": "nothing stored yet - read the network settings first (branch Interfaces, address",
+   "len": 93
   },
   {
    "head": "no stored WLAN profile was reported (no wireless adapter, or none configured).",
@@ -557,8 +617,8 @@
    "len": 72
   },
   {
-   "head": "this device reported no Task Scheduler entries - it is a Linux device, see the c",
-   "len": 95
+   "head": "this device reported no Task Scheduler entries.",
+   "len": 47
   },
   {
    "head": "' + (k.action ? esc(k.action) : esc(k.kind || 'no program action')) + (k.args ? ",
@@ -569,20 +629,24 @@
    "len": 434
   },
   {
-   "head": "nothing stored yet - read the scheduled tasks first.",
-   "len": 52
+   "head": "nothing stored yet - read the scheduled tasks first (branch Scheduled tasks ).",
+   "len": 78
   },
   {
    "head": "no cron job was reported (no /etc/cron.d entry, no user crontab, no /etc/crontab",
    "len": 87
   },
   {
-   "head": "' + crons.length + ' cron job(s), ' + editable + ' of them in ' + esc('/etc/cron",
-   "len": 240
-  },
-  {
    "head": "A job is written as ONE file in /etc/cron.d (root:root, 0644), disabled by renam",
    "len": 319
+  },
+  {
+   "head": "nothing stored yet - read the scheduled tasks first (branch Scheduled tasks ).",
+   "len": 78
+  },
+  {
+   "head": "no systemd timer was reported (no systemd, or no timer unit on this device).",
+   "len": 76
   },
   {
    "head": "Listed for completeness - a timer is a unit file, so this plugin neither creates",
@@ -621,8 +685,8 @@
   "action=report"
  ],
  "panels": [
+  "devices/bulk",
   "devices/devicelist",
-  "devices/reset",
   "devices/syslog",
   "settings/asset",
   "settings/general",

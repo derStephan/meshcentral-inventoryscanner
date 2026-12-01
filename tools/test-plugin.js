@@ -1629,7 +1629,11 @@ steps.push(function (next) {
                 !(fs.existsSync(inst.wingetLogPath) && fs.readFileSync(inst.wingetLogPath, 'utf8').indexOf('restarting') >= 0));
             // v5.3.0: the panel is composed of handlebars partials, and the installer unpacks views/ LAST -
             // an unresolved partial is a render error, so the tree must not be declared ready without them.
-            var partFile = path.join(pd, 'views', 'partials', 'panels', 'reset.handlebars');
+            // v6.0.0: the panel partial is picked from whatever exists - a hardcoded name made this step crash
+            // with ENOENT when the PC reset panel was retired (the guard must not depend on one panel).
+            var partDir = path.join(pd, 'views', 'partials', 'panels');
+            var partName = fs.readdirSync(partDir).filter(function (f) { return /\.handlebars$/.test(f); }).sort()[0];
+            var partFile = path.join(partDir, partName);
             var partBackup = fs.readFileSync(partFile, 'utf8');
             check('restart: a complete tree INCLUDING every partial is ready', inst.upgradeTreeReady('0.0.2') === true);
             fs.writeFileSync(partFile, '');

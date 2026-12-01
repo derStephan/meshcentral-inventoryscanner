@@ -38,6 +38,10 @@ tools/                         self-contained verification for agents (no MeshCe
                                every static help key in the HELP registry - both the markup's data-help="k" and the navigation tree's help: 'k', which renderSubnav turns into data-help at runtime (v5.8.1, widened v5.8.2)
   test-plugin.js               behavioral tests against the real plugin module with mocked MeshCentral
   test-views.js                compiles+renders all three views with Handlebars (needs `npm ci`)
+  test-panel.js                EXECUTES the composed panel script in Node's vm against a minimal DOM stub
+                               (v6.0.0): proves the panel survives loading, renders every branch of the Manage
+                               dialog for a Windows AND a Linux device, explains the branches that do not apply,
+                               and drives the shared picker in both modes. No dependencies, no network, no files
   coverage-benchmark.js        read-only mapping audit against the top NVD products by CVE count (run server-side with --nvd <datapath>/nvd)
   gen-license-meta.js          evidence tool for the curated `licenseType` field of cpe-table.json (v5.6.0): reads the
                                winget community manifests (microsoft/winget-pkgs, MIT) through the LOCAL winget client
@@ -195,17 +199,20 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
    the plugin's server folder; optional command-line arguments; offline devices are QUEUED and install on reconnect;
     every delivery is SHA-256 verified on the device before it runs; results per device (state + exit code) plus
     toast/event-log feedback. Nothing ever installs on its own - a task exists only because an admin created it.
- 7. **Windows PC reset** (Devices > PC reset, v4.5.0, issue #4): reset ONE chosen Windows device with the built-in
+ 7. **Windows PC reset** (v4.5.0, issue #4; a branch of the device's Manage dialog since v6.0.0, before that a
+    register of its own): reset ONE chosen Windows device with the built-in
     `systemreset` tool, "Keep my files" or "Remove everything". One of the two features that reboot a device (a reset
     runs in Windows RE, not inside the booted OS), so it is strictly manual and per-device: a read-only Check must
     pass, the exact device name has to be typed to confirm, and "Remove everything" is blocked while BitLocker
     protection is on until the recovery key is confirmed. Never scheduled, never a fleet action.
- 8. **Windows Update troubleshooter** (Devices > Device list, v4.6.0, issue #3; an "OS Updates tab" until v5.4.0): per-Windows-device *Diagnose*
+ 8. **Windows Update troubleshooter** (v4.6.0, issue #3; a Manage-dialog branch since v6.0.0, its fleet run under
+    Devices > Bulk operations, an "OS Updates tab" until v5.4.0): per-Windows-device *Diagnose*
     (read-only: WU services, whether a reboot is pending and when Windows will restart, download-cache size,
     last `WindowsUpdateClient` errors) and *Troubleshoot* (the repairs the built-in troubleshooter applies -
     restart the update services, reset `SoftwareDistribution\Download` + `catroot2`, re-assert start types).
     Runs as SYSTEM through the agent; **it never reboots** and reports any pending reboot instead.
-9. **Force restart + user notice** (Devices > Device list, v4.7.0, issue #6; an "OS Updates tab" until v5.4.0): per-Windows/Linux *Notify user*
+9. **Force restart + user notice** (v4.7.0, issue #6; a Manage-dialog branch since v6.0.0, an "OS Updates tab"
+    until v5.4.0): per-Windows/Linux *Notify user*
    (send a message to the logged-on user via `msg`/`wall`, no reboot) and *Restart* (reboot after a grace,
    messaging the user through the OS shutdown banner) - for before/after an upgrade. The second explicit
    reboot path: per-device, manual, device name typed, never automatic, never a batch or schedule.
@@ -226,20 +233,29 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     asset per device, created then patched). OFF by default, https only, no automatic push unless an interval is
     set, credentials managed in Settings and never displayed or logged again. It is the plugin's ONE deliberate
     off-server exit and is documented as such in SECURITY.md.
-13. **Local network configuration per device** (Devices > Device list, v5.9.0, issue #12): read a device's
+13. **Local network configuration per device** (three branches of the Manage dialog since v6.0.0, its read-only
+     fleet run under Bulk operations; v5.9.0, issue #12): read a device's
     interfaces, addresses, DNS servers, routes and stored WLAN profiles - and change them: the DNS servers of one
     interface, a static address or back to DHCP, a static route added or deleted, a WLAN profile added, connected
     or deleted. Reading can be batched over the ticked devices; changing is ALWAYS one device per run, needs the
     device name typed plus a risk acknowledgement for anything that can drop the connection, and is refused a
     second time by the device itself when the interface in question carries the default route. No schedule, no
     fleet mutation, no reboot.
-14. **Scheduled tasks and cron jobs per device** (Devices > Device list, v5.10.0, issue #13): list what a device
+14. **Scheduled tasks and cron jobs per device** (three branches of the Manage dialog since v6.0.0, its read-only
+     fleet run under Bulk operations; v5.10.0, issue #13): list what a device
     runs on a schedule - Windows Task Scheduler with state, trigger, run-as, last/next run and result code, Linux
     `/etc/cron.d`, `/etc/crontab`, the user crontabs and the systemd timers - and create, change, enable, disable,
     run or delete an entry. The one feature that stores a caller-supplied COMMAND, so: operating-system tasks under
     `\Microsoft\` are never mutated (refused server-side and on the device), create/change/delete/run need the
     device name typed, no password is ever handled (SYSTEM or an S4U logon), the command is never logged, and on
     Linux only `/etc/cron.d` is written. No schedule, no sweep, no automation of its own.
+ 15. **One workplace per device, one for the fleet** (v6.0.0, issue #18): the device list is information with a
+    single *Manage* button per row; the button opens a near page-filling dialog whose tree (7 groups, 18
+    branches, one open at a time) holds every setting, action and log of that device - including the ones that
+    used to have a register of their own. Everything that acts on several devices lives in
+    Devices > Bulk operations, as a tree in the same order, with the location/device picker shared with
+    Software > Deployment. Options that do not apply to a device stay visible with their reason; devices an
+    option cannot use are left out of its bulk selection.
 
 ## Verified API facts (do not guess)
 
@@ -520,12 +536,62 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 
 ## Panel behavior (views/assessment.handlebars inline JS)
 
-- **View composition (v5.3.0):** the panel is no longer one 3,240-line file. `views/assessment.handlebars` is a
-  ~173-line SHELL (head/CSS, the two-layer nav, the container, `#invFloat`, the hover help box `#helpBox` - the floating
-  location panel of v5.3.0 was removed in v5.4.0 - and the
-  `(function () { … })();` brackets) that includes 11 panel partials and 20 JS partials (19 at v5.3.0, `js/help` was added in v5.4.0). The JS fragments are
-  included **inside** the IIFE, so there is still exactly ONE closure and every helper (`$`, `esc`, `post`,
-  `showMsg`, `selectSub`, …) resolves exactly as before - no namespace object, no global leak, no reordering.
+**Structure since v6.0.0 (issue #18) - read this before changing any panel.** Three surfaces, one rule each:
+
+1. **Devices > Device list is INFORMATION.** One row per device with the stored facts (findings, licenses,
+   accounts, events, network, tasks, update state, OS state) and exactly ONE button: *Manage*. No checkboxes,
+   no per-row action buttons, no bulk bar, no logs at the bottom of the page. The columns are sortable, the
+   filter is client-side, and four column headers carry a fleet total (`dlUsersTotal`, `dlEventsTotal`,
+   `dlNetTotal`, `dlTskTotal`) summed over ALL devices - never over the filtered view.
+2. **The Manage dialog is the per-device workplace.** `dlOpenManage(id)` opens `#invModal` and renders a TREE
+   (`dlTree()`: 7 groups, 18 branches) on the left and ONE branch pane on the right - "one branch open at a
+   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The five stored
+   answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`) are fetched in ONE `Promise.all`
+   and cached in `dlApp.details[id]`, so switching branches is instant and a status poll cannot refetch.
+   A branch that does not apply to the device is STILL LISTED (marked `n/a`) and its pane explains why -
+   hiding it would read like a bug. Branch renderers live with their engine: `netIfPane`/`netRoutesPane`/
+   `netWlanPane` (js/netsettings), `tskWinPane`/`tskCronPane`/`tskTimersPane` (js/tasksched), the rest in
+   js/devicelist (`dlBrOverview`, `dlBrFindings`, `dlBrSoftware`, `dlBrWinget`, `dlBrOs`, `dlBrWu`,
+   `dlBrRestart`, `dlBrReset`, `dlBrUsers`, `dlBrLicense`, `dlBrEvents`, `dlBrDevLogs`).
+   The *Logs of this device* branch tails ALL twelve plugin logs (`DL_DEVLOGS`) and filters them to the lines
+   of this device client-side - every log line starts with the node id.
+3. **Devices > Bulk operations is the fleet workplace.** `bkTree()` lists every option that can run on several
+   devices, in the SAME group order as the dialog tree, one option open at a time. Each pane shows the
+   explanation, the option-specific controls and the shared location/device picker, then one Run button.
+   A device the option cannot use is OMITTED from its picker (`omit: true`), which is the difference to the
+   Deployment tab (`omit: false`: shown, disabled, with the reason). The fleet-wide OS runs
+   (`osFleetUpdates`, `osUpgradeFleet`) live in the OS branches of this register.
+
+**The picker exists once:** `js/devpicker.handlebars` (`dpLoad`/`dpRender`/`dpSelection`/`dpUpdateInfo`/
+`dpBind`/`dpInvalidate`, plus the select-all row) is used by Software > Deployment AND by Bulk operations.
+It reads `sw_devices` + `get_locations` once (coalesced) and returns `{nodeIds, onlineIds, meshIds, extra,
+offline, summary}` - ticked locations are EXPANDED into device ids, because most routes take node ids only.
+Do not write a second device selection anywhere.
+
+**Actions were not re-implemented by the restructure.** The dialog branches call the same functions that own
+them: `wgRunOne`, `osDeviceUpdate`/`osDeviceUpgrade`, `wuDiag`/`wuDeviceRepair`, `rbNotify`/`rbRestart`,
+`drProbe`/`drReset`, `licCollectOne`, plus the engine handlers `netAct`/`tskAct` and the local-users
+operations inside `dlActClick`. `dlActClick` is bound to BOTH `#dlDeviceBody` and `#invModalBody`, and a
+button that needs sibling inputs finds them inside its own card via `dlScopeOf` (`.msec`, fallback `td`).
+Messages: `dlSay()` writes into the dialog when one is open and always toasts; `showMsg()` repeats into the
+toast while a dialog is open, because a page-level strip would be behind the overlay. `#dlMsg`/`#osMsg` live
+in the shell (`#globalMsgs`) so an action started in one register can report into an element that exists.
+
+**Two guards in `tools/check.js` / `tools/test-views.js` protect this structure** (both were added because the
+restructure needed them): check.js fails when the composed panel script CALLS a function that is not defined
+anywhere in it (a rename across partials leaves a caller behind, and nothing else notices), and test-views
+fails when an element the script binds a listener to does not exist in the rendered page (one missing id and
+the whole panel dies at load). test-views additionally names all 45 per-device actions and all 11 bulk
+operations and demands every one of them is still reachable.
+
+- **View composition (v5.3.0, counts and shell content updated in v6.0.0):** the panel is no longer one
+  3,240-line file. `views/assessment.handlebars` is a ~200-line SHELL: head/CSS (including the tree layout
+  `.mtwrap`/`.mtree`/`.mpane` and the dialog `.modal*` rules), the two-layer nav, the container, the global
+  message strip `#globalMsgs` (`#dlMsg`, `#osMsg`), the Manage dialog shell `#invModal`, the toast `#invFloat`,
+  the hover help box `#helpBox`, and the `(function () { … })();` brackets. It includes 12 panel partials
+  and 25 JS partials. The JS fragments are included **inside** the IIFE, so there is still exactly ONE closure
+  and every helper (`$`, `esc`, `post`, `showMsg`, `selectSub`, …) resolves exactly as before - no
+  namespace object, no global leak, no reordering.
   Rules for editing: a JS fragment must contain **complete declarations only** (never an unbalanced brace - the
   brackets belong to the shell), each fragment keeps its `// ---------- area ----------` banner, and no fragment
   may contain a literal `{{` (Handlebars would eat it) except `{{shortName}}`; `tools/check.js` syntax-checks
@@ -588,15 +654,16 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   `#<main>/<sub>`: the anchors hold the real hash and are NOT prevented, so the `hashchange` event is the single
   driver (`applyHash`) - a copied link restores the view and the browser back button walks through the visited
   views. An unknown or missing hash lands on `vulns/assessment` (the default since v4.9.0).
-    Devices -> Device list (`loadDeviceList`) - since v5.8.2 THE device selection of the whole plugin and the only
-      per-device surface of the local-users and logs/events engines: its merge reads `os_status`, `wg_status`,
-      `dr_status`, `lic_status`, `sw_fleet`, `lu_status` and `sy_status`, its *Details* dialog does the per-device
-      work of every engine, and the page bottom carries the OS update log and the local-users log;
+    Devices -> Device list (`loadDeviceList`: the information table + one *Manage* button per device, which opens
+      the tree dialog; its merge reads `os_status`, `wg_status`, `dr_status`, `lic_status`, `sw_fleet`,
+      `lu_status`, `sy_status`, `net_status` and `tsk_status`), Bulk operations (`loadBulkSection`, v6.0.0 issue
+      #18: every option that can run on several devices, as a tree with the shared picker),
       Logs & events (`loadSyslogSection`, v5.8.0 issue #14: fleet search over the STORED events with an
-      all-devices/one-location scope, correlation and log - NO device picker, and since v5.8.2 no fields of its own
-      either), PC reset (`loadDrStatus`), Device report (ONE-CLICK link);
-    (v5.8.2 removed the `Local users` sub-tab and both of its partials - `loadUsersSection` and `luPollTimer` are
-      gone; its documentation moved into the hover help of the buttons it described, its log into the device list.)
+      all-devices/one-location scope, correlation and log - NO device picker, and since v5.8.2 no fields of its
+      own either), Device report (ONE-CLICK link);
+    (v5.8.2 removed the `Local users` sub-tab, v6.0.0 removed the `PC reset` sub-tab - a reset is per device by
+      design, so it became a branch of the Manage dialog; `loadDrStatus` still exists and is called by
+      `drProbe`/`drReset` to refresh `drApp.status`, but it no longer renders a table.)
     Software -> Software list (`loadSwFleet`), Software updates (`loadWgTab`, the winget CONFIGURATION),
       Deployment (`loadSwTab`), License keys (`loadLicenseSection`, configuration + rules);
     Vulnerabilities -> Assessment (the findings table + the inline location row, the default landing),
@@ -640,7 +707,7 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   say (what the page is for, safety disclosures, cross-references); everything a specific button does lives in
   `HELP` only. When a control moves or is removed, its prose moves with it into the hover help - the inventory
   fixture makes the moved text visible in review.
-- **Details of one device is a DIALOG, not an expanded row (v5.8.2):** the Device list's *Details* button calls
+- **Details of one device is a DIALOG, not an expanded row (v5.8.2):** the Device list's *Details* button calls **Since v6.0.0 the dialog is a TREE** (`dlTree`, `dlRenderTree`, `dlSelectBranch`, `dlOpenManage`/`dlCloseManage`): the row button is *Manage*, the 18 branches are grouped in 7 collapsible groups, exactly one branch pane is rendered at a time, and a branch that does not apply to the device is shown anyway with its reason.
   `dlOpenDetails(id)`, which fills `#invModalBody` (shell: `.modal-mask#invModal` in `views/assessment.handlebars`)
   from `dlApp.details[id]` or by fetching `dev_details` + `lu_get` + `sy_get` in one `Promise.all`; `dlDetailsHtml`
   renders it as `.mgrid` cards (`.msec`, wide ones for the lists). Because it is no longer inside the table, a
@@ -650,7 +717,7 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   needs its sibling inputs looks inside its own card with `dlScopeOf(el)` (`.msec`, falling back to the `td` of the
   software list) - `closest('td')` would find nothing in the dialog. Closing: `#invModalClose`, a click on the mask
   or Escape, and `selectSub` closes it when the view changes.
-- **On-demand details are cached (v5.4.1):** `dev_details` / `sw_details` answers are stored in
+- **On-demand details are cached (v5.4.1):** `dev_details` / `sw_details` answers are stored in Since v6.0.0 the cached value is the whole dialog context (`dlApp.details[id] = { id, row, d, lu, sy, net, tsk }`, re-read only by `dlLoadDlg(id, true)`), so switching branches never sends a request.
   `dlApp.details[id]` / `swfApp.details[name]` for the lifetime of the open page. Re-renders (sorting, filtering,
   the status poll) inject the cache and do NOT refetch; only the *Refresh details* button inside the block
   re-reads the server (`dlLoadDetails(id, true)` / `swfLoadDetails(..., true)`). Without that cache every poll
@@ -666,14 +733,14 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
   'reset', `swPollTasks` -> 'deploy', `asPollStatus` -> its generation token `asPollGen` plus 'asset'), and
   `selectSub` calls `stopViewPolls()` first. Polls for a hidden panel were pure traffic - and while a heavy
   fleet-index build occupied the server they were exactly the requests that came back as proxy 502s.
-- **One calm button language in table rows (v5.4.1):** `button.rowbtn` (neutral grey-blue, same box height as
+- **One calm button language in table rows (v5.4.1):** `button.rowbtn` (neutral grey-blue, same box height as Since v6.0.0 the device list itself carries no action buttons at all (one *Manage* button per row) - the language lives on inside the dialog branches, the bulk panes and the software list.
   `button.small`) for looking/configuring, `rowbtn act` (the single accent blue) for buttons that START something
   on a device, `rowbtn warn` (white with red outline) only for the reboot path; disabled states stay pale grey.
   Row action cells wrap in `<div class="cellacts">` (flex-wrap, max-width) instead of `white-space:nowrap` - a
   nowrap action column forced horizontal table scrolling (reported by the user). Fleet/toolbar buttons outside
   rows keep the classic green/red/purple semantics.
 
-- Deploy tab (v4.0.0): library table + `<input type=file>` upload (FileReader chunks → `sw_upload`, sequential
+- Deploy tab (v4.0.0): library table + `<input type=file>` upload (FileReader chunks → `sw_upload`, sequential The location/device picker is the SHARED component `js/devpicker.handlebars` since v6.0.0 (`dpLoad`/`dpRender`/ `dpSelection`/`dpBind`), which Devices > Bulk operations uses too - deploy keeps `omit: false` (a device it cannot use stays visible and disabled), the bulk register uses `omit: true`.
   POSTs with resume-on-gap, progress text), source switch plugin-library ⇄ MeshCentral Server Files (two selects,
   filled by `sw_files` / `sw_serverfiles`), arguments input, location+device picker from `get_locations` +
   `sw_devices` (offline flagged, non-Windows/Linux disabled), and the task list from `sw_status` with per-row
@@ -681,7 +748,7 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
    every 10 s while anything is open. The tab MUST keep sending the `X-InvScanner-Request` header on every POST
    (the shared `post()` helper does - a new fetch path must use it).
 
-- PC Reset tab (v4.5.0): one row per **Windows** device from `dr_status` (Check result column = the cached probe
+- PC Reset tab (v4.5.0): one row per **Windows** device from `dr_status` (Check result column = the cached probe **Since v6.0.0 there is no PC reset tab**: the same data and the same three actions (`dr_probe`, `dr_reset` keepfiles/clean) are a branch of the Manage dialog, fed by the `reset` block of `dev_details` (which already carries the probe facts, the allowed modes and the last reset) - so opening the branch costs no request.
   facts, Last reset column = `devLast`). *Check* posts `dr_probe`; the reset buttons post `dr_reset` only after
   `window.confirm` and then a `window.prompt` that must match the device name (the server re-checks it, so a
   bypassed prompt is still refused). *Remove everything* first asks for the BitLocker recovery key when the probe
@@ -1416,7 +1483,7 @@ above, and a test assertion. Partial updates are a contract break the tests catc
 
 ```bash
 npm ci             # once (dev dependency: handlebars, pinned by package-lock.json)
-npm test           # = tools/check.js && tools/test-plugin.js && tools/test-views.js
+npm test           # = check.js && test-plugin.js && test-views.js && test-panel.js
 ```
 
 **The suite must not fill the disk (v5.6.0, was a real 47.9 GB incident).** Two rules a new step has to follow:
@@ -1470,7 +1537,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 965 behavioral assertions at v5.10.0 (110 steps; 965 PASS + 7 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 965 behavioral assertions at v6.0.0 (110 steps; 965 PASS + 7 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -1518,7 +1585,9 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   family: `show_cpe` is a **GET** action (posting it answers an error, not a list - call `obj.showCustomCpe` directly),
   and the license rules travel in a **plain base64** blob INSIDE the script while `wgTransport` gzips the whole script,
   so reading the rule values back needs two decode steps, not one.
-- `tools/test-views.js`: compiles all three views and renders them with mock data **and empty data**; without
+- `tools/test-panel.js`: 69 assertions at v6.0.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 18 branches for a Windows AND a Linux device from mock answers shaped like the real ones, asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all twelve logs, that an operating-system task is marked protected instead of getting buttons, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
+- `tools/test-views.js`: compiles all three views and renders them with mock data **and empty data**;
+ without
   handlebars it SKIPs locally but FAILS when the `CI` environment variable is set (v4.3.0). Since v5.3.0 it
   registers `views/partials/**` with the express-handlebars naming rule before rendering, asserts the panel
   resolves a partial at all, and checks the rendered page against the frozen inventory
@@ -2659,3 +2728,94 @@ v5.10.0 (this release): issue #13 - manage the scheduled tasks and cron jobs of 
   defaults table), AGENTS.md (module row, four route contracts, the log whitelist, the file list, feature 14, the
   device-selection note, testing counts and this history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.9.0 -> 5.10.0.
+
+v6.0.0 (this release): issue #18 - the device list becomes information, the work moves into a tree dialog per
+device and a bulk register for the fleet. The README was cut back to what a human needs and the technical
+detail moved into this file, SECURITY.md and CONTRIBUTING.md.
+- **Devices > Device list is information now.** The bulk button bar, the tick column, the per-row action cells
+  (Software updates / OS / Troubleshoot-restart buttons), the inline admin-password form, the fleet OS buttons
+  and the four log blocks at the bottom of the page are gone. What is left: the sortable columns (Device, Group,
+  Online, OS, Findings, License, Users, Events, Network, Tasks, Software updates, OS state) with fleet totals in
+  four headers, the client-side filter, the upgrade-reference line, and ONE `Manage` button per row.
+- **The Manage dialog is a tree** (`#invModal`, `.mtwrap` = tree + one pane): 7 groups / 18 branches - This
+  device (Overview, Findings, Installed programs, Logs of this device), Updates & restart (Software updates, OS
+  updates & upgrade, Windows Update repair, Restart & user notice, PC reset), Accounts (Local users & profiles),
+  Network (Interfaces/addresses/DNS, Routes, WLAN profiles), Scheduled work (Scheduled tasks, Cron jobs, systemd
+  timers), Licenses, Diagnostics (Logs & events). Exactly one group and one branch are open at a time, as the
+  issue asked, so the branch being worked on gets the width. The five stored answers behind it are fetched in one
+  `Promise.all` and cached (`dlApp.details[id]`), so switching branches costs nothing. A branch that does not
+  apply to the device is LISTED anyway, marked `n/a`, and explains why when opened - a missing entry reads like a
+  bug, an explained one reads like a fact.
+- **The PC reset register is gone** (`views/partials/panels/reset.handlebars` deleted, its nav entry, title and
+  loader with it) without losing anything: `drCheckText`/`drLastText`/`drProbe`/`drReset` stay the single
+  definition in `js/reset.handlebars`, the branch renders from the `reset` block `dev_details` already carries
+  (probe facts, allowed modes, last reset - so opening it costs no request), and the BitLocker state for the
+  clean-reset confirmation is read from the dialog data when `dr_status` was never loaded (`drBitlockerOf`).
+  `loadDrStatus` no longer renders a table and its poll is guarded by `currentSub === 'devicelist'`.
+- **New register Devices > Bulk operations** (`panels/bulk.handlebars`, `js/bulk.handlebars`): every option that
+  can run on several devices, as a tree in the SAME group order as the dialog - Updates & restart (winget with a
+  dry-run switch, OS updates, OS upgrade with its scope plus the three fleet-wide runs, Windows Update repair),
+  Accounts (read accounts, set one administrator password), Network, Scheduled work, Licenses, Diagnostics (read
+  logs & events), Asset management. Opening an option shows its explanation, its own controls, the picker and one
+  Run button. All eleven former batch operations are reachable, and the routes they call are unchanged.
+- **The location/device picker exists ONCE now** (`js/devpicker.handlebars`: `dpLoad`, `dpRender`, `dpSelection`,
+  `dpUpdateInfo`, `dpBind`, `dpInvalidate`), used by Software > Deployment and by Bulk operations, as the issue
+  asked. It caches and coalesces `sw_devices` + `get_locations`, expands a ticked location into its device ids
+  (most routes take node ids only), reports online/offline separately, and gained the "select every device listed
+  here" box that the old device list had - scoped to what the open option can use. Deployment keeps
+  `omit: false` (an unusable device stays visible and disabled, with the reason); the bulk register uses
+  `omit: true`, which is exactly the issue's "if an option does not apply to a device, omit that device".
+- **Messaging had to move with the actions.** `#dlMsg`/`#osMsg` now live in the shell (`#globalMsgs`), because an
+  OS action can be started from the bulk register while the device list is not the visible panel; `showMsg`
+  tolerates a missing element and repeats into the toast while a dialog is open (a page strip is behind the
+  overlay), and `dlSay` writes into the dialog's own strip. The Logs & events register keeps its fleet search,
+  correlation and notice - it is a query tool, not a bulk operation.
+- **Two new guards, both born from a defect this restructure actually had.** (1) `tools/check.js` now fails when
+  the composed panel script CALLS a function that is not defined in it or a browser global - it caught
+  `nav.handlebars` still closing the dialog through the v5.8.2 name `dlCloseDetails` after the rename to
+  `dlCloseManage`, which would have left a dialog open when switching registers. The scanner strips comments,
+  string and regex literals before it scans - the naive first version desynchronised on a quote inside a regex
+  literal and reported 150 phantom names). (2) `tools/test-views.js` fails when an element the script
+  binds a listener to does not exist in the rendered page - the bindings run at load time, so one removed id
+  kills the whole panel before any button works (64 bindings checked). test-views also names all 45 per-device
+  actions and all 11 bulk operations and demands every one is still reachable.
+- **Completeness audit against v5.10.0** (the issue's CAVE): 72 -> 72 POST routes called by the panel, every
+  former `data-op` reappears as a bulk tree key, the three `data-dract` actions of the reset table reappear as
+  `drprobe`/`drkeep`/`drclean`, and every removed help key has a named replacement (20 removed, 43 added: the
+  `dl.*` bulk keys became `bk.*`, the page-bottom log buttons became the `br.devlogs` branch which reaches all
+  twelve log types, `dl.details` became `dl.manage`, `nav.reset` became `nav.bulk` + `br.reset`). The one
+  capability that had no replacement - "select all" - was added to the shared picker. Also fixed on the way: a
+  hardcoded panel file name in the upgrade test (`panels/reset.handlebars`) crashed the step with ENOENT once
+  that panel was retired; it now picks whichever panel partial exists.
+- Tests: check 287 PASS (the new undefined-call guard included), test-plugin unchanged at 965 PASS + 7 SKIP /
+  110 steps (no route, handler, engine, agent script or data shape moved - this release is panel structure),
+  test-views 126 PASS (+13 for the tree, the n/a branches, the bulk register, the shared picker and its two
+  modes, the eleven bulk operations, the 45 dialog actions, the reset routes behind the deleted register, the
+  twelve logs, the global message strip, the binding-target guard and select-all). Panel inventory regenerated
+  (232 ids, 110 help texts, 5 links, 12 panels - the id diff is exactly the removed bulk bar, tick column,
+  password form and log blocks, plus the new tree and bulk elements).
+- Docs: the README was rewritten for a human reader - what the plugin is for, what each of the five sections
+  does, installation, the three reference tables, the reboot promise, the privacy promises in short, and
+  pointers into AGENTS.md / SECURITY.md / CONTRIBUTING.md for everything technical (it had grown to 525 lines of
+  mechanism). AGENTS.md gained the "Structure since v6.0.0" section above, the corrected nav list and bullets,
+  feature 15 and this history. SECURITY.md is unchanged in substance: no engine, gate or data flow moved - the
+  typed-name confirmations, the risk acknowledgements, the OS-task and `\Microsoft\` rules, the secret handling
+  and the read-only guarantees are the same code, only reached from a tree instead of a row.
+- **New tool `tools/test-panel.js`, wired into `npm test` (69 assertions).** It executes the composed panel script in
+  Node's `vm` against a DOM stub that only knows the element ids the markup really provides, then calls the tree
+  and branch renderers with mock answers shaped like the engines' real ones. It is the only check that can see a
+  load-time TypeError (one removed id kills the whole panel before any button works) or a branch that reads a
+  field the engine never sends (which only fails when an admin opens exactly that branch). It renders all 18
+  branches for a Windows AND a Linux device, verifies that a non-applicable branch still renders and explains
+  itself, that only one branch pane is in the DOM at a time, that the PC reset branch shows the stored probe plus
+  both reset buttons, that the log branch offers all twelve logs, that an operating-system task is marked
+  protected instead of getting buttons, and that the shared picker omits unusable devices in bulk mode while
+  showing them disabled in deploy mode and expands a ticked location into node ids. No dependencies, no network,
+  no files written.
+- Also repaired in this release: `SECURITY.md` had been published QUADRUPLED in v5.10.0 (1196 lines, four copies of
+  every section, byte-identical on main). The cause was a patch script using `String.replace` with a string
+  replacement whose text contained `$` + backtick (inside a `^[A-Za-z0-9_-]+$` regex) - JavaScript reads that as
+  "insert everything before the match", so each edit doubled the file. The file was rebuilt from the clean v5.9.0
+  copy with the three v5.10.0 additions re-applied (368 lines), and every doc patch script now uses a function
+  replacer. No plugin code was affected.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.10.0 -> 6.0.0.

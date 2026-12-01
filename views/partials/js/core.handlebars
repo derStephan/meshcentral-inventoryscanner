@@ -59,9 +59,10 @@
 
         function showMsg(id, text, ok) {
             var el = $(id);
-            el.textContent = text;
-            el.className = ok ? 'success' : 'error';
-            el.style.display = 'block';
+            if (el) { el.textContent = text; el.className = ok ? 'success' : 'error'; el.style.display = 'block'; }
+            // v6.0.0: a modal dialog covers the whole page, so a message written to a page element would be
+            // invisible - repeat it as the toast (which floats above everything) while a dialog is open.
+            if ($('invFloat') && typeof dlApp !== 'undefined' && dlApp.modalId) { floatMsg(text, ok); }
         }
 
         function hideMsg(id) {

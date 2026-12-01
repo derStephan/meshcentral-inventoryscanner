@@ -1,15 +1,14 @@
-        // ---------- scheduled tasks & cron jobs of one device (v5.10.0, issue #13) ----------
+        // ---------- scheduled tasks & cron jobs of one device (v5.10.0, issue #13; tree branches since v6.0.0) ----------
         //
-        // The per-device part of this engine lives in the Device list's Details dialog, like every other
-        // engine: this fragment builds its cards (Windows Task Scheduler, Linux cron, systemd timers) and
-        // handles their buttons. There is no page and no device drop-down - the device is the row that
-        // opened the dialog.
+        // The per-device part of this engine lives in the Device list's Manage dialog, like every other engine:
+        // this fragment builds its three branches (Windows tasks, Linux cron jobs, systemd timers) and handles
+        // their buttons. There is no page and no device drop-down - the device is the row that opened the dialog.
         //
-        // This is the one feature that stores a COMMAND a device will run later, so the confirmations are
-        // louder than elsewhere: creating, changing, deleting and running ask for the device name to be
-        // typed, and the server re-checks that plus its own rule that operating-system tasks (anything under
-        // \Microsoft\) are never touched. On Linux only /etc/cron.d is written; /etc/crontab, user crontabs
-        // and systemd timers are listed and deliberately left alone.
+        // This is the one feature that stores a COMMAND a device will run later, so the confirmations are louder
+        // than elsewhere: creating, changing, deleting and running ask for the device name to be typed, and the
+        // server re-checks that plus its own rule that operating-system tasks (anything under \Microsoft\) are
+        // never touched. On Linux only /etc/cron.d is written; /etc/crontab, user crontabs and systemd timers are
+        // listed and deliberately left alone.
 
         /** @brief A trigger kind the panel can offer, in the vocabulary the server validates. */
         var TSK_TRIGGER_KINDS = [
@@ -28,153 +27,176 @@
             return ' (0x' + (n >>> 0).toString(16).toUpperCase() + ')';
         }
 
+        /** @brief The note every branch of an offline device carries: reading works, acting does not. */
+        function tskOfflineNote(device) {
+            return (device && device.online) ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+        }
+
         /**
-         * @brief The cards of the Details dialog for this engine. Windows devices get the task card, Linux
-         * devices get the cron card plus the read-only systemd timer card - decided by what the stored
-         * answer actually contains, not by a guess about the platform.
+         * @brief Build one (or all) of the three task branches of the Manage dialog. Which of them carry data
+         * depends on the device's platform, and a branch that has nothing to show says so instead of staying
+         * empty - an admin must not have to guess whether the device has no cron jobs or the plugin cannot see them.
          * @param {object} device - The device row of the list.
          * @param {object} tsk - The tsk_get answer: { data, pending }.
-         * @returns {string} HTML for the dialog grid.
+         * @param {string} [only] - 'win' | 'cron' | 'timers'; absent = all three.
+         * @returns {string} HTML for the dialog pane.
          */
-        function tskDetailsCards(device, tsk) {
+        function tskPanes(device, tsk, only) {
             var d = tsk && tsk.data;
             var id = esc(device.id);
             var off = device.online ? '' : ' disabled';
             var h = '';
 
-            // ---- card 1: the scheduled tasks (Windows) ----
-            var tasks = (d && d.tasks) || [];
-            var own = 0, prot = 0, dis = 0;
-            for (var i = 0; i < tasks.length; i++) {
-                if (tasks[i].isProtected) { prot++; } else { own++; }
-                if (tasks[i].enabled === false) { dis++; }
-            }
-            var a1 = '';
-            if (!d) {
-                a1 = '<div class="hint">never read - nothing about this device\'s scheduled tasks is stored yet.</div>'
-                    + '<div class="mbar"><button class="rowbtn act" data-dlact="tskread" data-id="' + id + '" data-help="tsk.read"' + off + '>Read the scheduled tasks now</button></div>';
-            } else if (!tasks.length && ((d.crons || []).length || (d.timers || []).length)) {
-                a1 = '<div class="hint">this device reported no Task Scheduler entries - it is a Linux device, see the cron card below.</div>';
-            } else {
-                a1 = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
-                    + own + ' own task(s), ' + prot + ' operating-system task(s)' + (dis ? (', <b>' + dis + ' disabled</b>') : '')
-                    + ((d.total && d.total > tasks.length) ? (' &middot; first ' + tasks.length + ' of ' + d.total + ' shown') : '')
-                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
-                    + '<button class="rowbtn" data-dlact="tskread" data-id="' + id + '" data-help="tsk.read"' + off + '>Read again</button>'
-                    + '<input class="tsk-q filter-input" type="text" style="min-width:200px" placeholder="filter these tasks..." data-help="tsk.filter"></div>';
-                a1 += '<div class="mlist" style="max-height:320px"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Task</th><th style="cursor:default">State</th><th style="cursor:default">Trigger</th>'
-                    + '<th style="cursor:default">Runs as</th><th style="cursor:default">Last run</th><th style="cursor:default">Next run</th>'
-                    + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
-                for (var t = 0; t < tasks.length; t++) {
-                    var k = tasks[t];
-                    var nm = String(k.name || '');
-                    var search = (nm + ' ' + (k.path || '') + ' ' + (k.action || '') + ' ' + (k.runAs || '')).toLowerCase();
-                    a1 += '<tr data-tskrow="' + esc(search) + '"><td><b>' + esc(nm) + '</b>'
-                        + (k.isProtected ? ' <span class="badge badge-builtin" title="an operating-system task under \Microsoft\ - this plugin never changes those">OS</span>' : '')
-                        + (k.path && k.path !== '\\' ? '<div class="hint">' + esc(k.path) + '</div>' : '')
-                        + '<div class="hint" style="max-width:340px;overflow-wrap:anywhere">' + (k.action ? esc(k.action) : esc(k.kind || 'no program action'))
-                        + (k.args ? ' ' + esc(k.args) : '') + (k.actions > 1 ? (' <span class="hint">+' + (k.actions - 1) + ' more action(s)</span>') : '') + '</div></td>'
-                        + '<td>' + (k.enabled ? '<span style="color:#1d7a3a">' + esc(k.state || 'ready') + '</span>' : '<span class="hint">' + esc(k.state || 'disabled') + '</span>') + '</td>'
-                        + '<td class="hint">' + esc(k.triggers || 'none') + (k.startBoundary ? '<div>' + esc(k.startBoundary) + '</div>' : '') + '</td>'
-                        + '<td class="hint">' + esc(k.runAs || '') + (k.runLevel ? '<div>' + esc(k.runLevel) + '</div>' : '') + '</td>'
-                        + '<td class="hint">' + (k.lastRun ? esc(k.lastRun) : '<span title="never ran">never</span>')
-                        + (k.lastResult && k.lastResult !== '0' ? '<div style="color:#a33">' + esc(k.lastResult) + esc(tskHex(k.lastResult)) + '</div>' : '')
-                        + (k.missed ? '<div>' + k.missed + ' missed</div>' : '') + '</td>'
-                        + '<td class="hint">' + (k.nextRun ? esc(k.nextRun) : '<span title="nothing scheduled">-</span>') + '</td>'
-                        + '<td>' + (k.isProtected
-                            ? '<span class="hint">protected</span>'
-                            : '<span class="mbar" style="margin:0">'
-                            + '<button class="small" data-dlact="tskrun" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.run"' + off + '>Run</button>'
-                            + (k.enabled
-                                ? '<button class="small" data-dlact="tskdisable" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.disable"' + off + '>Disable</button>'
-                                : '<button class="small" data-dlact="tskenable" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.enable"' + off + '>Enable</button>')
-                            + '<button class="small" data-dlact="tskedit" data-id="' + id + '" data-name="' + esc(nm) + '" data-cmd="' + esc(k.action || '') + '" data-args="' + esc(k.args || '') + '" data-wd="' + esc(k.workdir || '') + '" data-runas="' + esc(k.runAs || '') + '" data-help="tsk.edit"' + off + '>Edit</button>'
-                            + '<button class="small red" data-dlact="tskdelete" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.delete"' + off + '>Delete</button>'
-                            + '</span>') + '</td></tr>';
+            // ---- branch: the scheduled tasks (Windows) ----
+            if (!only || only === 'win') {
+                var tasks = (d && d.tasks) || [];
+                var own = 0, prot = 0, dis = 0;
+                for (var i = 0; i < tasks.length; i++) {
+                    if (tasks[i].isProtected) { prot++; } else { own++; }
+                    if (tasks[i].enabled === false) { dis++; }
                 }
-                a1 += '</tbody></table></div>';
-                a1 += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed task:</span>'
-                    + '<input class="tsk-name filter-input" type="text" style="min-width:170px" placeholder="task name">'
-                    + '<input class="tsk-cmd filter-input" type="text" style="min-width:260px" placeholder="program to run, e.g. C:\\path\\tool.exe">'
-                    + '<input class="tsk-args filter-input" type="text" style="min-width:170px" placeholder="arguments (optional)">'
-                    + '<input class="tsk-wd filter-input" type="text" style="min-width:150px" placeholder="working directory (optional)">'
-                    + '<input class="tsk-runas filter-input" type="text" style="min-width:130px" placeholder="run as (empty = SYSTEM)"></div>';
-                a1 += '<div class="mbar"><span class="hint">Schedule:</span>'
-                    + '<select class="tsk-trig filter-select">' + TSK_TRIGGER_KINDS.map(function (x) { return '<option value="' + x.v + '">' + esc(x.t) + '</option>'; }).join('') + '</select>'
-                    + '<input class="tsk-time filter-input" type="text" style="min-width:74px" placeholder="HH:MM" data-help="tsk.schedule">'
-                    + '<input class="tsk-days filter-input" type="text" style="min-width:110px" placeholder="days 1,3,5 (0=Sun)">'
-                    + '<input class="tsk-at filter-input" type="text" style="min-width:170px" placeholder="2026-12-31T03:30">'
-                    + '<button class="small" data-dlact="tskcreate" data-id="' + id + '" data-help="tsk.create"' + off + '>Create task</button>'
-                    + '<button class="small" data-dlact="tskchange" data-id="' + id + '" data-help="tsk.change"' + off + '>Update this task</button></div>';
-                a1 += '<div class="hint">The command is stored on the device and runs there later, on its own - which is why creating, changing, deleting and running ask for the device name. '
-                    + 'Tasks under <code>\\Microsoft\\</code> belong to the operating system and are refused here and again on the device. '
-                    + 'A task runs as SYSTEM unless a user is named; no password is ever asked for or stored, so a named account is registered without one (S4U) and cannot access network shares.</div>';
+                var a1 = '';
+                if (!d) {
+                    a1 = '<div class="hint">never read - nothing about this device\'s scheduled tasks is stored yet.</div>'
+                        + '<div class="mbar"><button class="rowbtn act" data-dlact="tskread" data-id="' + id + '" data-help="tsk.read"' + off + '>Read the scheduled tasks now</button></div>';
+                } else if (!tasks.length) {
+                    a1 = '<div class="hint">this device reported no Task Scheduler entries.</div>';
+                } else {
+                    a1 = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                        + own + ' own task(s), ' + prot + ' operating-system task(s)' + (dis ? (', <b>' + dis + ' disabled</b>') : '')
+                        + ((d.total && d.total > tasks.length) ? (' &middot; first ' + tasks.length + ' of ' + d.total + ' shown') : '')
+                        + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                        + '<button class="rowbtn" data-dlact="tskread" data-id="' + id + '" data-help="tsk.read"' + off + '>Read again</button>'
+                        + '<input class="tsk-q filter-input" type="text" style="min-width:200px" placeholder="filter these tasks..." data-help="tsk.filter"></div>';
+                    a1 += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Task</th><th style="cursor:default">State</th><th style="cursor:default">Trigger</th>'
+                        + '<th style="cursor:default">Runs as</th><th style="cursor:default">Last run</th><th style="cursor:default">Next run</th>'
+                        + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                    for (var t = 0; t < tasks.length; t++) {
+                        var k = tasks[t];
+                        var nm = String(k.name || '');
+                        var search = (nm + ' ' + (k.path || '') + ' ' + (k.action || '') + ' ' + (k.runAs || '')).toLowerCase();
+                        a1 += '<tr data-tskrow="' + esc(search) + '"><td><b>' + esc(nm) + '</b>'
+                            + (k.isProtected ? ' <span class="badge badge-builtin" title="an operating-system task under \Microsoft\ - this plugin never changes those">OS</span>' : '')
+                            + (k.path && k.path !== '\\' ? '<div class="hint">' + esc(k.path) + '</div>' : '')
+                            + '<div class="hint" style="max-width:340px;overflow-wrap:anywhere">' + (k.action ? esc(k.action) : esc(k.kind || 'no program action'))
+                            + (k.args ? ' ' + esc(k.args) : '') + (k.actions > 1 ? (' <span class="hint">+' + (k.actions - 1) + ' more action(s)</span>') : '') + '</div></td>'
+                            + '<td>' + (k.enabled ? '<span style="color:#1d7a3a">' + esc(k.state || 'ready') + '</span>' : '<span class="hint">' + esc(k.state || 'disabled') + '</span>') + '</td>'
+                            + '<td class="hint">' + esc(k.triggers || 'none') + (k.startBoundary ? '<div>' + esc(k.startBoundary) + '</div>' : '') + '</td>'
+                            + '<td class="hint">' + esc(k.runAs || '') + (k.runLevel ? '<div>' + esc(k.runLevel) + '</div>' : '') + '</td>'
+                            + '<td class="hint">' + (k.lastRun ? esc(k.lastRun) : '<span title="never ran">never</span>')
+                            + (k.lastResult && k.lastResult !== '0' ? '<div style="color:#a33">' + esc(k.lastResult) + esc(tskHex(k.lastResult)) + '</div>' : '')
+                            + (k.missed ? '<div>' + k.missed + ' missed</div>' : '') + '</td>'
+                            + '<td class="hint">' + (k.nextRun ? esc(k.nextRun) : '<span title="nothing scheduled">-</span>') + '</td>'
+                            + '<td>' + (k.isProtected
+                                ? '<span class="hint">protected</span>'
+                                : '<span class="mbar" style="margin:0">'
+                                + '<button class="small" data-dlact="tskrun" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.run"' + off + '>Run</button>'
+                                + (k.enabled
+                                    ? '<button class="small" data-dlact="tskdisable" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.disable"' + off + '>Disable</button>'
+                                    : '<button class="small" data-dlact="tskenable" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.enable"' + off + '>Enable</button>')
+                                + '<button class="small" data-dlact="tskedit" data-id="' + id + '" data-name="' + esc(nm) + '" data-cmd="' + esc(k.action || '') + '" data-args="' + esc(k.args || '') + '" data-wd="' + esc(k.workdir || '') + '" data-runas="' + esc(k.runAs || '') + '" data-help="tsk.edit"' + off + '>Edit</button>'
+                                + '<button class="small red" data-dlact="tskdelete" data-id="' + id + '" data-name="' + esc(nm) + '" data-help="tsk.delete"' + off + '>Delete</button>'
+                                + '</span>') + '</td></tr>';
+                    }
+                    a1 += '</tbody></table></div>';
+                    a1 += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed task:</span>'
+                        + '<input class="tsk-name filter-input" type="text" style="min-width:170px" placeholder="task name">'
+                        + '<input class="tsk-cmd filter-input" type="text" style="min-width:260px" placeholder="program to run, e.g. C:\\path\\tool.exe">'
+                        + '<input class="tsk-args filter-input" type="text" style="min-width:170px" placeholder="arguments (optional)">'
+                        + '<input class="tsk-wd filter-input" type="text" style="min-width:150px" placeholder="working directory (optional)">'
+                        + '<input class="tsk-runas filter-input" type="text" style="min-width:130px" placeholder="run as (empty = SYSTEM)"></div>';
+                    a1 += '<div class="mbar"><span class="hint">Schedule:</span>'
+                        + '<select class="tsk-trig filter-select">' + TSK_TRIGGER_KINDS.map(function (x) { return '<option value="' + x.v + '">' + esc(x.t) + '</option>'; }).join('') + '</select>'
+                        + '<input class="tsk-time filter-input" type="text" style="min-width:74px" placeholder="HH:MM" data-help="tsk.schedule">'
+                        + '<input class="tsk-days filter-input" type="text" style="min-width:110px" placeholder="days 1,3,5 (0=Sun)">'
+                        + '<input class="tsk-at filter-input" type="text" style="min-width:170px" placeholder="2026-12-31T03:30">'
+                        + '<button class="small" data-dlact="tskcreate" data-id="' + id + '" data-help="tsk.create"' + off + '>Create task</button>'
+                        + '<button class="small" data-dlact="tskchange" data-id="' + id + '" data-help="tsk.change"' + off + '>Update this task</button></div>';
+                    a1 += '<div class="hint">The command is stored on the device and runs there later, on its own - which is why creating, changing, deleting and running ask for the device name. '
+                        + 'Tasks under <code>\\Microsoft\\</code> belong to the operating system and are refused here and again on the device. '
+                        + 'A task runs as SYSTEM unless a user is named; no password is ever asked for or stored, so a named account is registered without one (S4U) and cannot access network shares.</div>';
+                }
+                h += '<div class="msec wide"><h4>Scheduled tasks (Windows Task Scheduler)</h4>' + tskOfflineNote(device) + a1 + '</div>';
             }
-            h += '<div class="msec wide"><h4>Scheduled tasks (Windows Task Scheduler)</h4>' + a1 + '</div>';
 
-            // ---- card 2: cron jobs (Linux) ----
-            var crons = (d && d.crons) || [];
-            var a2 = '';
-            if (!d) {
-                a2 = '<div class="hint">nothing stored yet - read the scheduled tasks first.</div>';
-            } else if (!crons.length) {
-                a2 = '<div class="hint">no cron job was reported (no /etc/cron.d entry, no user crontab, no /etc/crontab line).</div>';
-            } else {
-                var editable = 0;
-                for (var c = 0; c < crons.length; c++) { if (crons[c].editable) { editable++; } }
-                a2 = '<div class="hint" style="margin-bottom:4px">' + crons.length + ' cron job(s), ' + editable + ' of them in ' + esc('/etc/cron.d') + ' and therefore editable here. '
-                    + 'User crontabs and /etc/crontab are listed read-only - rewriting a user\'s own crontab is not this plugin\'s business.</div>';
-                a2 += '<div class="mlist" style="max-height:260px"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Job</th><th style="cursor:default">Source</th><th style="cursor:default">Schedule</th>'
-                    + '<th style="cursor:default">User</th><th style="cursor:default">Command</th><th style="cursor:default">Actions</th></tr></thead><tbody>';
-                for (var r = 0; r < crons.length; r++) {
-                    var j = crons[r];
-                    a2 += '<tr><td><b>' + esc(j.name || '') + '</b>' + (j.enabled === false ? ' <span class="badge badge-varies">disabled</span>' : '') + '</td>'
-                        + '<td class="hint">' + esc(j.source || '') + '</td>'
-                        + '<td><code>' + esc(j.schedule || '') + '</code></td>'
-                        + '<td class="hint">' + esc(j.user || '') + '</td>'
-                        + '<td style="max-width:320px;overflow-wrap:anywhere">' + esc(j.command || '') + '</td>'
-                        + '<td>' + (j.editable
-                            ? '<span class="mbar" style="margin:0">'
-                            + (j.enabled === false
-                                ? '<button class="small" data-dlact="tskenable" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.cronenable"' + off + '>Enable</button>'
-                                : '<button class="small" data-dlact="tskdisable" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.crondisable"' + off + '>Disable</button>')
-                            + '<button class="small" data-dlact="tskedit" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-cmd="' + esc(j.command || '') + '" data-sched="' + esc(j.schedule || '') + '" data-user="' + esc(j.user || '') + '" data-help="tsk.cronedit"' + off + '>Edit</button>'
-                            + '<button class="small red" data-dlact="tskdelete" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.crondelete"' + off + '>Delete</button>'
-                            + '</span>'
-                            : '<span class="hint">read-only</span>') + '</td></tr>';
+            // ---- branch: cron jobs (Linux) ----
+            if (!only || only === 'cron') {
+                var crons = (d && d.crons) || [];
+                var a2 = '';
+                if (!d) {
+                    a2 = '<div class="hint">nothing stored yet - read the scheduled tasks first (branch <em>Scheduled tasks</em>).</div>';
+                } else if (!crons.length) {
+                    a2 = '<div class="hint">no cron job was reported (no /etc/cron.d entry, no user crontab, no /etc/crontab line).</div>';
+                } else {
+                    var editable = 0;
+                    for (var c = 0; c < crons.length; c++) { if (crons[c].editable) { editable++; } }
+                    a2 = '<div class="mbar" style="margin:0 0 4px 0"><span class="hint">' + crons.length + ' cron job(s), ' + editable + ' of them in /etc/cron.d and therefore editable here. '
+                        + 'User crontabs and /etc/crontab are listed read-only - rewriting a user\'s own crontab is not this plugin\'s business.</span>'
+                        + '<button class="rowbtn" data-dlact="tskread" data-id="' + id + '" data-help="tsk.read"' + off + '>Read again</button></div>';
+                    a2 += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Job</th><th style="cursor:default">Source</th><th style="cursor:default">Schedule</th>'
+                        + '<th style="cursor:default">User</th><th style="cursor:default">Command</th><th style="cursor:default">Actions</th></tr></thead><tbody>';
+                    for (var r = 0; r < crons.length; r++) {
+                        var j = crons[r];
+                        a2 += '<tr><td><b>' + esc(j.name || '') + '</b>' + (j.enabled === false ? ' <span class="badge badge-varies">disabled</span>' : '') + '</td>'
+                            + '<td class="hint">' + esc(j.source || '') + '</td>'
+                            + '<td><code>' + esc(j.schedule || '') + '</code></td>'
+                            + '<td class="hint">' + esc(j.user || '') + '</td>'
+                            + '<td style="max-width:320px;overflow-wrap:anywhere">' + esc(j.command || '') + '</td>'
+                            + '<td>' + (j.editable
+                                ? '<span class="mbar" style="margin:0">'
+                                + (j.enabled === false
+                                    ? '<button class="small" data-dlact="tskenable" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.cronenable"' + off + '>Enable</button>'
+                                    : '<button class="small" data-dlact="tskdisable" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.crondisable"' + off + '>Disable</button>')
+                                + '<button class="small" data-dlact="tskedit" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-cmd="' + esc(j.command || '') + '" data-sched="' + esc(j.schedule || '') + '" data-user="' + esc(j.user || '') + '" data-help="tsk.cronedit"' + off + '>Edit</button>'
+                                + '<button class="small red" data-dlact="tskdelete" data-id="' + id + '" data-name="' + esc(j.name || '') + '" data-help="tsk.crondelete"' + off + '>Delete</button>'
+                                + '</span>'
+                                : '<span class="hint">read-only</span>') + '</td></tr>';
+                    }
+                    a2 += '</tbody></table></div>';
+                    a2 += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed cron job:</span>'
+                        + '<input class="tsk-name filter-input" type="text" style="min-width:150px" placeholder="job name (A-Za-z0-9_-)">'
+                        + '<input class="tsk-cron filter-input" type="text" style="min-width:130px" placeholder="*/15 * * * *">'
+                        + '<input class="tsk-cronuser filter-input" type="text" style="min-width:90px" placeholder="root" value="root">'
+                        + '<input class="tsk-cmd filter-input" type="text" style="min-width:280px" placeholder="command">'
+                        + '<button class="small" data-dlact="tskcreate" data-id="' + id + '" data-help="tsk.croncreate"' + off + '>Create job</button>'
+                        + '<button class="small" data-dlact="tskchange" data-id="' + id + '" data-help="tsk.cronchange"' + off + '>Update this job</button></div>';
+                    a2 += '<div class="hint">A job is written as ONE file in <code>/etc/cron.d</code> (root:root, 0644), disabled by renaming it to '
+                        + '<code>.disabled</code> - which cron ignores - and deleted by removing that file. Nothing else on the device is touched. '
+                        + 'A <code>%</code> in the command is escaped, because cron reads it as a newline. Running a job on demand is not offered here.</div>';
                 }
-                a2 += '</tbody></table></div>';
-                a2 += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed cron job:</span>'
-                    + '<input class="tsk-name filter-input" type="text" style="min-width:150px" placeholder="job name (A-Za-z0-9_-)">'
-                    + '<input class="tsk-cron filter-input" type="text" style="min-width:130px" placeholder="*/15 * * * *">'
-                    + '<input class="tsk-cronuser filter-input" type="text" style="min-width:90px" placeholder="root" value="root">'
-                    + '<input class="tsk-cmd filter-input" type="text" style="min-width:280px" placeholder="command">'
-                    + '<button class="small" data-dlact="tskcreate" data-id="' + id + '" data-help="tsk.croncreate"' + off + '>Create job</button>'
-                    + '<button class="small" data-dlact="tskchange" data-id="' + id + '" data-help="tsk.cronchange"' + off + '>Update this job</button></div>';
-                a2 += '<div class="hint">A job is written as ONE file in <code>/etc/cron.d</code> (root:root, 0644), disabled by renaming it to '
-                    + '<code>.disabled</code> - which cron ignores - and deleted by removing that file. Nothing else on the device is touched. '
-                    + 'A <code>%</code> in the command is escaped, because cron reads it as a newline. Running a job on demand is not offered here.</div>';
+                h += '<div class="msec wide"><h4>Cron jobs (Linux)</h4>' + tskOfflineNote(device) + a2 + '</div>';
             }
-            h += '<div class="msec wide"><h4>Cron jobs (Linux)</h4>' + a2 + '</div>';
 
-            // ---- card 3: systemd timers, read-only ----
-            var timers = (d && d.timers) || [];
-            if (timers.length) {
-                var a3 = '<div class="hint" style="margin-bottom:4px">Listed for completeness - a timer is a unit file, so this plugin neither creates nor changes one.</div>'
-                    + '<div class="mlist" style="max-height:200px"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Timer</th><th style="cursor:default">Last</th><th style="cursor:default">Next</th><th style="cursor:default">Unit</th></tr></thead><tbody>';
-                for (var m = 0; m < timers.length; m++) {
-                    var tm = timers[m];
-                    a3 += '<tr><td><b>' + esc(tm.name || '') + '</b></td><td class="hint">' + esc(tm.last || '') + '</td>'
-                        + '<td class="hint">' + esc(tm.next || '') + '</td><td class="hint">' + esc(tm.comment || '') + '</td></tr>';
+            // ---- branch: systemd timers, read-only ----
+            if (!only || only === 'timers') {
+                var timers = (d && d.timers) || [];
+                var a3 = '';
+                if (!d) {
+                    a3 = '<div class="hint">nothing stored yet - read the scheduled tasks first (branch <em>Scheduled tasks</em>).</div>';
+                } else if (!timers.length) {
+                    a3 = '<div class="hint">no systemd timer was reported (no systemd, or no timer unit on this device).</div>';
+                } else {
+                    a3 = '<div class="hint" style="margin-bottom:4px">Listed for completeness - a timer is a unit file, so this plugin neither creates nor changes one.</div>'
+                        + '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Timer</th><th style="cursor:default">Last</th><th style="cursor:default">Next</th><th style="cursor:default">Unit</th></tr></thead><tbody>';
+                    for (var m = 0; m < timers.length; m++) {
+                        var tm = timers[m];
+                        a3 += '<tr><td><b>' + esc(tm.name || '') + '</b></td><td class="hint">' + esc(tm.last || '') + '</td>'
+                            + '<td class="hint">' + esc(tm.next || '') + '</td><td class="hint">' + esc(tm.comment || '') + '</td></tr>';
+                    }
+                    a3 += '</tbody></table></div>';
                 }
-                a3 += '</tbody></table></div>';
-                h += '<div class="msec wide"><h4>systemd timers (read-only)</h4>' + a3 + '</div>';
+                h += '<div class="msec wide"><h4>systemd timers (read-only)</h4>' + tskOfflineNote(device) + a3 + '</div>';
             }
             return h;
         }
+
+        /** @brief The three branches of the Manage dialog tree, one call each. */
+        function tskWinPane(device, tsk) { return tskPanes(device, tsk, 'win'); }
+        function tskCronPane(device, tsk) { return tskPanes(device, tsk, 'cron'); }
+        function tskTimersPane(device, tsk) { return tskPanes(device, tsk, 'timers'); }
 
         /** @brief The filter box above the task table: client-side, no request per keystroke. */
         function tskFilterRows(scope, q) {
@@ -187,9 +209,9 @@
         }
 
         /**
-         * @brief The buttons of the task cards. Every mutation goes through tsk_apply with a DATA-ONLY
-         * operation list; the command is the one field that is deliberately passed through, cleaned of
-         * control characters and capped, and it never becomes script text.
+         * @brief The buttons of the task branches. Every mutation goes through tsk_apply with a DATA-ONLY
+         * operation list; the command is the one field that is deliberately passed through, cleaned of control
+         * characters and capped, and it never becomes script text.
          * @param {string} act - The data-dlact value.
          * @param {string} id - The node id.
          * @param {object} b - The clicked element (its card scopes the input lookups).
@@ -200,14 +222,14 @@
             var devName = String(dev.given || dev.host || '');
             var isLinux = (String(dev.platform || '') === 'linux');
             var val = function (sel) { var e = scope ? scope.querySelector(sel) : null; return e ? String(e.value || '') : ''; };
-            var after = function (ms) { setTimeout(function () { dlLoadDetails(id, true); loadDeviceList(); }, ms || 4000); };
+            var after = function (ms) { setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, ms || 4000); };
 
             if (act === 'tskread') {
                 post('tsk_list', { nodeId: id }).then(function (r) {
-                    if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                    showMsg('dlMsg', 'Read-only listing dispatched - press Refresh details when the device answered.', true);
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only listing dispatched - press Refresh when the device answered.', true);
                     after(4000);
-                }).catch(function (e) { showMsg('dlMsg', e.message, false); });
+                }).catch(function (e) { dlSay(e.message, false); });
                 return;
             }
 
@@ -224,14 +246,14 @@
                     set('.tsk-cron', b.getAttribute('data-sched'));
                     set('.tsk-cronuser', b.getAttribute('data-user'));
                 }
-                showMsg('dlMsg', 'The stored values are in the form below - change them and press "Update this ' + (isLinux ? 'job' : 'task') + '".', true);
+                dlSay('The stored values are in the form below - change them and press "Update this ' + (isLinux ? 'job' : 'task') + '".', true);
                 return;
             }
 
             var op = null, what = '', needsConfirm = false;
             if (act === 'tskrun' || act === 'tskdisable' || act === 'tskenable' || act === 'tskdelete') {
                 var nm = String(b.getAttribute('data-name') || '');
-                if (!nm) { showMsg('dlMsg', 'That entry has no name.', false); return; }
+                if (!nm) { dlSay('That entry has no name.', false); return; }
                 op = { op: (act === 'tskrun' ? 'run' : (act === 'tskdisable' ? 'disable' : (act === 'tskenable' ? 'enable' : 'delete'))), name: nm };
                 needsConfirm = (act === 'tskrun' || act === 'tskdelete');
                 what = (act === 'tskrun' ? ('RUNNING "' + nm + '" right now, outside its schedule')
@@ -240,12 +262,12 @@
             } else if (act === 'tskcreate' || act === 'tskchange') {
                 var name = val('.tsk-name').trim();
                 var cmd = val('.tsk-cmd').trim();
-                if (!name) { showMsg('dlMsg', 'A name is required.', false); return; }
-                if (!cmd) { showMsg('dlMsg', 'A command is required - an empty one would schedule nothing.', false); return; }
+                if (!name) { dlSay('A name is required.', false); return; }
+                if (!cmd) { dlSay('A command is required - an empty one would schedule nothing.', false); return; }
                 op = { op: (act === 'tskcreate' ? 'create' : 'change'), name: name, command: cmd };
                 if (isLinux) {
                     var sched = val('.tsk-cron').trim();
-                    if (!sched) { showMsg('dlMsg', 'A cron schedule of five fields is required, for example */15 * * * *.', false); return; }
+                    if (!sched) { dlSay('A cron schedule of five fields is required, for example */15 * * * *.', false); return; }
                     op.schedule = sched;
                     op.user = val('.tsk-cronuser').trim() || 'root';
                 } else {
@@ -269,13 +291,13 @@
             var body = { nodeId: id, ops: JSON.stringify([op]) };
             if (needsConfirm) {
                 var typed = window.prompt(what + ' on "' + devName + '". Type the device name to confirm:', '');
-                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { showMsg('dlMsg', 'Confirmation does not match the device name - nothing was sent.', false); return; }
+                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { dlSay('Confirmation does not match the device name - nothing was sent.', false); return; }
                 body.confirm = typed.trim();
             } else if (!window.confirm(what.charAt(0).toUpperCase() + what.substring(1) + ' on "' + devName + '"?')) { return; }
 
             post('tsk_apply', body).then(function (r) {
-                if (r.error) { showMsg('dlMsg', r.error, false); return; }
-                showMsg('dlMsg', 'Dispatched. The answer says per operation whether the device accepted it - press Refresh details when it arrived.', true);
+                if (r.error) { dlSay(r.error, false); return; }
+                dlSay('Dispatched. The answer says per operation whether the device accepted it - press Refresh when it arrived.', true);
                 after(5000);
-            }).catch(function (e) { showMsg('dlMsg', e.message, false); });
+            }).catch(function (e) { dlSay(e.message, false); });
         }

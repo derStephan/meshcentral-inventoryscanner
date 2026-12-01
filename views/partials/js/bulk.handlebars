@@ -1,0 +1,295 @@
+        // ---------- bulk operations (v6.0.0, issue #18) ----------
+        //
+        // Everything that can run on SEVERAL devices at once, in one tree - the register that replaced the row of
+        // bulk buttons above the device list. The tree is ordered like the tree of the device's Manage dialog, so
+        // an option is found in the same place whether it is done for one device or for many.
+        //
+        // Two rules from the issue, both implemented here:
+        //  - the device selection is the SHARED picker of Software > Deployment (js/devpicker.handlebars), so
+        //    "whole locations and/or single devices" behaves identically in both places;
+        //  - a device an option does not apply to is OMITTED from that option's selection (the deploy tab keeps
+        //    showing such a device disabled, because there every device is a candidate).
+        //
+        // The actions themselves are not re-implemented: they call the same routes and the same wrapper functions
+        // (osFleetUpdates, osUpgradeFleet) the per-device branches use. The two rebooting actions are NOT here on
+        // purpose - a force restart and a PC reset stay per device, in the Manage dialog, with the typed name.
+
+        var bkApp = { branch: '', group: 'updates' };
+
+        /**
+         * @brief The tree of bulk options. `fit` decides which devices an option can use (devices that fail it
+         * are left out of the picker), `online` whether the run needs the device to be reachable now.
+         */
+        function bkTree() {
+            var win = function (d) { return d.platform === 'windows'; };
+            var wl = function (d) { return d.platform === 'windows' || d.platform === 'linux'; };
+            var all = function () { return true; };
+            return [
+                {
+                    key: 'updates', label: 'Updates & restart', items: [
+                        { key: 'appupdates', label: 'Software updates (winget)', help: 'bk.appupdates', fit: win, online: true, why: 'winget is the Windows package manager' },
+                        { key: 'osupdate', label: 'OS updates', help: 'bk.osupdate', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'osupgrade', label: 'OS upgrade to the next release', help: 'bk.osupgrade', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'troubleshoot', label: 'Windows Update repair', help: 'bk.troubleshoot', fit: win, online: true, why: 'the Windows Update stack only exists on Windows' }
+                    ]
+                },
+                {
+                    key: 'accounts', label: 'Accounts', items: [
+                        { key: 'users', label: 'Read local accounts & profiles', help: 'bk.users', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'setpw', label: 'Set one administrator password', help: 'bk.setpw', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'network', label: 'Network', items: [
+                        { key: 'netlist', label: 'Read the network configuration', help: 'bk.netlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'automation', label: 'Scheduled work', items: [
+                        { key: 'tsklist', label: 'Read scheduled tasks / cron jobs', help: 'bk.tsklist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'licenses', label: 'Licenses', items: [
+                        { key: 'licenses', label: 'Collect license keys', help: 'bk.licenses', fit: win, online: true, why: 'the license rules read the Windows registry, files and WMI' }
+                    ]
+                },
+                {
+                    key: 'diagnostics', label: 'Diagnostics', items: [
+                        { key: 'syslogs', label: 'Read logs & events', help: 'bk.syslogs', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'asset', label: 'Asset management', items: [
+                        { key: 'asset', label: 'Push to the external system', help: 'bk.asset', fit: all, online: false, why: '' }
+                    ]
+                }
+            ];
+        }
+
+        /** @brief Find one option in the tree. */
+        function bkItem(key) {
+            var found = null;
+            bkTree().forEach(function (g) { g.items.forEach(function (it) { if (it.key === key) { found = it; } }); });
+            return found;
+        }
+
+        /** @brief Open the register: load the picker data and the OS state the fleet buttons count over. */
+        function loadBulkSection() {
+            var info = $('bkRunInfo');
+            dpLoad().then(function () {
+                // osApp.status feeds osUpgradeFleet()/osFleetUpdates() - one source, the same answer the device
+                // list uses, so the fleet buttons count the same devices here as they do there
+                return post('os_status', {});
+            }).then(function (os) {
+                osApp.status = os || null;
+                bkRenderTree();
+                if (!bkApp.branch || !bkItem(bkApp.branch)) {
+                    var first = bkTree()[0].items[0].key;
+                    bkSelect(first);
+                } else {
+                    bkSelect(bkApp.branch);
+                }
+            }).catch(function (e) { showMsg('bkMsg', 'Failed to load the device selection: ' + e.message, false); });
+        }
+
+        /** @brief Paint the tree: one group expanded at a time, like the Manage dialog of a device. */
+        function bkRenderTree() {
+            var host = $('bkTree');
+            if (!host) { return; }
+            var h = '';
+            bkTree().forEach(function (g) {
+                var open = (g.key === bkApp.group);
+                h += '<button class="mtree-group' + (open ? ' open' : '') + '" data-bkgroup="' + g.key + '" data-help="tree.group">'
+                    + '<span class="mtree-twisty">' + (open ? '&#9660;' : '&#9654;') + '</span> ' + esc(g.label) + '</button>';
+                if (!open) { return; }
+                g.items.forEach(function (it) {
+                    h += '<button class="mtree-item' + (it.key === bkApp.branch ? ' active' : '') + '" data-bkbranch="' + it.key + '" data-help="' + it.help + '">' + esc(it.label) + '</button>';
+                });
+            });
+            host.innerHTML = h;
+        }
+
+        /** @brief Show exactly one option: what it does, its own controls, the shared picker and the run button. */
+        function bkSelect(key) {
+            var item = bkItem(key);
+            if (!item) { return; }
+            bkApp.branch = key;
+            var grp = null;
+            bkTree().forEach(function (g) { g.items.forEach(function (it) { if (it.key === key) { grp = g.key; } }); });
+            if (grp) { bkApp.group = grp; }
+            bkRenderTree();
+            var pane = $('bkPane');
+            if (!pane) { return; }
+            var extra = '';
+            if (key === 'appupdates') {
+                extra = '<div class="mbar"><label class="dlselall" data-help="bk.dry"><input type="checkbox" id="bkDry"> dry run - list what would be updated and change nothing</label></div>'
+                    + '<div class="hint">Explicitly selected devices run even when they are on the winget exclusion list; the automatic updater and the fleet buttons honour that list. The ignore list always applies.</div>';
+            } else if (key === 'osupdate') {
+                extra = '<div class="mbar" style="margin-top:8px"><span class="hint">Fleet scope instead of a selection:</span>'
+                    + '<button class="green" data-bkact="fleetupd" data-help="os.upd">force OS updates on ALL non-excluded devices</button></div>';
+            } else if (key === 'osupgrade') {
+                extra = '<div class="mbar"><span class="hint">Which devices:</span><select id="bkScope" class="filter-select" data-help="bk.scope">'
+                    + '<option value="all">every provably outdated device in the selection</option>'
+                    + '<option value="urgent">only the urgent ones (support ended or ending soon)</option></select></div>'
+                    + '<div class="mbar" style="margin-top:8px"><span class="hint">Fleet scope instead of a selection:</span>'
+                    + '<button class="red" data-bkact="fleetupgurgent" data-help="os.upgurgent">force OS Upgrade (urgent)</button>'
+                    + '<button class="purple" data-bkact="fleetupgall" data-help="os.upg">force OS Upgrade (all)</button>'
+                    + '<span id="bkOsRef" class="hint"></span></div>';
+            } else if (key === 'setpw') {
+                extra = '<div class="mbar"><span class="hint">Account:</span><select id="bkPwTarget" class="filter-select" data-help="bk.pwtarget">'
+                    + '<option value="builtin">the built-in administrator (resolved on each device)</option>'
+                    + '<option value="named">the account named here:</option></select>'
+                    + '<input id="bkPwName" type="text" class="filter-input" style="min-width:150px" placeholder="account name">'
+                    + '<input id="bkPw1" type="password" class="filter-input" style="min-width:170px" placeholder="new password (8-120)" autocomplete="new-password">'
+                    + '<input id="bkPw2" type="password" class="filter-input" style="min-width:140px" placeholder="repeat" autocomplete="new-password"></div>'
+                    + '<div class="hint">One password for the chosen administrator account on every selected ONLINE device, one run per device. The password is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again. Offline and unsupported devices are reported as skipped, never queued.</div>';
+            } else if (key === 'syslogs') {
+                extra = '<div class="hint">Reads the error and warning events of the last 14 days plus each device\'s own log files. Searching the stored events of the whole fleet is under Devices &gt; Logs &amp; events.</div>';
+            } else if (key === 'asset') {
+                extra = '<div class="hint">This is the only action that lets data LEAVE the server, and it works from what is stored - the devices do not have to be online. The target, the credentials and the mapping are configured under Settings &gt; Asset management.</div>';
+            }
+            pane.innerHTML = '<div class="msec wide"><h4>' + esc(item.label) + '</h4>'
+                + '<div class="hint" style="margin-bottom:6px">' + bkExplain(key) + '</div>'
+                + extra
+                + '<h4 style="margin-top:12px">Devices</h4>'
+                + '<div class="mbar"><span class="hint">Tick whole locations and/or single devices - devices this option cannot use are not listed.</span>'
+                + '<button class="small" data-bkact="refresh" data-help="bk.refresh">Refresh the device list</button></div>'
+                + '<div class="table-container" style="max-height:340px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default;width:320px">Location</th><th style="cursor:default">Devices</th></tr></thead>'
+                + '<tbody id="bkTargetBody"><tr><td colspan="2" style="color:#888">Loading...</td></tr></tbody></table></div>'
+                + '<div class="controls" style="margin-top:8px"><span id="bkSelInfo" class="hint"></span></div>'
+                + '<div class="controls"><button class="green" data-bkact="run" data-help="' + item.help + '">Run on the selected devices</button>'
+                + '<span id="bkRunInfo" class="hint"></span></div>'
+                + '</div>';
+            dpRender('bkTargetBody', { applicable: item.fit, omit: true, why: item.why, infoId: 'bkSelInfo' });
+            dpBind('bkTargetBody', 'bkSelInfo');
+            var ref = $('bkOsRef');
+            if (ref) {
+                var cur = (osApp.status && osApp.status.current) || {};
+                ref.textContent = 'Upgrade reference: ' + (cur.windows11 ? ('Windows 11 ' + cur.windows11) : 'Windows 11 unknown')
+                    + ' · ' + (cur.ubuntuLts ? ('Ubuntu ' + cur.ubuntuLts + ' LTS') : 'Ubuntu unknown');
+            }
+        }
+
+        /** @brief One sentence per option: what it does to the selected devices and what it never does. */
+        function bkExplain(key) {
+            switch (key) {
+                case 'appupdates': return 'Runs the winget update on the selected ONLINE Windows devices: every pending package except the ones on the ignore list. Nothing reboots a device; a pending restart is only reported.';
+                case 'osupdate': return 'Installs the pending operating-system updates. Windows uses the built-in Windows Update agent (feature upgrades excluded), Linux the distribution package manager. Never reboots - a needed restart is reported per device.';
+                case 'osupgrade': return 'Upgrades to the NEXT operating-system release (Windows 10 to the current Windows 11 release, Ubuntu to the next LTS) - only devices that are provably outdated and have an upgrade path. This run does not reboot; the device must be restarted afterwards, so plan a maintenance window.';
+                case 'troubleshoot': return 'Applies the repairs of the Windows Update troubleshooter: restart the update services, reset the download cache and catroot2, re-assert the automatic start types. Never reboots, never resets winsock or the proxy.';
+                case 'users': return 'Runs the READ-ONLY listing of local accounts and profiles. Nothing is changed on any device; changing accounts is per device in the Manage dialog.';
+                case 'setpw': return 'Sets ONE new password for the chosen administrator account on every selected online device.';
+                case 'netlist': return 'Runs the READ-ONLY listing of interfaces, addresses, DNS servers, routes and WLAN profiles. Changing network settings is per device in the Manage dialog, because it can cut a device off.';
+                case 'tsklist': return 'Runs the READ-ONLY listing of scheduled tasks (Windows) or cron jobs and systemd timers (Linux). Creating or changing a task is per device in the Manage dialog.';
+                case 'licenses': return 'Reads the license keys with the configured rules - read-only, as SYSTEM, only while the master switch under Software &gt; License keys is on. The keys stay on this server and are never logged.';
+                case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
+                case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
+                default: return '';
+            }
+        }
+
+        /** @brief Report the outcome of a batch run and keep the lists fresh while it is in flight. */
+        function bkAfterRun(d, skippedOffline) {
+            var info = $('bkRunInfo');
+            if (d && d.busy) { if (info) { info.textContent = 'another batch is already running - try again when it finishes.'; } return; }
+            if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
+            if (info) {
+                info.textContent = 'started' + (skippedOffline ? (' - ' + skippedOffline + ' offline device(s) skipped') : '') +
+                    '. The device list updates while the run is in flight.';
+            }
+            setTimeout(function () { if (typeof loadDeviceList === 'function') { loadDeviceList(); } }, 2500);
+        }
+
+        /** @brief Run the selected option over the selected devices. */
+        function bkRun(key) {
+            var item = bkItem(key);
+            if (!item) { return; }
+            var sel = dpSelection('bkTargetBody');
+            if (sel.nodeIds.length === 0) { showMsg('bkMsg', 'Select devices or whole locations first.', false); return; }
+            var ids = item.online ? sel.onlineIds : sel.nodeIds;
+            var skipped = sel.nodeIds.length - ids.length;
+            if (item.online && ids.length === 0) {
+                showMsg('bkMsg', 'None of the selected devices is online - this option needs the device to answer.', false);
+                return;
+            }
+            var csv = ids.join(',');
+            var label = sel.summary || (ids.length + ' device(s)');
+
+            if (key === 'appupdates') {
+                var dry = !!($('bkDry') && $('bkDry').checked);
+                post('wg_run', { nodeIds: csv, dry: dry ? 'true' : 'false' }).then(function (d) { bkAfterRun(d, skipped); }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'osupdate') {
+                post('os_run', { mode: 'update', nodeIds: csv }).then(function (d) { bkAfterRun(d, skipped); }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'osupgrade') {
+                var scope = ($('bkScope') && $('bkScope').value) || 'all';
+                if (!window.confirm('Upgrade the OS release on ' + ids.length + ' selected device(s) (' + scope + ')? They must reboot afterwards - the tool never reboots them.')) { return; }
+                post('os_run', { mode: 'upgrade', nodeIds: csv, scope: scope }).then(function (d) { bkAfterRun(d, skipped); }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'setpw') {
+                var tgt = ($('bkPwTarget') || {}).value || 'builtin';
+                var nm = (($('bkPwName') || {}).value || '').trim();
+                var p1 = ($('bkPw1') || {}).value || '', p2 = ($('bkPw2') || {}).value || '';
+                if (tgt === 'named' && !nm) { showMsg('bkMsg', 'Name the account whose password should be set.', false); return; }
+                if (p1 !== p2) { showMsg('bkMsg', 'The two password fields do not match.', false); return; }
+                if (p1.length < 8 || p1.length > 120) { showMsg('bkMsg', 'The password must be 8 to 120 characters long.', false); return; }
+                if (!window.confirm('Set a new password for the ' + (tgt === 'builtin' ? 'BUILT-IN administrator' : 'account "' + nm + '"') + ' on ' + ids.length + ' selected online device(s)?')) { return; }
+                post('lu_setpw', { nodeIds: csv, target: tgt, accountName: nm, password: p1, password2: p2 }).then(function (d) {
+                    var f1 = $('bkPw1'), f2 = $('bkPw2');
+                    if (f1) { f1.value = ''; } if (f2) { f2.value = ''; }
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (s) { return String(s.id).split('/').pop() + ' (' + s.why + ')'; }).join(', ');
+                    showMsg('bkMsg', 'Password change started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'asset') {
+                // the only operation that sends data OFF this server -> explicit consent every time
+                if (!window.confirm('Push the inventory of ' + ids.length + ' selected device(s) (' + label + ') to the external asset-management system? This leaves the server.')) { return; }
+                post('as_push', { nodeIds: csv }).then(function (d) { bkAfterRun(d, skipped); }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'syslogs' && !window.confirm('Read the error/warning events of ' + ids.length + ' selected device(s)? This is read-only on every device.')) { return; }
+            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
+            if (!route) { showMsg('bkMsg', 'This option has no batch run.', false); return; }
+            Promise.all(ids.map(function (id) { return post(route, { nodeId: id }); })).then(function (rs) {
+                var errs = rs.filter(function (r) { return r && r.error; });
+                if (errs.length === rs.length && rs.length) { showMsg('bkMsg', 'Every device refused: ' + errs[0].error, false); return; }
+                bkAfterRun({ started: true }, skipped + errs.length);
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        // one delegated handler for the tree and the buttons of the open option
+        $('bkPane').addEventListener('click', function (e) {
+            var b = e.target;
+            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bkact'))) { b = b.parentNode; }
+            if (!b || b === this) { return; }
+            var act = b.getAttribute('data-bkact');
+            if (act === 'run') { bkRun(bkApp.branch); }
+            else if (act === 'refresh') { dpInvalidate(); loadBulkSection(); }
+            else if (act === 'fleetupd') { osFleetUpdates(); }
+            else if (act === 'fleetupgurgent') { osUpgradeFleet('urgent'); }
+            else if (act === 'fleetupgall') { osUpgradeFleet('all'); }
+        });
+        $('bkTree').addEventListener('click', function (e) {
+            var b = e.target;
+            while (b && b !== this && !(b.getAttribute && (b.getAttribute('data-bkbranch') || b.getAttribute('data-bkgroup')))) { b = b.parentNode; }
+            if (!b || b === this) { return; }
+            if (b.getAttribute('data-bkgroup')) {
+                var g = b.getAttribute('data-bkgroup');
+                bkApp.group = g;
+                var first = null;
+                bkTree().forEach(function (x) { if (x.key === g && x.items.length) { first = x.items[0].key; } });
+                bkRenderTree();
+                if (first) { bkSelect(first); }
+                return;
+            }
+            bkSelect(b.getAttribute('data-bkbranch'));
+        });

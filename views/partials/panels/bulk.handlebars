@@ -1,0 +1,22 @@
+        <div class="tab-content" id="tab-bulk" data-main="devices" data-sub="bulk">
+            <div class="info">
+                Everything this plugin can run on <strong>several devices at once</strong>, as a tree - one option
+                open at a time, so the option you are working on gets the whole width. Pick an option, choose whole
+                locations and/or single devices with the same picker the deployment uses, and run it.
+                <br><br>
+                A device an option cannot use is <strong>left out of that option's selection</strong> (a Linux
+                device never appears under winget, a Windows device never under cron). Offline devices stay listed
+                and flagged: read-only collections skip them, queued work waits for them.
+                <br><br>
+                The two actions that <strong>restart</strong> a machine - a force restart and a PC reset - are
+                deliberately NOT here: they are per device, in the device's <em>Manage</em> dialog, and always ask
+                for the device name to be typed.
+            </div>
+            <div class="mtwrap">
+                <nav class="mtree" id="bkTree"><div class="hint">loading...</div></nav>
+                <div class="mcol">
+                    <div id="bkMsg"></div>
+                    <section class="mpane" id="bkPane"><div class="msec wide"><div class="hint">Choose an option on the left.</div></div></section>
+                </div>
+            </div>
+        </div>

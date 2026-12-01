@@ -1,0 +1,135 @@
+        // ---------- shared location / device picker (v6.0.0, issue #18) ----------
+        //
+        // ONE implementation of "choose whole locations and/or single devices", used by Software > Deployment
+        // (where it came from) and by Devices > Bulk operations. The issue asks for the bulk register to reuse
+        // exactly this selection, so it is a component now instead of a second copy that could drift.
+        //
+        // Two modes, because the two callers need different honesty:
+        //   omit = false  a device the option cannot use is shown but DISABLED with the reason (Deployment:
+        //                 every device is a candidate, only ones without a reported Windows/Linux OS are not)
+        //   omit = true   such a device is left out entirely (bulk operations: "if an option does not apply to
+        //                 a device, omit that device from that selection")
+        // The data comes from the same two read-only routes the deploy tab uses: sw_devices and get_locations.
+
+        var dpData = { devices: null, locations: null, loading: null };
+
+        /** @brief Load (once, coalesced) the device and location lists this picker is built from. */
+        function dpLoad() {
+            if (dpData.devices != null && dpData.locations != null) { return Promise.resolve(dpData); }
+            if (dpData.loading) { return dpData.loading; }
+            dpData.loading = Promise.all([post('sw_devices', {}), post('get_locations', {})]).then(function (r) {
+                dpData.devices = (r[0] && r[0].devices) || [];
+                dpData.locations = (r[1] && r[1].locations) || [];
+                dpData.loading = null;
+                return dpData;
+            }).catch(function (e) { dpData.loading = null; throw e; });
+            return dpData.loading;
+        }
+
+        /** @brief Drop the cached lists so the next render re-reads them (after a run changed online states). */
+        function dpInvalidate() { dpData.devices = null; dpData.locations = null; }
+
+        /**
+         * @brief Render the picker into a <tbody>.
+         * @param {string} hostId - The tbody element id.
+         * @param {object} opts - { applicable: fn(dev)->bool, omit: bool, why: string, infoId: string }
+         */
+        function dpRender(hostId, opts) {
+            var host = $(hostId);
+            if (!host) { return; }
+            opts = opts || {};
+            var byMesh = {};
+            (dpData.devices || []).forEach(function (d) { var k = d.meshid || '?'; if (!byMesh[k]) { byMesh[k] = []; } byMesh[k].push(d); });
+            var html = '', shown = 0, hidden = 0;
+            (dpData.locations || []).forEach(function (loc) {
+                var devs = (byMesh[loc.id] || []).filter(function (d) {
+                    var ok = (typeof opts.applicable === 'function') ? !!opts.applicable(d) : true;
+                    if (ok) { shown++; } else { hidden++; }
+                    return ok || !opts.omit;
+                });
+                var cells = devs.map(function (d) {
+                    var ok = (typeof opts.applicable === 'function') ? !!opts.applicable(d) : true;
+                    if (opts.omit && !ok) { return ''; }
+                    var off = d.online ? '' : ' <span style="color:#a33">(offline)</span>';
+                    var pt = ok ? '' : ' <span style="color:#8a6d3b" title="' + esc(opts.why || 'this option does not apply to this device') + '">[n/a]</span>';
+                    return '<label style="font-weight:400;display:inline-block;margin:1px 10px 1px 0;white-space:nowrap"><input type="checkbox" class="swDevc" value="' + esc(d.id) + '" data-online="' + (d.online ? '1' : '0') + '"' + (ok ? '' : ' disabled') + '> ' + esc(d.given || d.host) + off + pt + '</label>';
+                }).join('');
+                html += '<tr><td style="vertical-align:top;width:200px"><label style="font-weight:600;white-space:nowrap"><input type="checkbox" class="swLocc" value="' + esc(loc.id) + '"> ' + esc(loc.name) + '</label><div class="hint">' + devs.length + ' device(s)</div></td><td><div style="display:flex;flex-wrap:wrap">' + (cells || '<span class="hint">no devices</span>') + '</div></td></tr>';
+            });
+            if (html === '') { html = '<tr><td colspan="2" style="color:#888">No device groups found.</td></tr>'; }
+            // one click for "every device this option can use" - the boxes it cannot use are not listed at
+            // all (omit) or are disabled, and a disabled box is never ticked by this
+            html = '<tr><td colspan="2" style="background:#f7fafd"><label style="font-weight:600;white-space:nowrap">' +
+                '<input type="checkbox" class="swAllc" data-help="dp.selectall"> select every device listed here</label></td></tr>' + html;
+            host.innerHTML = html;
+            host.setAttribute('data-dp-shown', String(shown));
+            host.setAttribute('data-dp-hidden', String(hidden));
+            if (opts.infoId) { dpUpdateInfo(hostId, opts.infoId); }
+        }
+
+        /** @brief The summary line under the picker: whole locations plus additionally ticked devices. */
+        function dpUpdateInfo(hostId, infoId) {
+            var el = $(infoId);
+            if (!el) { return; }
+            var s = dpSelection(hostId);
+            var txt = '';
+            if (s.meshIds.length > 0) { txt += s.meshIds.length + ' whole location(s)'; }
+            if (s.extra > 0) { txt += (txt === '' ? '' : ' + ') + s.extra + ' additional device(s)'; }
+            if (txt === '') { txt = 'no targets selected'; } else { txt += ' selected'; }
+            if (s.offline > 0) { txt += ' - ' + s.offline + ' of them offline (skipped by operations that need the device)'; }
+            var host = $(hostId);
+            var hid = host ? parseInt(host.getAttribute('data-dp-hidden') || '0', 10) : 0;
+            if (hid > 0) { txt += ' - ' + hid + ' device(s) this option does not apply to are left out'; }
+            el.textContent = txt;
+        }
+
+        /**
+         * @brief Read the current selection. Ticked locations are EXPANDED into their device ids, so a caller
+         * that can only send node ids (most of them) still hits every device of a whole location.
+         * @param {string} hostId - The tbody element id.
+         * @returns {object} { nodeIds, onlineIds, meshIds, extra, offline, summary }
+         */
+        function dpSelection(hostId) {
+            var out = { nodeIds: [], onlineIds: [], meshIds: [], extra: 0, offline: 0, summary: '' };
+            var host = $(hostId);
+            if (!host) { return out; }
+            var byId = {};
+            (dpData.devices || []).forEach(function (d) { byId[d.id] = d; });
+            var trs = host.querySelectorAll('tr');
+            for (var r = 0; r < trs.length; r++) {
+                var lc = trs[r].querySelector('.swLocc');
+                var dc = trs[r].querySelectorAll('.swDevc');
+                var locOn = (lc != null && lc.checked);
+                if (locOn) { out.meshIds.push(lc.value); }
+                for (var i = 0; i < dc.length; i++) {
+                    var take = locOn || dc[i].checked;
+                    if (!take || dc[i].disabled) { continue; }
+                    var id = dc[i].value;
+                    if (out.nodeIds.indexOf(id) >= 0) { continue; }
+                    out.nodeIds.push(id);
+                    var d = byId[id];
+                    if (d && d.online) { out.onlineIds.push(id); } else { out.offline++; }
+                    if (!locOn) { out.extra++; }
+                }
+            }
+            var parts = [];
+            if (out.meshIds.length) { parts.push('all devices of ' + out.meshIds.length + ' whole location(s)'); }
+            if (out.extra) { parts.push(out.extra + ' selected device(s)'); }
+            out.summary = parts.join(' + ');
+            return out;
+        }
+
+        /** @brief Keep the summary line live while boxes are ticked. */
+        function dpBind(hostId, infoId) {
+            var host = $(hostId);
+            if (!host || host.getAttribute('data-dp-bound') === '1') { return; }
+            host.setAttribute('data-dp-bound', '1');
+            host.addEventListener('change', function (e) {
+                var t = e.target;
+                if (t && t.className && String(t.className).indexOf('swAllc') >= 0) {
+                    var boxes = host.querySelectorAll('.swDevc, .swLocc');
+                    for (var i = 0; i < boxes.length; i++) { if (!boxes[i].disabled) { boxes[i].checked = t.checked; } }
+                }
+                dpUpdateInfo(hostId, infoId);
+            });
+        }
