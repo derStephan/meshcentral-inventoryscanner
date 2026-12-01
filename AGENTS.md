@@ -142,7 +142,7 @@ Consequences an agent must respect:
 | `lib/inventory.js` | stored software/patch maps, `pruneSuperseded` (+ `pruneNameKey`/`pruneArchSig`/`pruneNameToken`), `getStoredSoftware`, `getWindowsUpdates` |
 | `lib/collector.js` | agent software/`winupdates` requests, `installRouteHook`, `onAgentResponse` reply ownership, per-node JSON cache, collection schedule, `hook_agentCoreIsStable` |
 | `lib/scheduling.js` | `scannerConfig`, `runScheduledScans`, `notifyAdmins`, `scheduleScans`, `load/saveScans`, `SEVERITY_RANK`, `longTimeout` |
-| `lib/winget.js` | `wgBuildScript`/`wgTransport`/queue/pump/watchdogs, results+log persistence, `wgNodeDue`/`wgSweepOnce`/`scheduleWingetUpdates`, `psTranscriptLines`, `wingetConfig`, and the SHARED answer codec every engine uses: `wgPayloadFromText` (plain JSON), `wgPayloadFromTextB64` (base64 of the UTF-8 JSON, plain JSON still accepted), `wgAnswerPs`/`wgAnswerPsInline`/`wgAnswerSh` (v5.8.1 - one definition of an answer line per shell, see "Answer transport") |
+| `lib/winget.js` | `wgBuildScript`/`wgTransport`/queue/pump/watchdogs, results+log persistence, `wgNodeDue`/`wgSweepOnce`/`scheduleWingetUpdates`, `psSafeDirLines` (the ACL-protected device folder, extracted in v5.9.0 so an engine can write a file there WITHOUT starting a transcript) + `psTranscriptLines`, `wingetConfig`, and the SHARED answer codec every engine uses: `wgPayloadFromText` (plain JSON), `wgPayloadFromTextB64` (base64 of the UTF-8 JSON, plain JSON still accepted), `wgAnswerPs`/`wgAnswerPsInline`/`wgAnswerSh` (v5.8.1 - one definition of an answer line per shell, see "Answer transport") |
 | `lib/winget-handlers.js` | `wg_get_config`, `wg_save_config`, `wg_toggle_exclude` + `wg_toggle_ignore` (v5.4.0: the atomic single-key routes - see the "never save a whole config form from another view" rule), `wg_run`, `wg_status`, `wg_programs` handlers |
 | `lib/osupdate.js` | OS batch engine: `osBuildWindowsScript`, `osBuildLinuxScript`, `osLinuxTransport`, targeting/`osUpgradeInfo`/`osUrgency`, `os_run` + `os_status` handlers |
 | `lib/devreset.js` | per-device Windows PC reset (v4.5.0, one of the TWO rebooting features - the other is `lib/devreboot.js`): `devBuildProbeScript`/`devBuildResetScript`, `devDispatch`, `devModeAllowed`/`devProbeFresh`/`devBitlockerState` gates, `devHandleResponse`/`devResetTimeout`, `dr_status`/`dr_probe`/`dr_reset` handlers, `device-reset.json` + `device-reset.log` |
@@ -151,6 +151,7 @@ Consequences an agent must respect:
 | `lib/license.js` | license keys/info in the software CSV (v4.8.0): curated `license-table.json` + remote fetch + custom rules (`applyLicenseTableText`/`sanitizeLicenseRules`/`licenseRulesForApp`), read-only `licenseBuildScript`, `licenseAppRules(rows)` (since v5.1.0 fed by `obj.fetchNodeSoftware`, so a program that only exists in the sysinfo doc is matched too - it used to see fewer programs than the CSV listed), `licDispatch`/`licHandleResponse`/`licTimeout`, `licSweepOnce` (one pass over all online Windows devices - used by BOTH the `all=true` route and the scheduler, v5.2.0), `scheduleLicenseCollection` (only when the master switch is on AND `licenseCollectIntervalHours` > 0; default 0 = on demand only), per-node `data/<node>/license.json`, `lic_status`/`lic_collect`/`get_license_table`/`add_license`/`remove_license`, `license-collection.log`. Since v5.5.0 (issue #10) rules may carry `perUser:true` (registry path written `HKCU:\...` read from every ALREADY-LOADED hive `Registry::HKEY_USERS\<SID>`; file path with a `{{profile}}` placeholder per profile dir) and ONE `*` wildcard (registry subkey segment enumerated, <=20 matches; file leaf pattern, <=5 files); users come read-only from ProfileList, capped at `LIC_MAX_USERS` (20); offline hives are NEVER loaded (`reg load`/`LoadKey` are rejected by the script-shape test); answer items carry `user`; `licenseMapForNode` is FIRST-OK-WINS (the old last-wins let a failing rule mask a found value) and puts the user into the source string (`registry (user: alice)`) for the CSV. Since v5.6.0 the `SoftwareLicensingProduct` read also returns the license TYPE and activation state of every Microsoft license (`Name`/`LicenseFamily` edition, `ProductKeyChannel`, `LicenseStatus`, `GracePeriodRemaining`, `EvaluationEndDate`, `ApplicationID`), translated server-side by `MS_LICENSE_STATUS`/`msLicenseStatusText`/`msLicenseChannelType` and counted by `msLicenseSummary` (a MISSING status counts as `unknown`, never as a violation); still only the last five characters of a key - no `DigitalProductId` decode, no `OA3xOriginalProductKey`, no `slmgr` (pinned by a test) |
 | `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. **UI since v5.8.2: this engine has no page of its own** (the old `Devices > Local users` panel was prose plus a log) - `lu_status` joins the device-list merge (*Users* column), the Details dialog does everything for one device (`lu_get` to render, `lu_list` to re-read, `lu_apply` for the ops, `lu_delprofiles` for the ticked profiles), the batch row uses `lu_list` and the password form uses `lu_setpw`, and the log is a button at the bottom of the device list (`get_log type users`). The routes and their gates are unchanged. |
 | `lib/syslogs.js` | logs & events for troubleshooting (issue #14, v5.8.0): READ-ONLY collection of Error+Warning events (`Get-WinEvent -FilterHashtable` over System/Application/Setup/`Microsoft-Windows-WindowsUpdateClient/Operational`, last `SY_MAX_AGE_DAYS`=14 days, capped `SY_MAX_EVENTS`=400; Linux journalctl `-p warning` else the error/warning lines of /var/log/syslog|messages) plus up to `syslogMaxCustomFiles` admin-configured log files PER DEVICE (default `SY_MAX_CUSTOM_FILES`=12, allowed 1..50 - a SERVER setting since v5.8.1, read through `syConfig().maxCustomFiles`; `sySanitizePaths(list, cap)`: absolute, no wildcard/shell chars, capped - per device on purpose so one machine's paths never ship to every server; loading the stored file passes the HARD maximum so a lowered setting only pauses the surplus paths, `syDispatch` sends the first N). The answer line is base64 of its UTF-8 JSON (`obj.wgAnswerPs`/`obj.wgAnswerSh`, v5.8.1) because event messages carry non-ASCII text, and the file-derived lines are additionally capped by `SY_MAX_FILE_EVENTS`. Stored per node in `data/<node>/syslog.json` (`syInventory`), searched server-side by `sySearch` (text/level/source/scope all|mesh|node, capped `SY_MAX_SEARCH`) and correlated by `syCorrelate` (source+id+level+`syShape` message shape, digits→#, groups with >1 device - a hint, not a diagnosis). Level words are derived from the event NUMBER, never `LevelDisplayName` (localized). Sessions `invscanner-sy-`, marker `@@INVSYL@@`, `syPending` in every pump/dispatch; optional schedule `syslogCollectIntervalHours` (default 0) via `sySweepOnce`/`syScheduleCollection`; routes `sy_status`/`sy_collect`/`sy_get`/`sy_search`/`sy_correlate`/`sy_custom_get`/`sy_custom_save`; log `syslog-collection.log` (counts only - event text can carry names/paths and is never logged). NO transcript on the device is not needed here (nothing secret is embedded), but the engine is read-only so it also never mutates. |
+| `lib/netsettings.js` | local network configuration of a device (issue #12, v5.9.0): READ-ONLY listing (`net_list`/`net_get`) of adapters (state, MAC, DHCP flag, which one carries the default route), addresses with prefix, DNS servers, the routing table and the stored WLAN profiles (Windows `Get-NetAdapter`/`Get-NetIPAddress`/`Get-DnsClientServerAddress`/`Get-NetRoute` plus the Wlansvc registry XML; Linux `/sys/class/net`, `ip -o`, resolv.conf/resolvectl, `nmcli`), and mutations (`net_apply`) as a DATA-ONLY op list validated by `netSanitizeOp`/`netSanitizeOps` (setdns/setip/setdhcp/addroute/delroute/addwifi/delwifi/connectwifi/disconnectwifi - no command text can reach a device). Connectivity-losing ops need the typed device name AND a risk acknowledgement (both re-checked server-side), and the DEVICE refuses again when the target interface carries the default route or the default route itself is touched. The WLAN profile XML is built server-side (`netWifiProfileXml`), written into the ACL-protected folder (`obj.psSafeDirLines`), used once and deleted; a run carrying a passphrase writes NO transcript. Profiles are never exported (`netsh wlan export` and `show profile ... key=clear` both disclose the key - neither string exists in the module, asserted). Sessions `invscanner-net-`, marker `@@INVNET@@`, `netPending` in every pump and dispatch, state `network-settings.json`, log `network-settings.log` (operation kinds, confirmations and counts - never an address, route, SSID or key). Linux: changes need NetworkManager, `ip route` changes are reported as non-persistent, and a WLAN passphrase is REFUSED because nmcli would expose it in the process list. No switch, no interval, no sweep - reading can be batched, changing never. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -224,6 +225,13 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     asset per device, created then patched). OFF by default, https only, no automatic push unless an interval is
     set, credentials managed in Settings and never displayed or logged again. It is the plugin's ONE deliberate
     off-server exit and is documented as such in SECURITY.md.
+13. **Local network configuration per device** (Devices > Device list, v5.9.0, issue #12): read a device's
+    interfaces, addresses, DNS servers, routes and stored WLAN profiles - and change them: the DNS servers of one
+    interface, a static address or back to DHCP, a static route added or deleted, a WLAN profile added, connected
+    or deleted. Reading can be batched over the ticked devices; changing is ALWAYS one device per run, needs the
+    device name typed plus a risk acknowledgement for anything that can drop the connection, and is refused a
+    second time by the device itself when the interface in question carries the default route. No schedule, no
+    fleet mutation, no reboot.
 
 ## Verified API facts (do not guess)
 
@@ -360,7 +368,7 @@ POST body `action=`:
     failed packages additionally get one `FAILED` line per package in `winget-update.log`, and upgraded
      packages that match (exactly or as substring) an ignore entry raise a `WARNING` line there |
 | `wg_programs` | — | the PACKAGES view (v3.0.0): aggregates `wgResults` per package id -> `{packages:[{id,name,ready,ok,failed,skipped,devices:[{node,label,state,from,to,time,dry}]}],note}` (≤400 packages, ≤200 devices each, sorted by ready+failed). `label` = admin given name first, then host name, then id; results of deleted devices are dropped; `not-installed` counts into `skipped` |
-| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset | whitelisted log tail (last 300 lines) |
+| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net | whitelisted log tail (last 300 lines) |
 | `sw_files` | — | installer library `{files:[{id,name,ext,size,sha256,time,by}], parts:[{uploadId,bytes}], limits:{chunkBytes,maxBytes,exts}, note}` |
 | `sw_upload` | `uploadId` (hex 8..40), `name`, `index`, `data` (base64url ≤ `chunkBytes` raw), `last` | chunked upload into `software/parts/<id>.part`; `{ok,next}`, order-error `{error,next,have}` or `{done,file}` (hash computed, committed as immutable `<newid>.<ext>`) |
 | `sw_delete_file` | `fileId` | removes an unused library entry + its file; refused (error) while a NOT-done task references it |
@@ -397,6 +405,10 @@ POST body `action=`:
 | `sy_search` | `text`, `level`, `source`, `meshId`, `nodeId`, `from`, `to`, optional `groups:'1'` | (v5.8.0) searches the stored events server-side (`{hits:[{nodeId,device,group,time,src,lvl,id,prov,msg}] (<=500, newest first), total, groups?}`); ids are format-validated (a well-formed but unknown mesh id yields no hits, not an error) |
 | `sy_correlate` | — | (v5.8.0) `{groups:[{key,src,id,lvl,prov,shape,devices,deviceNames,count,newest}]}` - stored events grouped by source+id+level+message shape, only groups seen on >1 device, biggest first, capped 50 |
 | `sy_custom_get` / `sy_custom_save` | `nodeId` / `nodeId`, `paths` (array or newline text) | (v5.8.0) the per-device log file list (`sy_custom_get` also answers `maxCustomFiles`, v5.8.1); save validates with `sySanitizePaths(list)` against the CONFIGURED maximum and REFUSES the whole list naming the offenders when one path is unusable (configuring logs must not silently half-apply); stored in `syslog-custom.json` |
+| `net_status` | — | (v5.9.0, issue #12) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,adapters,addresses,routes,wifis,ip,ops,error}|null,pending}], running}` - counts plus the primary IPv4 address, never a passphrase |
+| `net_list` | `nodeId` | (v5.9.0) dispatches the READ-ONLY network listing on one Windows/Linux device (`invscanner-net-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. The answer is stored in `network-settings.json` with its own `listTime`, so an apply run never wipes the listing |
+| `net_get` | `nodeId` | (v5.9.0) the STORED listing of one device (`{data:{time,listTime,adapters,addresses,routes,dns,wifis,results,error,networkManager}, pending}`); no device traffic - this is what the device list's Details dialog renders |
+| `net_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for risky ops), `riskAck` ('true' - required for address/DHCP/route/profile-add), `wifiKey` + `wifiKey2` | (v5.9.0) runs a validated DATA-ONLY op list on ONE device: setdns/setip/setdhcp/addroute/delroute/addwifi/delwifi/connectwifi/disconnectwifi (≤ 20 ops, at most ONE addwifi per run). `confirm` is re-checked against the device name server-side; a passphrase is compared twice, embedded base64 in the one-shot script, never stored/logged/returned, and REFUSED on Linux. Offline/unsupported/busy devices answer an error, they are never queued |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -718,6 +730,8 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 <plugins/inventoryscanner>/software/parts/       in-progress chunked uploads <uploadId>.part
 <plugins/inventoryscanner>/deploy-tasks.json     deploy tasks + per-device states (drives sw_status)
 <plugins/inventoryscanner>/software-deploy.log   deploy log, rotated at ~5 MB
+<plugins/inventoryscanner>/network-settings.json last network listing/run per device (v5.9.0)
+<plugins/inventoryscanner>/network-settings.log  network audit log, rotated at ~5 MB (no addresses, no keys)
 <datapath>/../meshcentral-files/tmp/invsw-*.ext   staging for the agent wget (MeshCentral's own temp area;
                                   swept after task close and >24 h; NOT under the plugin folder, because
                                   agentdownload.ashx serves exclusively from <filespath>/tmp)
@@ -815,6 +829,12 @@ Two consequences, both applied in v5.8.2: (1) **if the page would hold nothing b
 buttons it described (`lu.list`, `lu.onepw`, `lu.delete`, `dl.userscol`, `dl.setpw`, ...); its log became a button at
 the bottom of the device list. (2) **a server setting never belongs to an engine page** - the logs/events interval and
 the per-device file maximum moved to `Settings > General` (same field ids, so the ONE shared `doSaveSettings` path and
+
+The network engine (v5.9.0) is the proof that the rule carries a configuration-heavy feature: it has NO page at
+all - a *Network* column in the device list, three cards inside the Details dialog (interfaces/DNS, routes, WLAN
+profiles), one batch button for the read-only listing, and its log at the bottom of the page. The only `select` it
+owns chooses an INTERFACE of the device whose dialog is open: a property of that device, not a second device
+selection.
 `applyConfigSourceUi` revert wiring still work, and the revert message finally lands in a visible `#settingsMsg`).
 
 ## Winget auto-update engine (verified contracts)
@@ -1433,7 +1453,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 874 behavioral assertions at v5.8.1 (108 steps; 869 PASS + 5 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 917 behavioral assertions at v5.9.0 (109 steps; 917 PASS + 6 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -2479,3 +2499,68 @@ logs settings belong to Settings, and Device Details is a dialog instead of an e
   route rows, the nav list, the Details-dialog rule, the rowOf rule, two config-table rows, the device-selection rule
   and this history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.1 -> 5.8.2.
+
+
+v5.9.0 (this release): issue #12 - manage the local network configuration of a device, in the device list.
+- **New module `lib/netsettings.js`, no new page.** Reading is one read-only script per device (Windows
+  `Get-NetAdapter`/`Get-NetIPInterface`/`Get-NetIPAddress`/`Get-DnsClientServerAddress`/`Get-NetRoute` plus the
+  stored WLAN profiles; Linux `/sys/class/net`, `ip -o addr|route`, resolv.conf/resolvectl and `nmcli`). Changing
+  is a DATA-ONLY op list like the local-users engine: setdns, setip, setdhcp, addroute, delroute, addwifi,
+  delwifi, connectwifi, disconnectwifi - validated field by field, one unusable op refuses the whole list, ≤ 20 ops
+  and ONE profile addition per run. Routes `net_status`/`net_list`/`net_get`/`net_apply`, sessions
+  `invscanner-net-`, marker `@@INVNET@@`, state `network-settings.json`, log `network-settings.log`, `get_log`
+  type `net`, and `netPending` joined the one-runcommands-session-per-agent rule in all nine other engines.
+- **This engine can cut its own connection, so it is gated in three layers.** The browser must send the device
+  name typed for every connectivity-relevant op AND an explicit risk acknowledgement for address/DHCP/route/
+  profile-add changes; the server re-checks both; and the DEVICE re-checks the dangerous case itself - it refuses
+  an address change on the interface that carries the default route, and adding or deleting the default route,
+  unless the acknowledgement travelled with the run. A stale server-side view therefore cannot orphan a machine.
+  Reading can be batched over ticked devices; changing is always one device per run and is never scheduled.
+- **No secret is ever read, stored or logged.** Stored WLAN profiles come from the Wlansvc registry XML through a
+  four-tag extraction; `netsh wlan export` and `show profile ... key=clear` (both disclose the passphrase) appear
+  nowhere in the module and a test asserts that. A new profile's passphrase is typed twice, compared on the
+  server, embedded base64 in the one-shot script, and the profile XML is built SERVER-side (`netWifiProfileXml`),
+  written into the ACL-protected folder, handed to netsh once and deleted; such a run writes NO device transcript.
+  On Linux a passphrase is refused outright - nmcli would carry it as a visible command argument. The log records
+  operation kinds, confirmations and counts: never an address, a route, an SSID or a key.
+- **`obj.psSafeDirLines` extracted from `obj.psTranscriptLines`** (output byte-identical): the three lines that
+  resolve the agent folder or the ACL-protected `%ProgramData%\InventoryScanner` folder, so an engine can write a
+  file on the device WITHOUT starting a transcript. `%TEMP%` is never used - a standard user could pre-create a
+  file there that a SYSTEM process would then write through.
+- **Measured on a real Windows 11 (read-only), which found three defects no test could see:** `Get-NetRoute`
+  reports `DestinationPrefix` as ONE string, so `prefixLen` was always null; `Get-DnsClientServerAddress` reports
+  `AddressFamily` as a NUMBER (2/23) while `Get-NetIPAddress` reports a string; and `-IncludeHidden` plus the
+  loopback/pseudo interfaces returned 14 "adapters" where only 2 are configurable. All three fixed - the listing
+  now reports 2 adapters, 4 addresses, 2 DNS entries and 21 routes on that machine, with localized names
+  ("Bluetooth-Netzwerkverbindung") byte-exact through the v5.8.1 base64 transport. The cmdlet parameter names of
+  all six mutating cmdlets and the four `netsh wlan` syntaxes were verified read-only against the same machine.
+  NOT measurable there: the WLAN registry path and the profile add (that device has no wireless adapter) - both
+  are implemented from the documented schema and covered by the script-shape tests, and this is stated rather
+  than claimed as verified.
+- **Three real defects found by the new tests before shipping:** the passphrase was only compared when the
+  request's own `key` field was set (the panel deliberately keeps the secret out of the op list, so a mismatching
+  pair would have been ignored - `netWifiKeyOf` now derives the NEED from the ops and always validates a key that
+  was sent); `addwifi` was missing from the acknowledgement list (a profile that auto-connects can move a device
+  to another network); and the interface validator refused REAL Windows aliases because they are localized and can
+  contain a star, while the IPv6 validator accepted `fe80:::1`.
+- Tests: +1 step / +48 assertions (917 PASS + 6 SKIP / 109 steps): the validation matrix (interfaces, IPv4
+  without leading zeros, IPv6 by a real group parser, prefix ranges, SSID/profile charset, PSK range), the op
+  whitelist and the whole-list refusal, the risk/ack classes, the passphrase rules, the profile XML (incl.
+  escaping and the open-network case), the read-only Windows list script (no mutating cmdlet, no keyMaterial, no
+  export, no key=clear), the apply script (no transcript with a key, transcript + marker-before-stop without one,
+  the protected folder, the delete-after-use, the device-side ack guards, no reboot), the Linux scripts
+  (read-only listing, here-docs, no /tmp file, the passphrase refusal, the non-persistent route note, `sh -n` in
+  CI), the PowerShell parser over all three generated scripts, the two new builders inside the v5.8.1 transport
+  dictionaries (now 15 PowerShell + 9 shell), the dispatch gates (macOS, offline, busy), a consumed answer stored
+  with a localized alias and an Umlaut SSID intact, the state file round trip, an apply run that keeps the last
+  listing, the four handler gates (no confirm, wrong confirm, no ack, unknown op), the dispatched profile XML
+  decoded back out of the transport, the secrecy of log and state file, the timeout, and the mutual exclusion in
+  both directions. +9 render assertions in tools/test-views.js (104 PASS): the sortable Network column with its
+  fleet total, the batch read, the log button, the four stored answers behind one Details dialog, the three
+  cards, the interface-only picker, the typed-name plus ack flow, the masked and cleared passphrase fields, and
+  the honest limits. Panel inventory regenerated (241 ids, 81 help texts, 5 links, 12 panels).
+- Docs: README (feature bullet + the Devices paragraph with the two risk classes and the honest limits),
+  SECURITY.md (the three-layer threat model, the input-validation list, the defaults table), AGENTS.md (module
+  row, four route contracts, the log whitelist incl. the two missing types, the file list, feature 13, the
+  safe-folder helper, the device-selection rule, testing counts and this history).
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.2 -> 5.9.0.

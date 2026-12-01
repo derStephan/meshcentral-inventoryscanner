@@ -57,6 +57,9 @@
   "dlLuLog",
   "dlLuLogBtn",
   "dlMsg",
+  "dlNetLog",
+  "dlNetLogBtn",
+  "dlNetTotal",
   "dlOsLog",
   "dlOsLogBtn",
   "dlOsLogInfo",
@@ -360,7 +363,7 @@
   },
   {
    "head": "One row per device, built from the data already stored on this server - opening ",
-   "len": 789
+   "len": 871
   },
   {
    "head": "This page is the FLEET part: a search over the error/warning events this server ",
@@ -443,6 +446,10 @@
    "len": 125
   },
   {
+   "head": "' + (d.netAdapters || 0) + ' adp &middot; ' + (d.netRoutes || 0) + ' rte' + (d.n",
+   "len": 137
+  },
+  {
    "head": "Loading the details of this device...",
    "len": 37
   },
@@ -505,6 +512,38 @@
   {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
    "len": 92
+  },
+  {
+   "head": "never read - nothing about this device\\'s network configuration is stored yet.",
+   "len": 78
+  },
+  {
+   "head": "' + (a.dhcp === true ? 'DHCP' : (a.dhcp === false ? 'static' : 'DHCP unknown')) ",
+   "len": 130
+  },
+  {
+   "head": "nothing stored yet - read the network settings first.",
+   "len": 53
+  },
+  {
+   "head": "no route stored for this device.",
+   "len": 32
+  },
+  {
+   "head": "Routes added on Linux are applied with ip route and are therefore gone after a r",
+   "len": 121
+  },
+  {
+   "head": "nothing stored yet - read the network settings first.",
+   "len": 53
+  },
+  {
+   "head": "no stored WLAN profile was reported (no wireless adapter, or none configured).",
+   "len": 78
+  },
+  {
+   "head": "The passphrase is compared on the server, travels base64 in the one-shot script ",
+   "len": 295
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

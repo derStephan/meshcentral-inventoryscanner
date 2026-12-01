@@ -243,11 +243,38 @@ Please report security vulnerabilities by opening an issue.
   license value arrived mangled on the server when the JSON travelled as text. An admin reading a device is also
   reading untrusted text, and a payload that cannot be re-decoded by any code page is the honest form of it.
 
+  **Network settings (v5.9.0, issue #12)** is the first engine that can remove the plugin's own way to reach a
+  device, so it is gated in three independent layers. (a) *Injection:* the browser sends DATA only - operation
+  objects naming an interface, addresses, prefix lengths, a route or WLAN profile fields - validated server-side
+  by `netSanitizeOp`: an interface name without control characters or `" ' ` \ | ; $ & < >` (a real Windows alias
+  is localized and may contain a space and a star), IPv4 as a dotted quad without leading zeros, IPv6 through a
+  real group parser (no zone id, at most one `::`), prefix lengths 0..32 / 0..128, SSID and profile names up to
+  32 characters without anything XML- or shell-active, and a WPA2-PSK-range passphrase. The values travel base64
+  inside the operation blob and are used as quoted variables and cmdlet parameters, never interpolated into
+  script text; one unusable operation refuses the whole list, and at most 20 operations and ONE profile addition
+  are accepted per run. (b) *Connectivity loss:* every operation that can drop the device (static address, back
+  to DHCP, add/delete a route, delete/add a WLAN profile) needs the device name typed AND an explicit risk
+  acknowledgement, both re-checked server-side, and the device refuses a second time when the target interface
+  carries the default route or the default route itself is touched - a stale server-side view cannot orphan a
+  machine. (c) *Secrets:* stored WLAN profiles are read from the Wlansvc registry XML by extracting four
+  configuration tags; `netsh wlan export` and `show profile ... key=clear` are never used because both disclose
+  the passphrase, and neither string appears in the module (asserted). A new profile's passphrase is typed twice,
+  compared on the server, embedded base64 in the one-shot script, written as a profile XML into the ACL-protected
+  folder (`obj.psSafeDirLines` - the same folder the transcripts use, never `%TEMP%`), handed to `netsh` once and
+  deleted; a run that carries a passphrase writes NO device transcript, and the passphrase is never stored,
+  logged or returned. On Linux a passphrase is refused outright: `nmcli` would expose it in the process list.
+  The log records operation kinds, which confirmations were given and the outcome counts - never an address, a
+  route, an SSID or a key. There is no schedule and no fleet mutation: reading can be batched over the ticked
+  devices, changing is always one device per run.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
   0-8760 h, urgency window 0-3650 days, own log files per device 1-50); comments = 1000 characters;
   urgency window 0-3650 days); comments ≤ 1000 characters; ignore list ≤ 500 entries.
+- Network settings: interface names, IPv4/IPv6 addresses, prefix lengths, route targets and next hops, SSIDs,
+  profile names and WLAN passphrases are validated before anything reaches a device; at most 20 operations per
+  run, one profile addition per run, at most 4 DNS servers per interface.
 - Deploy: extensions whitelisted (msi/msp/exe/deb/rpm/sh/bin), upload chunks 48 KiB below the server's 100 kb
   body limit, files ≤ 2 GiB, ≤ 500 devices per task, ≤ 100 stored tasks, ids regexed before any object lookup
   or path join.
@@ -265,6 +292,7 @@ Please report security vulnerabilities by opening an issue.
 | License collection | **off**; when switched on: on demand, schedule 0 (= off) |
 | Asset-management connector | **off**, automatic push interval 0 (= off) |
 | OS updates / upgrades, PC reset, restart, Windows Update repair | manual only, no automation exists |
+| Local accounts, profiles, network settings | manual only, per device, no automation exists |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like

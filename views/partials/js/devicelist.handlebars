@@ -26,7 +26,7 @@
             var b = $('dlRunInfo'); if (b) { b.textContent = 'merging device states...'; }
             Promise.all([
                 post('os_status', {}), post('wg_status', {}), post('dr_status', {}), post('lic_status', {}), post('sw_fleet', {}),
-                post('lu_status', {}), post('sy_status', {})
+                post('lu_status', {}), post('sy_status', {}), post('net_status', {})
             ]).then(function (rs) {
                 var byId = {};
                 function ensure(d) {
@@ -99,6 +99,19 @@
                     e.syPending = d.pending || null;
                     if (rs[6].maxCustomFiles != null) { e.syMaxFiles = rs[6].maxCustomFiles; }
                 });
+                // v5.9.0 (issue #12): the network state joins the row the same way - the primary address and
+                // the counts only, everything else lives in the Details dialog.
+                ((rs[7] && rs[7].devices) || []).forEach(function (d) {
+                    var e = ensure(d);
+                    e.netAdapters = d.last ? (d.last.adapters || 0) : null;
+                    e.netAddresses = d.last ? (d.last.addresses || 0) : null;
+                    e.netRoutes = d.last ? (d.last.routes || 0) : null;
+                    e.netWifis = d.last ? (d.last.wifis || 0) : null;
+                    e.netIp = d.last ? (d.last.ip || '') : '';
+                    e.netTime = d.last ? (d.last.listTime || d.last.time) : '';
+                    e.netError = d.last ? (d.last.error || '') : '';
+                    e.netPending = d.pending || null;
+                });
                 var arr = Object.keys(byId).map(function (k) { return byId[k]; });
                 dlApp.byId = byId; dlApp.devices = arr;
                 var cur = (rs[0] && rs[0].current) || {};
@@ -128,7 +141,7 @@
             // v5.8.1: the local-users and syslog runs count too, so a "Read users"/"Read logs" batch updates
             // its own columns instead of leaving the rows frozen.
             var busy = (osApp.status && osApp.status.running) || dlApp.devices.some(function (d) {
-                return !!d.wgPending || !!d.luPending || !!d.syPending;
+                return !!d.wgPending || !!d.luPending || !!d.syPending || !!d.netPending;
             });
             if (busy && currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
         }
@@ -145,6 +158,9 @@
                 case 'license': return (d.license == null) ? -1 : (d.license || 0);
                 case 'users': return (d.users == null) ? -1 : (d.users || 0);
                 case 'events': return (d.events == null) ? -1 : (d.eventsErr || 0);
+            // v5.9.0: the Network column sorts by the primary IPv4 address as a NUMBER, so 10.0.0.9 stays
+            // before 10.0.0.10; a device without a stored listing sorts first (-1).
+            case 'net': return netIpNum(d.netIp);
                 default: return String(d.given || d.host || '').toLowerCase();
             }
         }
@@ -217,6 +233,12 @@
                         ? '<span style="color:#06c">reading...</span>'
                         : (d.events == null ? '<span style="color:#888">-</span>'
                             : (d.events + ' <span class="hint">evt</span>' + ((d.eventsErr > 0) ? (' <b style="color:#a33" title="error-level events in the stored collection - see Details">' + d.eventsErr + ' err</b>') : '')))) + '</td>'
+                    // v5.9.0 (issue #12): the network summary sits with the other read-only columns
+                    + '<td style="font-size:11px" title="' + esc(d.netTime ? ('read ' + fmtLocal(d.netTime)) : 'never read') + (d.netError ? (' - ' + d.netError) : '') + '">' + (d.netPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.netAddresses == null ? '<span style="color:#888">-</span>'
+                            : ((d.netIp ? ('<b>' + esc(d.netIp) + '</b>') : '<span class="hint">no address</span>')
+                                + '<div class="hint">' + (d.netAdapters || 0) + ' adp &middot; ' + (d.netRoutes || 0) + ' rte' + (d.netWifis ? (' &middot; ' + d.netWifis + ' wlan') : '') + '</div>'))) + '</td>'
                     + '<td style="font-size:11px">' + apps
                     + (win ? '<div class="cellacts" style="margin-top:4px"><button class="rowbtn" data-dlact="wgdry" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.dry">Dry run</button>'
                         + '<button class="rowbtn act" data-dlact="wgrun" data-id="' + esc(d.id) + '" ' + dis + 'data-help="wg.run1">Update</button>'
@@ -236,19 +258,21 @@
                     + '<td><button class="rowbtn" data-dlact="details" data-id="' + esc(d.id) + '" data-help="dl.details">Details</button></td>'
                     + '</tr>';
             }
-            if (html === '') { html = '<tr><td colspan="13" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="14" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             // v5.8.2: the fleet aggregate the Local users page used to show lives in the two column headers now
             // (over ALL devices, never only the filtered ones - it describes the store, not the current view).
-            var tu = 0, ta = 0, to = 0, lu = 0, te = 0, terr = 0, le = 0;
+            var tu = 0, ta = 0, to = 0, lu = 0, te = 0, terr = 0, le = 0, ln = 0, nAd = 0, nIp = 0, nWl = 0;
             for (var qi = 0; qi < dlApp.devices.length; qi++) {
                 var x = dlApp.devices[qi];
                 if (x.users != null) { lu++; tu += x.users || 0; ta += x.usersAdmin || 0; to += x.usersOrphan || 0; }
                 if (x.events != null) { le++; te += x.events || 0; terr += x.eventsErr || 0; }
+                if (x.netAddresses != null) { ln++; nAd += x.netAdapters || 0; nIp += x.netAddresses || 0; nWl += x.netWifis || 0; }
             }
             var ut = $('dlUsersTotal'); if (ut) { ut.innerHTML = lu ? ('<span title="' + ta + ' of them administrator(s)">&Sigma; ' + tu + '</span>' + (to ? ' <b style="color:#a33">' + to + '</b>' : '')) : ''; }
             var et = $('dlEventsTotal'); if (et) { et.innerHTML = le ? ('<span title="' + le + ' device(s) with a stored collection">&Sigma; ' + te + '</span>' + (terr ? ' <b style="color:#a33">' + terr + '</b>' : '')) : ''; }
+            var nt = $('dlNetTotal'); if (nt) { nt.innerHTML = ln ? ('<span title="' + nAd + ' adapter(s), ' + nIp + ' address(es) over ' + ln + ' device(s)">&Sigma; ' + ln + '</span>' + (nWl ? ' <span class="hint">' + nWl + ' wlan</span>' : '')) : ''; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
             for (var h = 0; h < heads.length; h++) {
                 var k = heads[h].getAttribute('data-dlkey');
@@ -294,11 +318,12 @@
             Promise.all([
                 post('dev_details', { nodeId: id }),
                 post('lu_get', { nodeId: id }).catch(function () { return {}; }),
-                post('sy_get', { nodeId: id }).catch(function () { return {}; })
+                post('sy_get', { nodeId: id }).catch(function () { return {}; }),
+                post('net_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                var html = dlDetailsHtml(d, rr[1] || {}, rr[2] || {});
+                var html = dlDetailsHtml(d, rr[1] || {}, rr[2] || {}, rr[3] || {});
                 dlApp.details[id] = html;   // kept for the lifetime of the open page - details are stored data
                 if (dlApp.modalId === id) { dlShowDetails(id, html); }
             }).catch(function (e) { if (dlApp.modalId === id) { body.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
@@ -325,7 +350,7 @@
          *        headings inside a table row (v5.8.2). Content and buttons are unchanged - the same data that
          *        dev_details, lu_get and sy_get return, only laid out in a grid that can be read.
          */
-        function dlDetailsHtml(d, lu, sy) {
+        function dlDetailsHtml(d, lu, sy, net) {
             var card = function (title, body, wide) {
                 return '<div class="msec' + (wide ? ' wide' : '') + '"><h4>' + title + '</h4>' + body + '</div>';
             };
@@ -487,6 +512,8 @@
                     + '<button class="small" data-dlact="sysetpaths" data-id="' + esc(d.device.id) + '" data-help="sy.paths">Save file list</button></div>';
             }
             h += card('Logs &amp; events of this device', syHtml, true);
+            // v5.9.0 (issue #12): the three network cards - interfaces/addresses/DNS, routes, WLAN profiles.
+            h += netDetailsCards(d.device, net || {});
             h += '</div>';
             return h;
         }
@@ -533,6 +560,7 @@
             else if (op === 'licenses') { Promise.all(ids.map(function (id) { return post('lic_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'users') { Promise.all(ids.map(function (id) { return post('lu_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'syslogs') { Promise.all(ids.map(function (id) { return post('sy_collect', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
+            else if (op === 'netlist') { Promise.all(ids.map(function (id) { return post('net_list', { nodeId: id }); })).then(function () { dlAfterRun({ started: true }); }).catch(function (e) { showMsg('dlMsg', e.message, false); }); }
             else if (op === 'setpw') {
                 // the password is typed into masked fields in the inline form, never into a prompt()
                 var f = $('dlSetPwForm');
@@ -574,6 +602,16 @@
             }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
         }
 
+        /** @brief The network-settings log at the bottom of the device list (operation kinds and outcomes). */
+        function dlLoadNetLog() {
+            var pre = $('dlNetLog');
+            pre.style.display = '';
+            post('get_log', { type: 'net' }).then(function (data) {
+                if (data.error) { pre.textContent = data.error; return; }
+                pre.textContent = (data.lines && data.lines.length) ? localizeLog(data.lines).join(String.fromCharCode(10)) : (data.note || '(empty)');
+            }).catch(function (e) { pre.textContent = 'Failed to load the log: ' + e.message; });
+        }
+
         /** @brief The local-users log, now at the bottom of the device list (the Local users page is gone). */
         function dlLoadLuLog() {
             var pre = $('dlLuLog');
@@ -588,6 +626,7 @@
         $('dlSelectAll').addEventListener('click', dlSelectAllClick);
         $('dlOsLogBtn').addEventListener('click', dlLoadOsLog);
         $('dlLuLogBtn').addEventListener('click', dlLoadLuLog);
+        $('dlNetLogBtn').addEventListener('click', dlLoadNetLog);
         $('dlOsUpdAllBtn').addEventListener('click', osFleetUpdates);
         $('dlOsUpgUrgentBtn').addEventListener('click', function () { osUpgradeFleet('urgent'); });
         $('dlOsUpgAllBtn').addEventListener('click', function () { osUpgradeFleet('all'); });
@@ -721,6 +760,7 @@
                     showMsg('dlMsg', 'Saved ' + r.paths.length + ' log file path(s) for this device - read on its next collection.', true);
                 }).catch(function (ex) { showMsg('dlMsg', ex.message, false); });
             }
+            else if (act.indexOf('net') === 0) { netAct(act, id, b); }
             else if (act === 'dlrefresh') { dlLoadDetails(id, true); }
             else if (act === 'details') { dlOpenDetails(id); }
         }

@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 5.8.2
+ * @version 5.9.0
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -112,7 +112,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
  */
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
-    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'fleetindex', 'assetmgmt',
+    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'fleetindex', 'assetmgmt',
     'swstore', 'swdeploy', 'swdeploy-handlers',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
@@ -237,6 +237,10 @@ module.exports.inventoryscanner = function (parent) {
     obj.syCustomPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'syslog-custom.json');
     /** @type {string} syslog collection audit log - counts only, never event text (rotated at ~5 MB). */
     obj.syLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'syslog-collection.log');
+    /** @type {string} last network-settings listing/run per device (state file, lib/netsettings.js, v5.9.0). */
+    obj.netResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'network-settings.json');
+    /** @type {string} network-settings audit log - operation kinds and outcomes, never an address or a key. */
+    obj.netLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'network-settings.log');
     /** @type {string} last asset-management push per device (state file, lib/assetmgmt.js, v5.0.0). */
     obj.asResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'asset-sync.json');
     /** @type {string} asset-management push log - status only, never a payload or a secret (rotated ~5 MB). */

@@ -3,8 +3,9 @@
                 One row per device, built from the data already stored on this server - opening this page sends no
                 command to any device. This table is the ONE device selection of the whole plugin: every per-device
                 action of every engine (software updates, OS updates and upgrades, Windows Update repair, licenses,
-                local accounts and profiles, log files and stored events) is a row button, a button of the batch row
-                above, or lives in <em>Details</em>. Hover any button and its explanation appears in the box at the
+                local accounts and profiles, log files and stored events, and the network configuration -
+                addresses, DNS servers, routes and WLAN profiles) is a row button, a button of the batch row above,
+                or lives in <em>Details</em>. Hover any button and its explanation appears in the box at the
                 lower right.
                 <br><br>
                 <strong>Reboot</strong> and a <strong>reset</strong> are the only actions that restart a machine: never
@@ -26,6 +27,7 @@
                 <button class="purple dlRun" data-op="licenses" data-help="dl.licenses">Collect licenses</button>
                 <button class="dlRun" data-op="users" data-help="dl.users">Read users</button>
                 <button class="dlRun" data-op="syslogs" data-help="dl.syslogs">Read logs &amp; events</button>
+                <button class="dlRun" data-op="netlist" data-help="dl.netlist">Read network settings</button>
                 <button class="dlRun" data-op="setpw" data-help="dl.setpw">Set admin password&hellip;</button>
                 <button class="dlRun" data-op="asset" data-help="dl.asset">Push to asset system</button>
                 <span id="dlRunInfo" class="hint"></span>
@@ -64,12 +66,13 @@
                         <th data-dlkey="license" style="width:78px;">License</th>
                         <th data-dlkey="users" style="width:110px;" data-help="dl.userscol">Users <span id="dlUsersTotal" class="hint"></span></th>
                         <th data-dlkey="events" style="width:104px;" data-help="dl.eventscol">Events <span id="dlEventsTotal" class="hint"></span></th>
+                        <th data-dlkey="net" style="width:150px;" data-help="dl.netcol">Network <span id="dlNetTotal" class="hint"></span></th>
                         <th data-dlkey="apps" style="width:196px;">Software updates</th>
                         <th data-dlkey="osstate" style="width:196px;">OS</th>
                         <th class="nosort" style="width:250px;">Troubleshoot / restart</th>
                         <th class="nosort" style="width:74px;"></th>
                     </tr></thead>
-                    <tbody id="dlDeviceBody"><tr><td colspan="13" style="color:#888">Loading...</td></tr></tbody>
+                    <tbody id="dlDeviceBody"><tr><td colspan="14" style="color:#888">Loading...</td></tr></tbody>
                 </table>
             </div>
             <div id="dlMsg"></div>
@@ -79,5 +82,7 @@
             <div><button id="dlOsLogBtn" class="small" data-help="dl.oslog">Show / refresh the OS update log</button> <span id="dlOsLogInfo" class="hint"></span></div>
             <pre id="dlOsLog" style="display:none;max-height:260px;overflow:auto;background:#0f1720;color:#cfe3f5;padding:8px;border-radius:6px;font-size:11px;margin-top:6px;white-space:pre-wrap;">(not loaded yet)</pre>
             <div style="margin-top:10px;"><button id="dlLuLogBtn" class="small" data-help="lu.log">Show / refresh the local-users log</button></div>
+            <div style="margin-top:10px;"><button id="dlNetLogBtn" class="small" data-help="net.log">Show / refresh the network-settings log</button></div>
+            <pre id="dlNetLog" style="display:none;max-height:220px;overflow:auto;background:#f6f8fb;border:1px solid #d8e0ec;border-radius:6px;padding:8px;font-size:11px;margin-top:6px;white-space:pre-wrap;">(not loaded yet)</pre>
             <pre id="dlLuLog" style="display:none;max-height:220px;overflow:auto;background:#f6f8fb;border:1px solid #d8e0ec;border-radius:6px;padding:8px;font-size:11px;margin-top:6px;white-space:pre-wrap;">(not loaded yet)</pre>
         </div>

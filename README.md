@@ -40,6 +40,11 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
   its own log files (how many per device is a setting, 12 by default), search the stored events across all devices
   or one location, and see which events appear on several devices at once. Read-only, stored on your server, and the
   opt-in schedule (off by default) is set under Settings - the page says so when nothing is being collected.
+* **Network settings** - read a device's interfaces, addresses, DNS servers, routes and stored WLAN profiles,
+  and change them: the DNS servers, a static address or back to DHCP, a static route added or deleted, a WLAN
+  profile added, connected or deleted. Every change is one device at a time; anything that can drop it off the
+  network needs the device name typed plus an explicit risk acknowledgement, and the device refuses the
+  dangerous case a second time itself.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -176,6 +181,21 @@ keys, and the plugin log records counts only. Every device answer - event messag
 names, license values - travels as BASE64 of its UTF-8 bytes, so nothing is mangled by the device's console code
 page: the German DCOM message 10016 reads `für` on the server exactly as it reads in the Windows event viewer
 (v5.8.1; before, non-ASCII characters were replaced on the way).
+
+**Network settings** (Windows and Linux, issue #12) - read what a device's network actually looks like and
+change it: the interfaces with their state, MAC address and DHCP flag, every address with its prefix, the DNS
+servers, the routing table and the stored WLAN profiles. Changes are **one device at a time** and come in two
+classes. Low risk: the DNS servers of one interface (an empty list means "back to automatic"). Can cut the
+connection: a static address, the switch back to DHCP, adding or deleting a route, deleting a WLAN profile and
+adding one that connects automatically - each of those asks for the **device name typed** and for an explicit
+**"I know this can drop the device off the network"** tick, and the device itself refuses a second time when
+the interface in question carries the default route. Stored WLAN profiles are read from the Windows WLAN
+registry XML and **never exported** - an export contains the passphrase in clear text. A new profile's
+passphrase is typed twice, compared on the server, never stored, logged or shown again, and a run that carries
+one writes no transcript on the device. Two honest limits: on Linux the changes need NetworkManager (a route
+added with `ip route` is gone after a reboot and the answer says so), and a WLAN profile *with* a passphrase
+cannot be created on Linux because `nmcli` would carry it as a visible command argument. The network-settings
+log is at the bottom of the device list.
 
 **Device report** - the printable device inventory: host names, operating system and its support state, program and
 finding counts, one page per location.

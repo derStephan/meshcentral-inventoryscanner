@@ -5047,22 +5047,25 @@ steps.push(function (next) {
         'wu diagnose': obj.wuBuildDiagnoseScript(), 'wu repair': obj.wuBuildRepairScript(),
         'reset probe': obj.devBuildProbeScript(), 'reset run': obj.devBuildResetScript('clean', true),
         'reboot notify': obj.rbBuildNotifyWindowsScript('short note'), 'reboot now': obj.rbBuildRebootWindowsScript('short note', 60),
-        'deploy': obj.swBuildWindowsScript(taskW)
+        'deploy': obj.swBuildWindowsScript(taskW),
+        'network list': obj.netBuildWinListScript(),
+        'network apply': obj.netBuildWinApplyScript([{ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }], '', false)
     };
     var linScripts = {
         'syslogs': obj.syBuildLinuxScript([]), 'local users list': obj.luBuildLinuxListScript(),
         'local users apply': obj.luBuildLinuxApplyScript([{ op: 'enable', name: 'bob' }], ''),
         'os update': obj.osBuildLinuxScript('update'), 'deploy': obj.swBuildLinuxScript(taskW),
-        'reboot notify': obj.rbBuildNotifyLinuxScript('short note'), 'reboot now': obj.rbBuildRebootLinuxScript('short note', 60)
+        'reboot notify': obj.rbBuildNotifyLinuxScript('short note'), 'reboot now': obj.rbBuildRebootLinuxScript('short note', 60),
+        'network list': obj.netBuildLinuxListScript(), 'network apply': obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }], false)
     };
     var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0; });
     var badLin = Object.keys(linScripts).filter(function (k) { return linScripts[k].indexOf('| base64') < 0; });
-    check('v5.8.1 EVERY generated script encodes its answer (13 PowerShell + 7 shell builders checked)',
+    check('v5.8.1 EVERY generated script encodes its answer (15 PowerShell + 9 shell builders checked)',
         badWin.length === 0 && badLin.length === 0, 'plain: ' + badWin.concat(badLin).join(', '));
     // The stronger form of the same rule, line by line: EVERY line of EVERY script that emits a marker must carry
     // the encoding. A SECOND answer path inside a script (the devreset "launch failed" catch, the deploy early
     // exits) is exactly where a plain emission hides, and a whole-script indexOf cannot see it.
-    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER];
+    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER, obj.NET_MARKER];
     var plainLines = [];
     Object.keys(winScripts).concat(Object.keys(linScripts)).forEach(function (k) {
         var s = winScripts[k] != null ? winScripts[k] : linScripts[k];
@@ -5074,7 +5077,7 @@ steps.push(function (next) {
         });
     });
     check('v5.8.1 every marker line of every script carries the encoding (a SECOND answer path cannot stay plain)',
-        plainLines.length === 0 && Object.keys(winScripts).length === 13 && Object.keys(linScripts).length === 7,
+        plainLines.length === 0 && Object.keys(winScripts).length === 15 && Object.keys(linScripts).length === 9,
         [Object.keys(winScripts).length, Object.keys(linScripts).length].join('/') + ' ' + plainLines.slice(0, 3).join(' | '));
 
     // (c) the cap: a server setting (config.json -> save_settings -> revert), never a hard-coded five
@@ -5143,6 +5146,325 @@ steps.push(function (next) {
         }), user);
     }), user);
 });
+
+// ---- v5.9.0 (issue #12): network settings - read-only listing, hard-gated changes, no secret anywhere ----
+steps.push(function (next) {
+    // (a) validation: every field travels into a generated script, so the charsets are narrow
+    check('v5.9.0 net iface: a localized Windows alias is accepted, shell metacharacters are not',
+        obj.netValidIface('Bluetooth-Netzwerkverbindung', 'windows') === true &&
+        obj.netValidIface('Ethernet 2', 'windows') === true &&
+        obj.netValidIface('Local Area Connection* 1', 'windows') === true &&
+        obj.netValidIface('Eth;reboot', 'windows') === false &&
+        obj.netValidIface('a`b', 'windows') === false &&
+        obj.netValidIface('', 'windows') === false &&
+        obj.netValidIface(new Array(70).join('x'), 'windows') === false &&
+        obj.netValidIface('eth0', 'linux') === true && obj.netValidIface('enp3s0', 'linux') === true &&
+        obj.netValidIface('eth0;rm', 'linux') === false && obj.netValidIface('a b', 'linux') === false);
+    check('v5.9.0 net addresses: dotted quads only, no leading zeros, no embedded text; IPv6 without a zone id',
+        obj.netValidIpv4('10.0.0.5') === true && obj.netValidIpv4('255.255.255.255') === true &&
+        obj.netValidIpv4('10.0.0.256') === false && obj.netValidIpv4('010.0.0.1') === false &&
+        obj.netValidIpv4('10.0.0.5 && reboot') === false && obj.netValidIpv4('10.0.0') === false &&
+        obj.netValidIpv6('fe80::1') === true && obj.netValidIpv6('2001:db8::ff00:42:8329') === true &&
+        obj.netValidIpv6('fe80:::1') === false && obj.netValidIpv6('fe80::1%eth0') === false && obj.netValidIpv6('10.0.0.1') === false);
+    check('v5.9.0 net prefix: 0..32 for IPv4, 0..128 for IPv6, never a non-integer',
+        obj.netValidPrefix('10.0.0.5', 24) === true && obj.netValidPrefix('10.0.0.5', '24') === true &&
+        obj.netValidPrefix('10.0.0.5', 33) === false && obj.netValidPrefix('10.0.0.5', -1) === false &&
+        obj.netValidPrefix('10.0.0.5', '24abc') === false &&
+        obj.netValidPrefix('fe80::1', 128) === true && obj.netValidPrefix('fe80::1', 129) === false);
+    check('v5.9.0 net names: an SSID or profile name may contain spaces but nothing XML- or shell-active',
+        obj.netValidName('Firmen WLAN') === true && obj.netValidName('eduroam') === true &&
+        obj.netValidName('<script>') === false && obj.netValidName('a"b') === false && obj.netValidName("a'b") === false &&
+        obj.netValidName('a;b') === false && obj.netValidName('a|b') === false && obj.netValidName('') === false &&
+        obj.netValidName(new Array(40).join('x')) === false);
+    check('v5.9.0 net wlan key: the WPA2-PSK range, printable ASCII only',
+        obj.netValidWifiKey('Abcd-1234') === true && obj.netValidWifiKey('12345678') === true &&
+        obj.netValidWifiKey('short') === false && obj.netValidWifiKey(new Array(70).join('a')) === false &&
+        obj.netValidWifiKey('uml\u00e4ut12') === false && obj.netValidWifiKey('a<b>c') === false);
+    check('v5.9.0 net ops: the whitelist is the documented set, an unknown op or a bad field is refused',
+        obj.netSanitizeOp({ op: 'reboot' }, 'windows') === null &&
+        obj.netSanitizeOp({ op: 'list' }, 'windows') === null &&
+        obj.netSanitizeOp({ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }, 'windows') != null &&
+        obj.netSanitizeOp({ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16; reboot'] }, 'windows') === null &&
+        obj.netSanitizeOp({ op: 'setdns', iface: 'Ethernet', servers: [] }, 'windows').servers.length === 0 &&
+        obj.netSanitizeOp({ op: 'setip', iface: 'Ethernet', ip: '10.0.0.50', prefix: 24, gateway: '10.0.0.254' }, 'windows').gateway === '10.0.0.254' &&
+        obj.netSanitizeOp({ op: 'setip', iface: 'Ethernet', ip: '10.0.0.999', prefix: 24 }, 'windows') === null &&
+        obj.netSanitizeOp({ op: 'addroute', dest: '192.168.9.0', prefixLen: 24, nextHop: '10.0.0.254' }, 'windows').prefixLen === 24 &&
+        obj.netSanitizeOp({ op: 'delroute', dest: 'x', prefixLen: 24, nextHop: '10.0.0.254' }, 'windows') === null);
+    check('v5.9.0 net ops: an addwifi op pairs authentication with encryption and never carries the key itself',
+        obj.netSanitizeOp({ op: 'addwifi', name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES', key: 'Abcd-1234' }, 'windows').hasKey === true &&
+        obj.netSanitizeOp({ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'WPA2PSK', cipher: 'AES', key: 'Abcd-1234' }, 'windows').key === undefined &&
+        obj.netSanitizeOp({ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'open', cipher: 'none' }, 'windows').hasKey === undefined &&
+        obj.netSanitizeOp({ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'open', cipher: 'AES' }, 'windows') === null &&
+        obj.netSanitizeOp({ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'EVIL', cipher: 'AES' }, 'windows') === null);
+    check('v5.9.0 net ops: one unusable op refuses the WHOLE list, the list is capped, one run adds at most ONE profile',
+        obj.netSanitizeOps([{ op: 'setdhcp', iface: 'Ethernet' }, { op: 'setdns', iface: 'Eth;net' }], 'windows') === null &&
+        obj.netSanitizeOps([], 'windows') === null &&
+        obj.netSanitizeOps(new Array(obj.NET_MAX_OPS + 2).join(',').split(',').map(function () { return { op: 'setdhcp', iface: 'Ethernet' }; }), 'windows') === null &&
+        obj.netSanitizeOps([{ op: 'addwifi', name: 'a', ssid: 'a', auth: 'open', cipher: 'none' }, { op: 'addwifi', name: 'b', ssid: 'b', auth: 'open', cipher: 'none' }], 'windows') === null &&
+        obj.netSanitizeOps([{ op: 'setdhcp', iface: 'Ethernet' }], 'windows').length === 1);
+    check('v5.9.0 net risk classes: address, DHCP and route changes are risky AND need the acknowledgement, DNS does not',
+        obj.netOpIsRisky('setip') && obj.netOpIsRisky('setdhcp') && obj.netOpIsRisky('addroute') && obj.netOpIsRisky('delroute') &&
+        obj.netOpIsRisky('delwifi') && obj.netOpIsRisky('addwifi') && !obj.netOpIsRisky('setdns') && !obj.netOpIsRisky('connectwifi') &&
+        obj.netOpNeedsAck('setip') && obj.netOpNeedsAck('addroute') && !obj.netOpNeedsAck('setdns') && !obj.netOpNeedsAck('delwifi'));
+    check('v5.9.0 net wlan key: the NEED for a key comes from the op (a secured addwifi), the value is typed twice and compared on the server',
+        (function () {
+            var sec = [{ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'WPA2PSK', cipher: 'AES' }];
+            var opn = [{ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'open', cipher: 'none' }];
+            var k1 = obj.netWifiKeyOf({ wifiKey: 'Abcd-1234', wifiKey2: 'Abcd-1234' }, sec);
+            var k2 = obj.netWifiKeyOf({ wifiKey: 'Abcd-1234', wifiKey2: 'other' }, sec);
+            var k3 = obj.netWifiKeyOf({ wifiKey: 'short', wifiKey2: 'short' }, sec);
+            var k4 = obj.netWifiKeyOf({}, sec);
+            var k5 = obj.netWifiKeyOf({}, opn);
+            var k6 = obj.netWifiKeyOf({}, [{ op: 'setdhcp', iface: 'Ethernet' }]);
+            return k1.ok === true && k1.key === 'Abcd-1234' && k2.ok === false && /do not match/.test(k2.error) &&
+                k3.ok === false && /8 to 63/.test(k3.error) && k4.ok === false && /needs its passphrase/.test(k4.error) &&
+                k5.ok === true && k5.key === '' && k6.ok === true && k6.key === '';
+        })());
+    check('v5.9.0 net profile XML: built from the validated fields, the key only inside keyMaterial of a secured profile',
+        (function () {
+            var x1 = obj.netWifiProfileXml({ name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES', autoConnect: true }, 'Abcd-1234');
+            var x2 = obj.netWifiProfileXml({ name: 'Open', ssid: 'Open', auth: 'open', cipher: 'none', autoConnect: false }, '');
+            return x1.indexOf('<name>Gast</name>') >= 0 && x1.indexOf('<name>Gast Netz</name>') >= 0 &&
+                x1.indexOf('<keyMaterial>Abcd-1234</keyMaterial>') >= 0 && x1.indexOf('<connectionMode>auto</connectionMode>') >= 0 &&
+                x1.indexOf('<encryption>AES</encryption>') >= 0 &&
+                x2.indexOf('keyMaterial') < 0 && x2.indexOf('<connectionMode>manual</connectionMode>') >= 0 &&
+                x2.indexOf('<securityMode>open</securityMode>') >= 0;
+        })());
+    check('v5.9.0 net profile XML: a name is escaped, so a profile name cannot inject XML',
+        obj.netXmlText('a<b>&c"d\'e') === 'a&lt;b&gt;&amp;c&quot;d&apos;e');
+
+    // (b) the generated scripts
+    var nList = obj.netBuildWinListScript();
+    check('v5.9.0 net win list: READ-ONLY - no address, route, DNS server or profile is changed',
+        nList.indexOf('Set-DnsClientServerAddress') < 0 && nList.indexOf('New-NetIPAddress') < 0 &&
+        nList.indexOf('Remove-NetIPAddress') < 0 && nList.indexOf('New-NetRoute') < 0 && nList.indexOf('Remove-NetRoute') < 0 &&
+        nList.indexOf('Set-NetIPInterface') < 0 && nList.indexOf('wlan add') < 0 && nList.indexOf('wlan delete') < 0 &&
+        nList.indexOf('wlan connect') < 0 && nList.indexOf('Get-NetAdapter') >= 0 && nList.indexOf(obj.NET_MARKER) >= 0);
+    check('v5.9.0 net win list: WLAN profiles come from the registry XML - never an export, never key=clear (both print the passphrase)',
+        nList.indexOf('Wlansvc') >= 0 && nList.indexOf('ProfileData') >= 0 &&
+        nList.indexOf('keyMaterial') < 0 && nList.indexOf('key=clear') < 0 && nList.indexOf('wlan export') < 0);
+    check('v5.9.0 net win list: the answer is base64, so a localized alias ("Bluetooth-Netzwerkverbindung") survives the code page',
+        nList.indexOf('ToBase64String') >= 0);
+    var wifiXml = obj.netWifiProfileXml({ name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES', autoConnect: true }, 'Abcd-1234');
+    var nApplyKey = obj.netBuildWinApplyScript([{ op: 'addwifi', name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES', autoConnect: true }], wifiXml, false);
+    var nApply = obj.netBuildWinApplyScript([{ op: 'setip', iface: 'Ethernet', ip: '10.0.0.50', prefix: 24, gateway: '10.0.0.254' }, { op: 'delroute', dest: '192.168.9.0', prefixLen: 24, nextHop: '10.0.0.254' }], '', true);
+    check('v5.9.0 net win apply: a run that carries a passphrase writes NO transcript (a transcript would contain the key)',
+        nApplyKey.indexOf('Start-Transcript') < 0 && nApplyKey.indexOf('Stop-Transcript') < 0 && nApplyKey.indexOf('wlan add profile') >= 0);
+    check('v5.9.0 net win apply: a run WITHOUT a secret keeps the client transcript and answers before stopping it',
+        nApply.indexOf('Start-Transcript') >= 0 && markerBeforeStop(nApply, obj.NET_MARKER) === true);
+    check('v5.9.0 net win apply: the profile XML lands in the protected folder, is used once and deleted again',
+        nApplyKey.indexOf('$invTDir') >= 0 && nApplyKey.indexOf('invnet-') >= 0 && nApplyKey.indexOf('Remove-Item -LiteralPath $invXmlPath') >= 0 &&
+        nApplyKey.indexOf('$env:TEMP') < 0);
+    check('v5.9.0 net win apply: the device re-checks the dangerous case itself (default-route interface, default route)',
+        nApply.indexOf('carries the default route') >= 0 && nApply.indexOf('default route needs the risk acknowledgement') >= 0 &&
+        nApply.indexOf('$invR.ack') >= 0);
+    check('v5.9.0 net win apply: no reboot is ever issued by a network run',
+        !/Restart-Computer|shutdown \/r|shutdown -r/i.test(nApply) && !/Restart-Computer|shutdown \/r|shutdown -r/i.test(nApplyKey));
+    var nLin = obj.netBuildLinuxListScript();
+    var nLinApply = obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }, { op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'open', cipher: 'none', autoConnect: true }], false);
+    check('v5.9.0 net linux list: READ-ONLY, no temporary file, and the loops read from here-docs (a pipe loses the result in a subshell)',
+        nLin.indexOf('ip route add') < 0 && nLin.indexOf('ip route del') < 0 && nLin.indexOf('ip addr add') < 0 &&
+        nLin.indexOf('nmcli connection modify') < 0 && nLin.indexOf('nmcli connection add') < 0 && nLin.indexOf('nmcli connection delete') < 0 &&
+        nLin.indexOf('/tmp/') < 0 && nLin.indexOf('mktemp') < 0 &&
+        nLin.indexOf('| while read') < 0 && nLin.indexOf('<<INVNETA') >= 0 && nLin.indexOf('<<INVNETR') >= 0 && nLin.indexOf(obj.NET_MARKER) >= 0);
+    check('v5.9.0 net linux apply: a WLAN passphrase is refused on the device, and a route says it is not persistent',
+        nLinApply.indexOf('visible in the process list') >= 0 && nLinApply.indexOf('not persistent') >= 0 &&
+        nLinApply.indexOf('nmcli connection modify') >= 0 &&
+        nLinApply.indexOf('shutdown') < 0 && !/systemctl reboot|init 6|Restart-Computer/.test(nLinApply));
+    check('v5.9.0 net linux apply: the ops travel base64 into a here-doc, no /tmp file',
+        nLinApply.indexOf('inv_opsb64=') >= 0 && nLinApply.indexOf('base64 -d') >= 0 && nLinApply.indexOf('<<INVNETEOF') >= 0 && nLinApply.indexOf('/tmp/') < 0);
+
+    var ndir = workdir.tmpDir('invscanner-net-ps-' + Date.now()); fs.mkdirSync(ndir, { recursive: true });
+    var nps = [nList, nApply, nApplyKey].map(function (src, i) {
+        var f = path.join(ndir, 'net' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (nps[0] == null) { console.log('SKIP net scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v5.9.0 net scripts: the PowerShell parser reports no error for the list and both apply scripts',
+            nps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            nps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    var nsh = path.join(ndir, 'net.sh'); fs.writeFileSync(nsh, nLin);
+    var nsh2 = path.join(ndir, 'net-apply.sh'); fs.writeFileSync(nsh2, nLinApply);
+    try {
+        require('child_process').execFileSync('sh', ['-n', nsh], { stdio: 'ignore' });
+        require('child_process').execFileSync('sh', ['-n', nsh2], { stdio: 'ignore' });
+        check('v5.9.0 net scripts: both Linux scripts pass sh -n', true);
+    } catch (e) {
+        if (e && e.code === 'ENOENT') { console.log('SKIP net scripts: sh -n (no POSIX shell on this machine)'); }
+        else { check('v5.9.0 net scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+    }
+
+    // (c) the handlers: platform gate, offline gate, typed-name + acknowledgement gates, stored answer
+    var dpN = workdir.tmpDir('invscanner-net-' + Date.now()); fs.mkdirSync(dpN, { recursive: true });
+    var nNodes = [
+        { _id: 'node//n1', meshid: 'mesh//grp1', rname: 'win-host', name: 'NetWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//n2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'NetLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//n3', meshid: 'mesh//grp1', rname: 'off-host', name: 'NetOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//n4', meshid: 'mesh//grp1', rname: 'mac-host', name: 'NetMac', osdesc: 'Apple macOS 15.1' }
+    ];
+    var dbN = { GetAllType: function (t, cb) { cb(null, t === 'node' ? nNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, nNodes.filter(function (x) { return x._id === id; })); } };
+    var sentN = [];
+    var agentsN = { 'node//n1': { send: function (m) { sentN.push(JSON.parse(m)); } }, 'node//n2': { send: function (m) { sentN.push(JSON.parse(m)); } } };
+    var oN = factory({ parent: { db: dbN, datapath: dpN, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsN }, DispatchEvent: function () { } } });
+    oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n4' } }, mockRes(function (mac) {
+        check('v5.9.0 net_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n3' } }, mockRes(function (off) {
+            check('v5.9.0 net_list: an offline device is refused', !!off.error && /offline/i.test(off.error), off);
+            oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n2' } }, mockRes(function (lin) {
+                check('v5.9.0 net_list: a Linux device is dispatched on runcommands type 3 with an invscanner-net- session',
+                    lin.started === true && sentN.length === 1 && sentN[0].type === 3 && String(sentN[0].sessionid).indexOf('invscanner-net-') === 0,
+                    sentN[0] && sentN[0].type);
+                // a realistic answer with a localized alias and an SSID carrying an Umlaut
+                var netAnswer = {
+                    adapters: [{ name: 'Bluetooth-Netzwerkverbindung', desc: 'Intel I219', status: 'Up', mac: 'B8-85-84-C1', speed: '1 Gbps', ifIndex: 14, dhcp: true, isDefault: true }],
+                    addresses: [{ iface: 'Bluetooth-Netzwerkverbindung', ip: '10.0.2.224', prefix: 16, family: 'IPv4' }, { iface: 'Bluetooth-Netzwerkverbindung', ip: 'fe80::1', prefix: 64, family: 'IPv6' }],
+                    routes: [{ dest: '0.0.0.0', prefixLen: 0, nextHop: '10.0.0.254', ifIndex: 14, metric: 0, isDefault: true }],
+                    dns: [{ iface: 'Bluetooth-Netzwerkverbindung', family: 'IPv4', servers: ['10.0.0.16'] }],
+                    wifis: [{ name: 'B\u00fcro WLAN', ssid: 'B\u00fcro WLAN', auth: 'WPA2PSK', cipher: 'AES', mode: 'auto', source: 'registry', connected: true }],
+                    results: [], error: ''
+                };
+                var payload = oN.NET_MARKER + Buffer.from(JSON.stringify(netAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oN.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentN[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + payload }, '', 'node//n2');
+                var rec = oN.netResults['n2'] || {};
+                check('v5.9.0 net answer: consumed, stored per node, typed and capped, the session is released',
+                    consumed === true && (rec.adapters || []).length === 1 && (rec.addresses || []).length === 2 &&
+                    (rec.routes || []).length === 1 && (rec.dns || []).length === 1 && (rec.wifis || []).length === 1 &&
+                    rec.addresses[0].prefix === 16 && rec.adapters[0].isDefault === true && oN.netPending['node//n2'] == null &&
+                    fs.existsSync(oN.netResultsPath), rec.adapters && rec.adapters[0]);
+                check('v5.9.0 net answer: a localized alias and an Umlaut-SSID arrive byte-exact (the v5.8.1 base64 transport)',
+                    String(rec.adapters && rec.adapters[0] && rec.adapters[0].name) === 'Bluetooth-Netzwerkverbindung' &&
+                    String(rec.wifis && rec.wifis[0] && rec.wifis[0].ssid) === 'B\u00fcro WLAN', rec.wifis && rec.wifis[0]);
+                check('v5.9.0 net answer: the state file is persisted and reloadable',
+                    (function () {
+                        oN.netSaveResults();
+                        var o2 = factory({ parent: { db: dbN, datapath: dpN, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.netLoadResults();
+                        return !!(o2.netResults['n2'] && (o2.netResults['n2'].adapters || []).length === 1);
+                    })());
+                oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_status' } }, mockRes(function (st) {
+                    var l2 = (st.devices || []).filter(function (x) { return x.id === 'node//n2'; })[0] || {};
+                    check('v5.9.0 net_status: only Windows/Linux devices, with counts and the primary IPv4 address',
+                        (st.devices || []).length === 3 && l2.last && l2.last.adapters === 1 && l2.last.addresses === 2 &&
+                        l2.last.routes === 1 && l2.last.wifis === 1 && l2.last.ip === '10.0.2.224/16', l2.last);
+                    oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_get', nodeId: 'node//n2' } }, mockRes(function (g) {
+                        check('v5.9.0 net_get: answers the STORED listing without touching the device',
+                            !!(g.data && (g.data.adapters || []).length === 1) && sentN.length === 1, sentN.length);
+                        // the gates: a risky change without the typed name, with a wrong name, without the ack
+                        oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'setip', iface: 'Ethernet', ip: '10.0.0.50', prefix: 24, gateway: '10.0.0.254' }]), riskAck: 'true' } }, mockRes(function (nc) {
+                            check('v5.9.0 net_apply: a risky change without the typed device name is refused and nothing is sent',
+                                !!nc.error && /Confirmation does not match/.test(nc.error) && sentN.length === 1, nc);
+                            oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'setip', iface: 'Ethernet', ip: '10.0.0.50', prefix: 24 }]), confirm: 'WrongName', riskAck: 'true' } }, mockRes(function (wc) {
+                                check('v5.9.0 net_apply: a wrong device name is refused (the server re-checks what the browser asked for)',
+                                    !!wc.error && /Confirmation does not match/.test(wc.error) && sentN.length === 1, wc);
+                                oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'setip', iface: 'Ethernet', ip: '10.0.0.50', prefix: 24 }]), confirm: 'NetWin' } }, mockRes(function (na) {
+                                    check('v5.9.0 net_apply: an address change without the risk acknowledgement is refused',
+                                        !!na.error && /risk acknowledgement/i.test(na.error) && sentN.length === 1, na);
+                                    oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'shell', iface: 'Ethernet', cmd: 'reboot' }]), confirm: 'NetWin', riskAck: 'true' } }, mockRes(function (bo) {
+                                        check('v5.9.0 net_apply: an op outside the whitelist is refused (no command text can reach a device)',
+                                            !!bo.error && /unusable/i.test(bo.error) && sentN.length === 1, bo);
+                                        oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }]) } }, mockRes(function (dn) {
+                                            check('v5.9.0 net_apply: a DNS change needs no typed name and is dispatched on a Windows type 1 session',
+                                                dn.started === true && sentN.length === 2 && sentN[1].type === 1 && String(sentN[1].sessionid).indexOf('invscanner-net-') === 0, dn);
+                                            oN.netTimeout(oN.netPending['node//n1']);
+                                            check('v5.9.0 net timeout: a run that never answers is closed as timeout and the session is released',
+                                                ((oN.netResults['n1'] || {}).error === 'timeout') && oN.netPending['node//n1'] == null, oN.netResults['n1'] && oN.netResults['n1'].error);
+                                            // an apply run must not wipe the stored listing
+                                            oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n2' } }, mockRes(function (rl) {
+                                                var sid2 = sentN[sentN.length - 1] && sentN[sentN.length - 1].sessionid;
+                                                oN.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid2, result: oN.NET_MARKER + Buffer.from(JSON.stringify(netAnswer), 'utf8').toString('base64') }, '', 'node//n2');
+                                                oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n2', ops: JSON.stringify([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }]) } }, mockRes(function (ap) {
+                                                    var sid3 = sentN[sentN.length - 1] && sentN[sentN.length - 1].sessionid;
+                                                    oN.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid3, result: oN.NET_MARKER + Buffer.from(JSON.stringify({ adapters: [], addresses: [], routes: [], dns: [], wifis: [], results: [{ op: 'setdns', target: 'eth0', ok: true, error: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//n2');
+                                                    var rec2 = oN.netResults['n2'] || {};
+                                                    check('v5.9.0 net answer: an APPLY run keeps the last listing (listTime survives), so nobody is told to read again for nothing',
+                                                        ap.started === true && (rec2.adapters || []).length === 1 && (rec2.results || []).length === 1 &&
+                                                        rec2.results[0].ok === true && !!rec2.listTime && rec2.listTime !== rec2.time, rec2.listTime);
+                                                    // a WLAN passphrase on Linux is refused server-side
+                                                    oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n2', ops: JSON.stringify([{ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'WPA2PSK', cipher: 'AES' }]), confirm: 'NetLin', riskAck: 'true', wifiKey: 'Abcd-1234', wifiKey2: 'Abcd-1234' } }, mockRes(function (lk) {
+                                                        check('v5.9.0 net_apply: a WLAN passphrase is refused on Linux (nmcli would expose it in the process list)',
+                                                            !!lk.error && /process list/.test(lk.error), lk);
+                                                        oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'addwifi', name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES' }]), confirm: 'NetWin', riskAck: 'true', wifiKey: 'Abcd-1234', wifiKey2: 'nope' } }, mockRes(function (km) {
+                                                            check('v5.9.0 net_apply: mismatching passphrase fields are refused server-side',
+                                                                !!km.error && /do not match/.test(km.error), km);
+                                                            sentN.length = 0;
+                                                            oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n1', ops: JSON.stringify([{ op: 'addwifi', name: 'Gast', ssid: 'Gast Netz', auth: 'WPA2PSK', cipher: 'AES' }]), confirm: 'NetWin', riskAck: 'true', wifiKey: 'Abcd-1234', wifiKey2: 'Abcd-1234' } }, mockRes(function (wok) {
+                                                                // the sent line is the transport wrapper; gunzip it to get the script, then decode
+                                                                // the op blob to get the profile XML - the passphrase must be in there and nowhere else
+                                                                var sentLine = String((sentN[0] || {}).cmds || '');
+                                                                var script = '';
+                                                                try {
+                                                                    var mOuter = /FromBase64String\('([A-Za-z0-9+\/=]+)'\)/.exec(sentLine);
+                                                                    script = mOuter ? require('zlib').gunzipSync(Buffer.from(mOuter[1], 'base64')).toString('utf8') : '';
+                                                                } catch (e) { script = ''; }
+                                                                var innerXml = '';
+                                                                try {
+                                                                    var mBlob = /FromBase64String\('([A-Za-z0-9+\/=]+)'\)\)\s*\|\s*ConvertFrom-Json/.exec(script) || /FromBase64String\('([A-Za-z0-9+\/=]+)'\)/.exec(script);
+                                                                    var blobJson = JSON.parse(Buffer.from(mBlob[1], 'base64').toString('utf8'));
+                                                                    innerXml = Buffer.from(String(blobJson.xml || ''), 'base64').toString('utf8');
+                                                                    var innerAck = blobJson.ack;
+                                                                } catch (e) { innerXml = '<decode failed: ' + ((e && e.message) || e) + '>'; var innerAck = null; }
+                                                                check('v5.9.0 net_apply: a secured profile is dispatched with its XML inside the op blob and NO transcript started',
+                                                                    wok.started === true && script.indexOf('wlan add profile') >= 0 && script.indexOf('Start-Transcript') < 0 &&
+                                                                    innerXml.indexOf('<keyMaterial>Abcd-1234</keyMaterial>') >= 0 && innerXml.indexOf('<securityMode>WPA2PSK</securityMode>') >= 0 &&
+                                                                    innerAck === true, innerXml.substring(0, 120));
+                                                                check('v5.9.0 net_apply: the dispatched script itself never contains the passphrase in clear text',
+                                                                    script.indexOf('Abcd-1234') < 0 && sentLine.indexOf('Abcd-1234') < 0);
+                                                                // the passphrase must not survive anywhere on the server
+                                                                var logTxt = '';
+                                                                try { logTxt = fs.readFileSync(oN.netLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                                var stateTxt = '';
+                                                                try { stateTxt = fs.readFileSync(oN.netResultsPath, 'utf8'); } catch (e) { stateTxt = ''; }
+                                                                check('v5.9.0 net secrecy: the passphrase is neither logged nor stored, and the log names no address or SSID',
+                                                                    logTxt.indexOf('Abcd-1234') < 0 && stateTxt.indexOf('Abcd-1234') < 0 &&
+                                                                    logTxt.indexOf('10.0.0.50') < 0 && logTxt.indexOf('Gast Netz') < 0 &&
+                                                                    /apply dispatched by admin: addwifi/.test(logTxt) && logTxt.indexOf('not logged') >= 0, logTxt.substring(0, 260));
+                                                                oN.netTimeout(oN.netPending['node//n1']);
+                                                                // mutual exclusion: one runcommands session per agent, both directions
+                                                                oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n1' } }, mockRes(function (p1) {
+                                                                    oN.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_list', nodeId: 'node//n1' } }, mockRes(function (p2) {
+                                                                        check('v5.9.0 net exclusion: while a network run is in flight, the local-users engine refuses the same device',
+                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                        oN.netTimeout(oN.netPending['node//n1']);
+                                                                        oN.luPending['node//n1'] = { nodeid: 'node//n1', since: Date.now() };
+                                                                        oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n1' } }, mockRes(function (p3) {
+                                                                            check('v5.9.0 net exclusion: and the other way round - a device with a local-users run refuses a network run',
+                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                            delete oN.luPending['node//n1'];
+                                                                            var srcAll = pluginSrc();
+                                                                            check('v5.9.0 net exclusion: every other engine checks netPending (one runcommands session per agent)',
+                                                                                (srcAll.match(/netPending/g) || []).length >= 12 &&
+                                                                                srcAll.indexOf('obj.netPending[nodeid] != null) continue;') >= 0 &&
+                                                                                srcAll.indexOf('obj.netPending && obj.netPending[job.nodeid] != null') >= 0,
+                                                                                (srcAll.match(/netPending/g) || []).length);
+                                                                            oN.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'net' } }, mockRes(function (lg) {
+                                                                                check('v5.9.0 get_log: type net tails network-settings.log and names the file',
+                                                                                    !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('network-settings.log') >= 0, lg && lg.file);
+                                                                                next();
+                                                                            }), user);
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
+
 
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
