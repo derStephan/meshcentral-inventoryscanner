@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 5.9.0
+ * @version 5.10.0
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -112,7 +112,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
  */
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
-    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'fleetindex', 'assetmgmt',
+    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'fleetindex', 'assetmgmt',
     'swstore', 'swdeploy', 'swdeploy-handlers',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
@@ -241,6 +241,10 @@ module.exports.inventoryscanner = function (parent) {
     obj.netResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'network-settings.json');
     /** @type {string} network-settings audit log - operation kinds and outcomes, never an address or a key. */
     obj.netLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'network-settings.log');
+    /** @type {string} last scheduled-task listing/run per device (state file, lib/tasksched.js, v5.10.0). */
+    obj.tskResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'scheduled-tasks.json');
+    /** @type {string} scheduled-task audit log - operations and confirmations, never a command line. */
+    obj.tskLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'scheduled-tasks.log');
     /** @type {string} last asset-management push per device (state file, lib/assetmgmt.js, v5.0.0). */
     obj.asResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'asset-sync.json');
     /** @type {string} asset-management push log - status only, never a payload or a secret (rotated ~5 MB). */

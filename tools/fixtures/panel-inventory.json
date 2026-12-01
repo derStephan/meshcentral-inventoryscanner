@@ -78,6 +78,9 @@
   "dlRunInfo",
   "dlSelectAll",
   "dlSetPwForm",
+  "dlTskLog",
+  "dlTskLogBtn",
+  "dlTskTotal",
   "dlUsersTotal",
   "drDevBody",
   "drLog",
@@ -363,7 +366,7 @@
   },
   {
    "head": "One row per device, built from the data already stored on this server - opening ",
-   "len": 871
+   "len": 909
   },
   {
    "head": "This page is the FLEET part: a search over the error/warning events this server ",
@@ -448,6 +451,10 @@
   {
    "head": "' + (d.netAdapters || 0) + ' adp &middot; ' + (d.netRoutes || 0) + ' rte' + (d.n",
    "len": 137
+  },
+  {
+   "head": "' + (d.tskCrons ? (d.tskCrons + ' cron') : '') + (d.tskTimers ? ((d.tskCrons ? '",
+   "len": 230
   },
   {
    "head": "Loading the details of this device...",
@@ -544,6 +551,42 @@
   {
    "head": "The passphrase is compared on the server, travels base64 in the one-shot script ",
    "len": 295
+  },
+  {
+   "head": "never read - nothing about this device\\'s scheduled tasks is stored yet.",
+   "len": 72
+  },
+  {
+   "head": "this device reported no Task Scheduler entries - it is a Linux device, see the c",
+   "len": 95
+  },
+  {
+   "head": "' + (k.action ? esc(k.action) : esc(k.kind || 'no program action')) + (k.args ? ",
+   "len": 178
+  },
+  {
+   "head": "The command is stored on the device and runs there later, on its own - which is ",
+   "len": 434
+  },
+  {
+   "head": "nothing stored yet - read the scheduled tasks first.",
+   "len": 52
+  },
+  {
+   "head": "no cron job was reported (no /etc/cron.d entry, no user crontab, no /etc/crontab",
+   "len": 87
+  },
+  {
+   "head": "' + crons.length + ' cron job(s), ' + editable + ' of them in ' + esc('/etc/cron",
+   "len": 240
+  },
+  {
+   "head": "A job is written as ONE file in /etc/cron.d (root:root, 0644), disabled by renam",
+   "len": 319
+  },
+  {
+   "head": "Listed for completeness - a timer is a unit file, so this plugin neither creates",
+   "len": 97
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

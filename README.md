@@ -45,6 +45,10 @@ Everything is opt-in and admin-only. Nothing runs on a device unless you start i
   profile added, connected or deleted. Every change is one device at a time; anything that can drop it off the
   network needs the device name typed plus an explicit risk acknowledgement, and the device refuses the
   dangerous case a second time itself.
+* **Scheduled tasks and cron jobs** - list what a device runs on a schedule (Windows Task Scheduler, Linux cron
+  and systemd timers) and create, change, enable, disable, run or delete an entry. Operating-system tasks under
+  `\Microsoft\` are never touched, everything that changes something asks for the device name to be typed, and
+  the command text never reaches the plugin log.
 * **License keys and license types** - optionally read the license of a program from the registry, a file or WMI, so
   the software export carries a `License` column for asset management. Every program also gets a curated
   `License Type` (SPDX identifier, or Proprietary / Freeware / Freeware (non-commercial)) without any device read, and
@@ -196,6 +200,29 @@ one writes no transcript on the device. Two honest limits: on Linux the changes 
 added with `ip route` is gone after a reboot and the answer says so), and a WLAN profile *with* a passphrase
 cannot be created on Linux because `nmcli` would carry it as a visible command argument. The network-settings
 log is at the bottom of the device list.
+
+**Scheduled tasks and cron jobs** (Windows and Linux, issue #13) - see what a device does on its own, and change
+it. On Windows the listing shows every scheduled task with its state, trigger, run-as account, last run and
+result code (as hex, so `2147806726` reads as `0x80070506`), next run and missed runs, with the tasks that are
+not the operating system's own listed first and a filter box for the rest. On Linux it lists `/etc/cron.d`,
+`/etc/crontab`, the user crontabs and the systemd timers. You can **run** a task now, **disable** or **enable**
+it, **edit** its command into the form and **update** it, **create** a new one with a schedule (no trigger, at
+logon, at startup, daily, weekly or once - built from validated fields, not from a typed expression), and
+**delete** it. Creating, changing, deleting and running ask for the **device name typed**; the server
+re-checks that, and so does the device.
+
+Two rules this engine does not bend. **Operating-system tasks are taboo**: anything under `\Microsoft\` is
+listed and marked, but every mutation is refused on the server and again on the device - a stale list must not
+be able to switch off Windows Update. **A task runs as SYSTEM unless you name a user, and no password is ever
+asked for or stored**: a named account is registered with an S4U logon, which needs no secret and therefore
+cannot access network shares - if a task needs credentials, create it on the device.
+
+On Linux the plugin writes **only inside `/etc/cron.d`** - one file per job (root:root, 0644), disabled by
+renaming it to `.disabled` (cron ignores names with a dot) and deleted by removing that file. `/etc/crontab`,
+the user crontabs and the systemd timers are listed read-only: rewriting a user's own crontab is not this
+plugin's business, and a timer is a unit file. Running a cron job on demand is not offered either - that would
+execute its command outside its schedule, which is what a shell is for. A `%` in a command is escaped, because
+cron reads a bare `%` as a newline.
 
 **Device report** - the printable device inventory: host names, operating system and its support state, program and
 finding counts, one page per location.
@@ -405,6 +432,13 @@ as `unknown`: omitting is allowed, guessing is not.
   contain the script and therefore the password. Account and profile mutations are data-only operations
   validated server-side - the browser cannot send command text - and the device re-checks its own lockout
   guards before applying anything.
+* **Scheduled commands are not logged.** The task engine is the one feature that stores a command a device will
+run later, so its log records the operation, the task name, who started it and whether the device name was
+confirmed - never the command line, because a command can carry a token (`curl -H "Authorization: ..."`). The
+task itself on the device is the durable record. The command travels base64 inside the operation blob and is
+handed to `Register-ScheduledTask`/`Set-ScheduledTask` or written into the cron file as a value; it never
+becomes part of the generated script, and it is stripped of control characters and capped in length before it
+is accepted. No password is ever involved: a task runs as SYSTEM or as a named account with an S4U logon.
 * **Log and event text stays on your server.** The collected entries live in
   `<datapath>/plugins/inventoryscanner/data/<node>/syslog.json`, are only ever read back by this plugin's own
   search/correlation, and the plugin log records counts only. Custom log-file paths are stored per device and

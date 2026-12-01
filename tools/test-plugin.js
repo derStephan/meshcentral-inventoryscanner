@@ -5049,23 +5049,26 @@ steps.push(function (next) {
         'reboot notify': obj.rbBuildNotifyWindowsScript('short note'), 'reboot now': obj.rbBuildRebootWindowsScript('short note', 60),
         'deploy': obj.swBuildWindowsScript(taskW),
         'network list': obj.netBuildWinListScript(),
-        'network apply': obj.netBuildWinApplyScript([{ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }], '', false)
+        'network apply': obj.netBuildWinApplyScript([{ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }], '', false),
+        'task list': obj.tskBuildWinListScript(),
+        'task apply': obj.tskBuildWinApplyScript([{ op: 'disable', name: 'OldJob' }])
     };
     var linScripts = {
         'syslogs': obj.syBuildLinuxScript([]), 'local users list': obj.luBuildLinuxListScript(),
         'local users apply': obj.luBuildLinuxApplyScript([{ op: 'enable', name: 'bob' }], ''),
         'os update': obj.osBuildLinuxScript('update'), 'deploy': obj.swBuildLinuxScript(taskW),
         'reboot notify': obj.rbBuildNotifyLinuxScript('short note'), 'reboot now': obj.rbBuildRebootLinuxScript('short note', 60),
-        'network list': obj.netBuildLinuxListScript(), 'network apply': obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }], false)
+        'network list': obj.netBuildLinuxListScript(), 'network apply': obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }], false),
+        'task list': obj.tskBuildLinuxListScript(), 'task apply': obj.tskBuildLinuxApplyScript([{ op: 'disable', name: 'oldjob' }])
     };
     var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0; });
     var badLin = Object.keys(linScripts).filter(function (k) { return linScripts[k].indexOf('| base64') < 0; });
-    check('v5.8.1 EVERY generated script encodes its answer (15 PowerShell + 9 shell builders checked)',
+    check('v5.8.1 EVERY generated script encodes its answer (17 PowerShell + 11 shell builders checked)',
         badWin.length === 0 && badLin.length === 0, 'plain: ' + badWin.concat(badLin).join(', '));
     // The stronger form of the same rule, line by line: EVERY line of EVERY script that emits a marker must carry
     // the encoding. A SECOND answer path inside a script (the devreset "launch failed" catch, the deploy early
     // exits) is exactly where a plain emission hides, and a whole-script indexOf cannot see it.
-    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER, obj.NET_MARKER];
+    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER, obj.NET_MARKER, obj.TSK_MARKER];
     var plainLines = [];
     Object.keys(winScripts).concat(Object.keys(linScripts)).forEach(function (k) {
         var s = winScripts[k] != null ? winScripts[k] : linScripts[k];
@@ -5077,7 +5080,7 @@ steps.push(function (next) {
         });
     });
     check('v5.8.1 every marker line of every script carries the encoding (a SECOND answer path cannot stay plain)',
-        plainLines.length === 0 && Object.keys(winScripts).length === 15 && Object.keys(linScripts).length === 9,
+        plainLines.length === 0 && Object.keys(winScripts).length === 17 && Object.keys(linScripts).length === 11,
         [Object.keys(winScripts).length, Object.keys(linScripts).length].join('/') + ' ' + plainLines.slice(0, 3).join(' | '));
 
     // (c) the cap: a server setting (config.json -> save_settings -> revert), never a hard-coded five
@@ -5447,6 +5450,323 @@ steps.push(function (next) {
                                                                                     !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('network-settings.log') >= 0, lg && lg.file);
                                                                                 next();
                                                                             }), user);
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
+
+
+// ---- v5.10.0 (issue #13): scheduled tasks & cron jobs - read-only listing, typed-name mutations, OS tasks taboo ----
+steps.push(function (next) {
+    // (a) validation
+    check('v5.10.0 tsk name: Windows allows the real task-name charset but no path separator, Linux is a cron.d file name',
+        obj.tskValidName('Backup nightly', 'windows') === true && obj.tskValidName('My Task (v2)', 'windows') === true &&
+        obj.tskValidName('Microsoft\\Windows\\X', 'windows') === false && obj.tskValidName('a/b', 'windows') === false &&
+        obj.tskValidName('', 'windows') === false && obj.tskValidName(new Array(70).join('x'), 'windows') === false &&
+        obj.tskValidName('backup-nightly_1', 'linux') === true && obj.tskValidName('has.dot', 'linux') === false &&
+        obj.tskValidName('two words', 'linux') === false && obj.tskValidName('../etc/passwd', 'linux') === false);
+    check('v5.10.0 tsk command: control characters are stripped and the length capped, but the text itself stays free (a task IS a command)',
+        obj.tskCleanCommand('C:\\Program Files\\x.exe --flag "a b" | tee log', 300) === 'C:\\Program Files\\x.exe --flag "a b" | tee log' &&
+        obj.tskCleanCommand('a' + String.fromCharCode(10) + 'b' + String.fromCharCode(9) + 'c', 300) === 'a b c' &&
+        obj.tskCleanCommand('', 300) === null && obj.tskCleanCommand('   ', 300) === null &&
+        obj.tskCleanCommand(new Array(400).join('x'), 300) === null && obj.tskCleanCommand('short', 300) === 'short');
+    check('v5.10.0 tsk run-as: empty (SYSTEM), a plain user, DOMAIN\\user and user@domain pass; shell text does not',
+        obj.tskValidRunAs('') === true && obj.tskValidRunAs('SYSTEM') === true && obj.tskValidRunAs('svc_backup') === true &&
+        obj.tskValidRunAs('CORP\\svc_backup') === true && obj.tskValidRunAs('svc@example.com') === true &&
+        obj.tskValidRunAs('a; reboot') === false && obj.tskValidRunAs('a"b') === false);
+    check('v5.10.0 tsk workdir: a path passes, a quote or a 200+ character string does not',
+        obj.tskValidWorkdir('') === true && obj.tskValidWorkdir('C:\\Program Files\\x') === true &&
+        obj.tskValidWorkdir('/opt/x') === true && obj.tskValidWorkdir('a"b') === false &&
+        obj.tskValidWorkdir(new Array(220).join('x')) === false);
+    check('v5.10.0 tsk trigger: the vocabulary is closed and every kind carries exactly the fields it needs',
+        obj.tskSanitizeTrigger({ kind: 'none' }).kind === 'none' && obj.tskSanitizeTrigger({}).kind === 'none' &&
+        obj.tskSanitizeTrigger({ kind: 'logon' }).kind === 'logon' && obj.tskSanitizeTrigger({ kind: 'startup' }).kind === 'startup' &&
+        obj.tskSanitizeTrigger({ kind: 'daily', time: '03:30' }).time === '03:30' &&
+        obj.tskSanitizeTrigger({ kind: 'daily', time: '24:00' }) === null && obj.tskSanitizeTrigger({ kind: 'daily' }) === null &&
+        obj.tskSanitizeTrigger({ kind: 'once', at: '2026-12-31T03:30' }).at === '2026-12-31T03:30' &&
+        obj.tskSanitizeTrigger({ kind: 'once', at: '31.12.2026' }) === null &&
+        obj.tskSanitizeTrigger({ kind: 'evil' }) === null);
+    check('v5.10.0 tsk trigger: weekly day NUMBERS become the cmdlet day names, so no free text reaches the device',
+        (function () {
+            var w = obj.tskSanitizeTrigger({ kind: 'weekly', days: '1,3,5', time: '02:00' });
+            var w2 = obj.tskSanitizeTrigger({ kind: 'weekly', days: [0, 6], time: '23:59' });
+            return w != null && w.days.join(',') === 'Monday,Wednesday,Friday' && w.time === '02:00' &&
+                w2 != null && w2.days.join(',') === 'Sunday,Saturday' &&
+                obj.tskSanitizeTrigger({ kind: 'weekly', days: '7', time: '02:00' }) === null &&
+                obj.tskSanitizeTrigger({ kind: 'weekly', days: 'Monday', time: '02:00' }) === null &&
+                obj.tskSanitizeTrigger({ kind: 'weekly', days: '', time: '02:00' }) === null;
+        })());
+    check('v5.10.0 tsk cron field: * , lists, ranges and steps within the column maximum - nothing else',
+        obj.tskValidCronField('*', 59) === true && obj.tskValidCronField('5', 59) === true &&
+        obj.tskValidCronField('1-5', 59) === true && obj.tskValidCronField('*/15', 59) === true &&
+        obj.tskValidCronField('0-30/10', 59) === true && obj.tskValidCronField('1,3,5', 7) === true &&
+        obj.tskValidCronField('60', 59) === false && obj.tskValidCronField('a', 59) === false &&
+        obj.tskValidCronField('1-', 59) === false && obj.tskValidCronField('*/x', 59) === false &&
+        obj.tskValidCronField('1 2', 59) === false && obj.tskValidCronField('; rm -rf /', 59) === false &&
+        obj.tskValidCronField('8', 7) === false);
+    check('v5.10.0 tsk schedule: exactly five validated fields, as an array or as one string',
+        (obj.tskSanitizeSchedule(['*/15', '*', '*', '*', '*']) || []).join(' ') === '*/15 * * * *' &&
+        (obj.tskSanitizeSchedule('30 2 * * 1-5') || []).join(' ') === '30 2 * * 1-5' &&
+        obj.tskSanitizeSchedule('30 2 * *') === null && obj.tskSanitizeSchedule('30 2 * * * *') === null &&
+        obj.tskSanitizeSchedule('30 2 * * ;reboot') === null && obj.tskSanitizeSchedule('') === null);
+    check('v5.10.0 tsk ops: the whitelist is enable/disable/delete/run/create/change, an unknown op is refused',
+        obj.tskSanitizeOp({ op: 'shell' }, 'windows') === null && obj.tskSanitizeOp({ op: 'list' }, 'windows') === null &&
+        obj.tskSanitizeOp({ op: 'enable', name: 'Backup' }, 'windows').op === 'enable' &&
+        obj.tskSanitizeOp({ op: 'run', name: 'Backup' }, 'windows').op === 'run' &&
+        obj.tskSanitizeOp({ op: 'run', name: 'Backup' }, 'linux') === null &&
+        obj.tskSanitizeOp({ op: 'enable', name: 'a\\b' }, 'windows') === null);
+    check('v5.10.0 tsk ops: a Windows create needs a command and a valid trigger, and keeps no extra field',
+        (function () {
+            var o = obj.tskSanitizeOp({ op: 'create', name: 'Backup', command: 'C:\\x.exe', args: '--full', workdir: 'C:\\', runAs: 'SYSTEM', trigger: { kind: 'daily', time: '03:30' }, extra: 'x' }, 'windows');
+            return o != null && o.command === 'C:\\x.exe' && o.args === '--full' && o.runAs === 'SYSTEM' &&
+                o.trigger.kind === 'daily' && o.trigger.time === '03:30' && o.extra === undefined &&
+                obj.tskSanitizeOp({ op: 'create', name: 'Backup', trigger: { kind: 'daily', time: '03:30' } }, 'windows') === null &&
+                obj.tskSanitizeOp({ op: 'create', name: 'Backup', command: 'C:\\x.exe', trigger: { kind: 'nope' } }, 'windows') === null;
+        })());
+    check('v5.10.0 tsk ops: a Linux create needs a five-field schedule and a valid cron user, and defaults to root',
+        (function () {
+            var o = obj.tskSanitizeOp({ op: 'create', name: 'backup', command: '/usr/local/bin/backup.sh', schedule: '30 2 * * *' }, 'linux');
+            return o != null && o.user === 'root' && o.schedule.join(' ') === '30 2 * * *' &&
+                obj.tskSanitizeOp({ op: 'create', name: 'backup', command: '/x.sh', schedule: '30 2 * * *', user: 'www-data' }, 'linux').user === 'www-data' &&
+                obj.tskSanitizeOp({ op: 'create', name: 'backup', command: '/x.sh', schedule: '30 2 * * *', user: 'a b' }, 'linux') === null &&
+                obj.tskSanitizeOp({ op: 'create', name: 'backup', command: '/x.sh', schedule: '30 2 * *' }, 'linux') === null &&
+                obj.tskSanitizeOp({ op: 'create', name: 'backup', command: '/x.sh' }, 'linux') === null;
+        })());
+    check('v5.10.0 tsk ops: one unusable op refuses the WHOLE list and the list is capped',
+        obj.tskSanitizeOps([{ op: 'enable', name: 'a' }, { op: 'enable', name: 'a\\b' }], 'windows') === null &&
+        obj.tskSanitizeOps([], 'windows') === null &&
+        obj.tskSanitizeOps(new Array(obj.TSK_MAX_OPS + 2).join(',').split(',').map(function () { return { op: 'enable', name: 'a' }; }), 'windows') === null &&
+        obj.tskSanitizeOps([{ op: 'enable', name: 'a' }], 'windows').length === 1);
+    check('v5.10.0 tsk confirmations: create/change/delete/run need the typed device name, enable/disable do not',
+        obj.tskNeedsConfirm('create') && obj.tskNeedsConfirm('change') && obj.tskNeedsConfirm('delete') && obj.tskNeedsConfirm('run') &&
+        !obj.tskNeedsConfirm('enable') && !obj.tskNeedsConfirm('disable'));
+
+    // (b) the generated scripts
+    var tList = obj.tskBuildWinListScript();
+    check('v5.10.0 tsk win list: READ-ONLY - no task is registered, changed, enabled, disabled, started or deleted',
+        ['Register-ScheduledTask', 'Unregister-ScheduledTask', 'Set-ScheduledTask', 'Enable-ScheduledTask', 'Disable-ScheduledTask',
+            'Start-ScheduledTask', 'schtasks /create', 'schtasks /change', 'schtasks /delete', 'schtasks /run', 'Remove-Item'].every(function (x) { return tList.indexOf(x) < 0; }) &&
+        tList.indexOf('Get-ScheduledTask') >= 0 && tList.indexOf('Get-ScheduledTaskInfo') >= 0 && tList.indexOf(obj.TSK_MARKER) >= 0);
+    check('v5.10.0 tsk win list: reports the OS-task flag from the real constant and the total count, so a cap is visible',
+        tList.indexOf(obj.TSK_PROTECTED_PATH) >= 0 && tList.indexOf('isProtected') >= 0 && tList.indexOf('$invOut.total') >= 0 &&
+        tList.indexOf('Select-Object -First ' + obj.TSK_MAX_TASKS) >= 0);
+    check('v5.10.0 tsk win list: timestamps are formatted, not locale-rendered, and the answer is base64',
+        tList.indexOf("ToString('yyyy-MM-dd HH:mm')") >= 0 && tList.indexOf('ToBase64String') >= 0 &&
+        tList.indexOf('Year -lt 2000') >= 0);
+    var tApply = obj.tskBuildWinApplyScript([
+        { op: 'create', name: 'Backup', command: 'C:\\tools\\backup.exe', args: '--full', trigger: { kind: 'daily', time: '03:30' } },
+        { op: 'disable', name: 'OldJob' }
+    ]);
+    check('v5.10.0 tsk win apply: the command text is NOT part of the script - it travels base64 in the op blob',
+        tApply.indexOf('backup.exe') < 0 && tApply.indexOf('OldJob') < 0 && tApply.indexOf('FromBase64String') >= 0 &&
+        Buffer.from((tApply.match(/FromBase64String\('([A-Za-z0-9+\/=]+)'\)/g) || ['', ''])[0].split("'")[1] || '', 'base64').toString('utf8').indexOf('backup.exe') >= 0);
+    check('v5.10.0 tsk win apply: the device itself refuses operating-system tasks (a stale server view cannot disable Windows Update)',
+        tApply.indexOf(obj.TSK_PROTECTED_PATH) >= 0 && tApply.indexOf('belong to the operating system') >= 0);
+    check('v5.10.0 tsk win apply: mutation cmdlets are there, no reboot is ever issued, and the answer precedes Stop-Transcript',
+        ['Register-ScheduledTask', 'Unregister-ScheduledTask', 'Set-ScheduledTask', 'Enable-ScheduledTask', 'Disable-ScheduledTask', 'Start-ScheduledTask'].every(function (x) { return tApply.indexOf(x) >= 0; }) &&
+        !/Restart-Computer|shutdown \/r|shutdown -r/i.test(tApply) && markerBeforeStop(tApply, obj.TSK_MARKER) === true &&
+        tApply.indexOf('Start-Transcript') >= 0);
+    check('v5.10.0 tsk win apply: the trigger is built from validated fields and a named user gets an S4U logon (no password is ever involved)',
+        ['New-ScheduledTaskTrigger -AtLogOn', 'New-ScheduledTaskTrigger -AtStartup', 'New-ScheduledTaskTrigger -Daily',
+            'New-ScheduledTaskTrigger -Weekly', 'New-ScheduledTaskTrigger -Once', "-LogonType ServiceAccount", "-LogonType S4U"].every(function (x) { return tApply.indexOf(x) >= 0; }) &&
+        tApply.indexOf('ConvertTo-SecureString') < 0 && tApply.indexOf('-Password') < 0);
+    check('v5.10.0 tsk win apply: an existing task name is refused instead of overwritten, and a missing one is reported',
+        tApply.indexOf('already exists on this device') >= 0 && tApply.indexOf('no such task on this device') >= 0);
+    var tLin = obj.tskBuildLinuxListScript();
+    var tLinApply = obj.tskBuildLinuxApplyScript([
+        { op: 'create', name: 'backup', command: '/usr/local/bin/backup.sh --full', schedule: ['30', '2', '*', '*', '*'], user: 'root' },
+        { op: 'disable', name: 'oldjob' }
+    ]);
+    check('v5.10.0 tsk linux list: READ-ONLY (no redirect, no rm/mv/sed -i), here-docs instead of pipes, no temp file',
+        tLin.indexOf('rm ') < 0 && tLin.indexOf('mv ') < 0 && tLin.indexOf('sed -i') < 0 && tLin.indexOf('crontab -r') < 0 &&
+        tLin.indexOf(' > ') < 0 && tLin.indexOf('/tmp/') < 0 && tLin.indexOf('mktemp') < 0 &&
+        tLin.indexOf('| while read') < 0 && tLin.indexOf('<<INVTSKT') >= 0 && tLin.indexOf(obj.TSK_MARKER) >= 0 &&
+        tLin.indexOf('/etc/cron.d') >= 0 && tLin.indexOf('/etc/crontab') >= 0 && tLin.indexOf('/var/spool/cron') >= 0 &&
+        tLin.indexOf('list-timers') >= 0);
+    check('v5.10.0 tsk linux apply: writes ONLY inside /etc/cron.d, validates the file name again on the device, escapes % for cron',
+        tLinApply.indexOf(obj.TSK_CRON_DIR) >= 0 && tLinApply.indexOf('inv_safe') >= 0 && tLinApply.indexOf('inv_pct') >= 0 &&
+        tLinApply.indexOf('user crontabs and /etc/crontab are read-only here') >= 0 && tLinApply.indexOf('/tmp/') < 0 &&
+        !/reboot|shutdown -r|systemctl reboot/.test(tLinApply.replace('after a reboot', '')));
+    check('v5.10.0 tsk linux apply: disable renames to .disabled and enable renames back (cron ignores dotted names), delete removes only that file',
+        tLinApply.indexOf('.disabled') >= 0 && tLinApply.indexOf('mv -- "$inv_f" "$inv_d"') >= 0 &&
+        tLinApply.indexOf('mv -- "$inv_d" "$inv_f"') >= 0 && tLinApply.indexOf('rm -f -- "$inv_f" "$inv_d"') >= 0 &&
+        tLinApply.indexOf('chmod 0644') >= 0 && tLinApply.indexOf('chown root:root') >= 0);
+    check('v5.10.0 tsk linux apply: a create refuses to overwrite an existing job',
+        tLinApply.indexOf('a cron job with that name already exists') >= 0);
+
+    var tdir = workdir.tmpDir('invscanner-tsk-ps-' + Date.now()); fs.mkdirSync(tdir, { recursive: true });
+    var tps = [tList, tApply].map(function (src, i) {
+        var f = path.join(tdir, 'tsk' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (tps[0] == null) { console.log('SKIP tsk scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v5.10.0 tsk scripts: the PowerShell parser reports no error for the list and the apply script',
+            tps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            tps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    var tsh = path.join(tdir, 'tsk.sh'); fs.writeFileSync(tsh, tLin);
+    var tsh2 = path.join(tdir, 'tsk-apply.sh'); fs.writeFileSync(tsh2, tLinApply);
+    try {
+        require('child_process').execFileSync('sh', ['-n', tsh], { stdio: 'ignore' });
+        require('child_process').execFileSync('sh', ['-n', tsh2], { stdio: 'ignore' });
+        check('v5.10.0 tsk scripts: both Linux scripts pass sh -n', true);
+    } catch (e) {
+        if (e && e.code === 'ENOENT') { console.log('SKIP tsk scripts: sh -n (no POSIX shell on this machine)'); }
+        else { check('v5.10.0 tsk scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+    }
+
+    // (c) handlers, gates, storage
+    var dpT = workdir.tmpDir('invscanner-tsk-' + Date.now()); fs.mkdirSync(dpT, { recursive: true });
+    var tNodes = [
+        { _id: 'node//t1', meshid: 'mesh//grp1', rname: 'win-host', name: 'TaskWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//t2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'TaskLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//t3', meshid: 'mesh//grp1', rname: 'off-host', name: 'TaskOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//t4', meshid: 'mesh//grp1', rname: 'mac-host', name: 'TaskMac', osdesc: 'Apple macOS 15.1' }
+    ];
+    var dbT = { GetAllType: function (t, cb) { cb(null, t === 'node' ? tNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, tNodes.filter(function (x) { return x._id === id; })); } };
+    var sentT = [];
+    var agentsT = { 'node//t1': { send: function (m) { sentT.push(JSON.parse(m)); } }, 'node//t2': { send: function (m) { sentT.push(JSON.parse(m)); } } };
+    var oT = factory({ parent: { db: dbT, datapath: dpT, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsT }, DispatchEvent: function () { } } });
+    oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t4' } }, mockRes(function (mac) {
+        check('v5.10.0 tsk_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t3' } }, mockRes(function (off) {
+            check('v5.10.0 tsk_list: an offline device is refused', !!off.error && /offline/i.test(off.error), off);
+            oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (d1) {
+                check('v5.10.0 tsk_list: dispatches the read-only list on an invscanner-tsk- session (Windows type 1)',
+                    d1.started === true && sentT.length === 1 && sentT[0].type === 1 && String(sentT[0].sessionid).indexOf('invscanner-tsk-') === 0,
+                    sentT[0] && sentT[0].type);
+                var listAnswer = {
+                    tasks: [
+                        { name: 'Backup nächtlich', path: '\\', state: 'Ready', enabled: true, isProtected: false, action: 'C:\\tools\\backup.exe', kind: 'execute', args: '--full', workdir: 'C:\\tools', actions: 1, runAs: 'SYSTEM', logonType: 'ServiceAccount', runLevel: 'Highest', triggers: 'daily', startBoundary: '2026-12-02 03:30', lastRun: '2026-12-01 03:30', nextRun: '2026-12-02 03:30', lastResult: '0', missed: 0 },
+                        { name: 'Windows Update', path: '\\Microsoft\\Windows\\WindowsUpdate\\', state: 'Ready', enabled: true, isProtected: true, action: 'com-handler', kind: 'com-handler', args: '', workdir: '', actions: 1, runAs: 'SYSTEM', logonType: 'ServiceAccount', runLevel: 'Highest', triggers: 'generic', startBoundary: '', lastRun: '', nextRun: '', lastResult: '267011', missed: 0 },
+                        { name: 'OldJob', path: '\\', state: 'Disabled', enabled: false, isProtected: false, action: 'C:\\old.exe', kind: 'execute', args: '', workdir: '', actions: 1, runAs: 'CORP\\svc', logonType: 'S4U', runLevel: 'Limited', triggers: 'once', startBoundary: '', lastRun: '2025-01-01 10:00', nextRun: '', lastResult: '2147806726', missed: 3 }
+                    ],
+                    crons: [], timers: [], results: [], total: 199, error: ''
+                };
+                var pay = oT.TSK_MARKER + Buffer.from(JSON.stringify(listAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oT.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentT[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//t1');
+                var rec = oT.tskResults['t1'] || {};
+                check('v5.10.0 tsk answer: consumed, stored per node, typed, the session released and the total kept',
+                    consumed === true && (rec.tasks || []).length === 3 && rec.total === 199 &&
+                    rec.tasks[0].isProtected === false && rec.tasks[1].isProtected === true && rec.tasks[2].enabled === false &&
+                    oT.tskPending['node//t1'] == null && fs.existsSync(oT.tskResultsPath), rec.total);
+                check('v5.10.0 tsk answer: an Umlaut task name survives the base64 transport byte-exact',
+                    String((rec.tasks || [])[0] && rec.tasks[0].name) === 'Backup nächtlich', (rec.tasks || [])[0] && rec.tasks[0].name);
+                check('v5.10.0 tsk answer: the state file is persisted and reloadable',
+                    (function () {
+                        oT.tskSaveResults();
+                        var o2 = factory({ parent: { db: dbT, datapath: dpT, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.tskLoadResults();
+                        return !!(o2.tskResults['t1'] && (o2.tskResults['t1'].tasks || []).length === 3 && o2.tskResults['t1'].total === 199);
+                    })());
+                oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_status' } }, mockRes(function (st) {
+                    var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//t1'; })[0] || {};
+                    check('v5.10.0 tsk_status: only Windows/Linux devices, own tasks counted apart from OS tasks, plus disabled/failed/total',
+                        (st.devices || []).length === 3 && !!w1.last && w1.last.tasks === 3 && w1.last.own === 2 &&
+                        w1.last.disabled === 1 && w1.last.failed === 1 && w1.last.total === 199, w1.last);
+                    oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_get', nodeId: 'node//t1' } }, mockRes(function (g) {
+                        check('v5.10.0 tsk_get: answers the STORED listing without touching the device',
+                            !!(g.data && (g.data.tasks || []).length === 3) && sentT.length === 1, sentT.length);
+                                                var sentBase = sentT.length;   // the read-only listing above already dispatched one
+                        // the gates
+                        oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'create', name: 'New', command: 'C:\\x.exe', trigger: { kind: 'none' } }]) } }, mockRes(function (nc) {
+                            check('v5.10.0 tsk_apply: creating without the typed device name is refused and nothing is sent',
+                                !!nc.error && /Confirmation does not match/.test(nc.error) && sentT.length === sentBase, nc);
+                            oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'delete', name: 'Windows Update' }]), confirm: 'TaskWin' } }, mockRes(function (pr) {
+                                check('v5.10.0 tsk_apply: deleting an OPERATING-SYSTEM task is refused server-side (and would be refused on the device again)',
+                                    !!pr.error && /operating-system task/.test(pr.error) && sentT.length === sentBase, pr);
+                                oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'run', name: 'Backup nächtlich' }]), confirm: 'WrongName' } }, mockRes(function (wn) {
+                                    check('v5.10.0 tsk_apply: a wrong device name is refused (the server re-checks what the browser asked for)',
+                                        !!wn.error && /Confirmation does not match/.test(wn.error) && sentT.length === sentBase, wn);
+                                    oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'shell', name: 'Backup', cmd: 'x' }]), confirm: 'TaskWin' } }, mockRes(function (bo) {
+                                        check('v5.10.0 tsk_apply: an op outside the whitelist is refused',
+                                            !!bo.error && /unusable/i.test(bo.error) && sentT.length === sentBase, bo);
+                                        oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'disable', name: 'Backup nächtlich' }]) } }, mockRes(function (dis) {
+                                            check('v5.10.0 tsk_apply: enable/disable need no typed name and are dispatched with the op base64-embedded',
+                                                dis.started === true && sentT.length === sentBase + 1 && sentT[sentT.length - 1].type === 1 &&
+                                                String(sentT[sentT.length - 1].cmds).indexOf('Disable-ScheduledTask') < 0, dis);
+                                            oT.tskTimeout(oT.tskPending['node//t1']);
+                                            check('v5.10.0 tsk timeout: a run that never answers is closed as timeout and the session is released',
+                                                ((oT.tskResults['t1'] || {}).error === 'timeout') && oT.tskPending['node//t1'] == null,
+                                                (oT.tskResults['t1'] || {}).error);
+                                            // a listing again, then an apply: the listing must survive
+                                            oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (rl) {
+                                                var sid2 = (sentT[sentT.length - 1] || {}).sessionid;
+                                                oT.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid2, result: oT.TSK_MARKER + Buffer.from(JSON.stringify(listAnswer), 'utf8').toString('base64') }, '', 'node//t1');
+                                                var listTimeBefore = String((oT.tskResults['t1'] || {}).listTime || '');
+                                                oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t1', ops: JSON.stringify([{ op: 'enable', name: 'OldJob' }]) } }, mockRes(function (ap) {
+                                                    var sid3 = (sentT[sentT.length - 1] || {}).sessionid;
+                                                    oT.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid3, result: oT.TSK_MARKER + Buffer.from(JSON.stringify({ tasks: [], crons: [], timers: [], results: [{ op: 'enable', target: 'OldJob', ok: true, error: '' }], total: 0, error: '' }), 'utf8').toString('base64') }, '', 'node//t1');
+                                                    var rec2 = oT.tskResults['t1'] || {};
+                                                    check('v5.10.0 tsk answer: an APPLY run keeps the last listing, so nobody is told to read the device again',
+                                                        ap.started === true && (rec2.tasks || []).length === 3 && (rec2.results || []).length === 1 &&
+                                                        rec2.results[0].ok === true && rec2.total === 199 && listTimeBefore !== '' && rec2.listTime === listTimeBefore,
+                                                        [rec2.listTime, listTimeBefore]);
+                                                    // Linux: run is refused, a cron create is dispatched
+                                                    oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t2', ops: JSON.stringify([{ op: 'run', name: 'backup' }]), confirm: 'TaskLin' } }, mockRes(function (lr) {
+                                                        check('v5.10.0 tsk_apply: running a cron job on demand is refused with the reason, not silently skipped',
+                                                            !!lr.error && /outside its schedule/.test(lr.error), lr);
+                                                        sentT.length = 0;
+                                                        oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_apply', nodeId: 'node//t2', ops: JSON.stringify([{ op: 'create', name: 'backup', command: '/usr/local/bin/backup.sh --full', schedule: '30 2 * * *' }]), confirm: 'TaskLin' } }, mockRes(function (lc) {
+                                                            var sentL = String((sentT[0] || {}).cmds || '');
+                                                            var linScript = '';
+                                                            try {
+                                                                var mL = /echo '([A-Za-z0-9+\/=]+)'/.exec(sentL);
+                                                                linScript = mL ? require('zlib').gunzipSync(Buffer.from(mL[1], 'base64')).toString('utf8') : '';
+                                                            } catch (e) { linScript = '<gunzip failed: ' + ((e && e.message) || e) + '>'; }
+                                                            check('v5.10.0 tsk_apply: a Linux create is dispatched on type 3, writes only to /etc/cron.d and carries the command base64 - not as script text',
+                                                                lc.started === true && sentT.length === 1 && sentT[0].type === 3 &&
+                                                                linScript.indexOf('/etc/cron.d') >= 0 && linScript.indexOf('inv_opsb64=') >= 0 &&
+                                                                linScript.indexOf('backup.sh') < 0 && linScript.indexOf('--full') < 0, linScript.substring(0, 60));
+                                                            // the command text must never reach the log
+                                                            var logTxt = '';
+                                                            try { logTxt = fs.readFileSync(oT.tskLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                            var stateTxt = '';
+                                                            try { stateTxt = fs.readFileSync(oT.tskResultsPath, 'utf8'); } catch (e) { stateTxt = ''; }
+                                                            check('v5.10.0 tsk log: names the operation, the task and the confirmation, but NEVER the command line',
+                                                                logTxt.indexOf('backup.sh') < 0 && logTxt.indexOf('command text not logged') >= 0 &&
+                                                                logTxt.indexOf('create backup') >= 0 && logTxt.indexOf('device name confirmed') >= 0 &&
+                                                                stateTxt.indexOf('apply dispatched') < 0, logTxt.substring(0, 240));
+                                                            oT.tskTimeout(oT.tskPending['node//t2']);
+                                                            // mutual exclusion, both directions
+                                                            oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (p1) {
+                                                                oT.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//t1' } }, mockRes(function (p2) {
+                                                                    check('v5.10.0 tsk exclusion: while a task run is in flight, the network engine refuses the same device',
+                                                                        p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                    oT.tskTimeout(oT.tskPending['node//t1']);
+                                                                    oT.luPending['node//t1'] = { nodeid: 'node//t1', since: Date.now() };
+                                                                    oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (p3) {
+                                                                        check('v5.10.0 tsk exclusion: and the other way round - a device with a local-users run refuses a task run',
+                                                                            !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                        delete oT.luPending['node//t1'];
+                                                                        var srcAll = pluginSrc();
+                                                                        check('v5.10.0 tsk exclusion: every other engine checks tskPending (one runcommands session per agent)',
+                                                                            (srcAll.match(/tskPending/g) || []).length >= 14 &&
+                                                                            srcAll.indexOf('obj.tskPending[nodeid] != null) continue;') >= 0 &&
+                                                                            srcAll.indexOf('obj.tskPending && obj.tskPending[job.nodeid] != null') >= 0,
+                                                                            (srcAll.match(/tskPending/g) || []).length);
+                                                                        oT.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'tasks' } }, mockRes(function (lg) {
+                                                                            check('v5.10.0 get_log: type tasks tails scheduled-tasks.log and names the file',
+                                                                                !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('scheduled-tasks.log') >= 0, lg && lg.file);
+                                                                            next();
                                                                         }), user);
                                                                     }), user);
                                                                 }), user);

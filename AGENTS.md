@@ -152,6 +152,7 @@ Consequences an agent must respect:
 | `lib/localusers.js` | local users & profiles on Windows/Linux devices (issue #11, v5.7.0): read-only listing (`lu_list`/`lu_get`) of local accounts with the admin flag (Administrators group resolved through SID `S-1-5-32-544`, so a localized group name cannot break it; one level of local-group nesting expanded) and of every non-special user profile (`Win32_UserProfile` on Windows, `/home/*` + `/root` by owner uid on Linux, `orphan` = no LOCAL account for that SID - on a domain member that is often a domain profile, say so in the UI); mutations (`lu_apply`) as a DATA-ONLY op list validated by `luSanitizeOp`/`luSanitizeOps` (add/setpw/enable/disable/rename/delete/deleteprofile - no command text can reach a device); fleet password set (`lu_setpw`, one run per online device, builtin resolved ON the device via RID 500 / uid 0 so a renamed built-in admin is still hit); profile deletion (`lu_delprofiles`) only with the device name typed and only for SIDs a previous listing reported. Device-side lockout guards (never the last enabled administrator, never disable/delete/rename of the built-in admin, never a loaded or special profile) are IN THE SCRIPTS, not only server-side. Sessions `invscanner-lu-` on the shared hook; `luPending` in every pump and dispatch; **no transcript on the device** (it would contain the password) and the password is never stored/logged/returned; state `local-users.json`, log `local-users.log` (op kinds + outcomes only). No switch, no interval, no sweep - nothing runs automatically. **UI since v5.8.2: this engine has no page of its own** (the old `Devices > Local users` panel was prose plus a log) - `lu_status` joins the device-list merge (*Users* column), the Details dialog does everything for one device (`lu_get` to render, `lu_list` to re-read, `lu_apply` for the ops, `lu_delprofiles` for the ticked profiles), the batch row uses `lu_list` and the password form uses `lu_setpw`, and the log is a button at the bottom of the device list (`get_log type users`). The routes and their gates are unchanged. |
 | `lib/syslogs.js` | logs & events for troubleshooting (issue #14, v5.8.0): READ-ONLY collection of Error+Warning events (`Get-WinEvent -FilterHashtable` over System/Application/Setup/`Microsoft-Windows-WindowsUpdateClient/Operational`, last `SY_MAX_AGE_DAYS`=14 days, capped `SY_MAX_EVENTS`=400; Linux journalctl `-p warning` else the error/warning lines of /var/log/syslog|messages) plus up to `syslogMaxCustomFiles` admin-configured log files PER DEVICE (default `SY_MAX_CUSTOM_FILES`=12, allowed 1..50 - a SERVER setting since v5.8.1, read through `syConfig().maxCustomFiles`; `sySanitizePaths(list, cap)`: absolute, no wildcard/shell chars, capped - per device on purpose so one machine's paths never ship to every server; loading the stored file passes the HARD maximum so a lowered setting only pauses the surplus paths, `syDispatch` sends the first N). The answer line is base64 of its UTF-8 JSON (`obj.wgAnswerPs`/`obj.wgAnswerSh`, v5.8.1) because event messages carry non-ASCII text, and the file-derived lines are additionally capped by `SY_MAX_FILE_EVENTS`. Stored per node in `data/<node>/syslog.json` (`syInventory`), searched server-side by `sySearch` (text/level/source/scope all|mesh|node, capped `SY_MAX_SEARCH`) and correlated by `syCorrelate` (source+id+level+`syShape` message shape, digits→#, groups with >1 device - a hint, not a diagnosis). Level words are derived from the event NUMBER, never `LevelDisplayName` (localized). Sessions `invscanner-sy-`, marker `@@INVSYL@@`, `syPending` in every pump/dispatch; optional schedule `syslogCollectIntervalHours` (default 0) via `sySweepOnce`/`syScheduleCollection`; routes `sy_status`/`sy_collect`/`sy_get`/`sy_search`/`sy_correlate`/`sy_custom_get`/`sy_custom_save`; log `syslog-collection.log` (counts only - event text can carry names/paths and is never logged). NO transcript on the device is not needed here (nothing secret is embedded), but the engine is read-only so it also never mutates. |
 | `lib/netsettings.js` | local network configuration of a device (issue #12, v5.9.0): READ-ONLY listing (`net_list`/`net_get`) of adapters (state, MAC, DHCP flag, which one carries the default route), addresses with prefix, DNS servers, the routing table and the stored WLAN profiles (Windows `Get-NetAdapter`/`Get-NetIPAddress`/`Get-DnsClientServerAddress`/`Get-NetRoute` plus the Wlansvc registry XML; Linux `/sys/class/net`, `ip -o`, resolv.conf/resolvectl, `nmcli`), and mutations (`net_apply`) as a DATA-ONLY op list validated by `netSanitizeOp`/`netSanitizeOps` (setdns/setip/setdhcp/addroute/delroute/addwifi/delwifi/connectwifi/disconnectwifi - no command text can reach a device). Connectivity-losing ops need the typed device name AND a risk acknowledgement (both re-checked server-side), and the DEVICE refuses again when the target interface carries the default route or the default route itself is touched. The WLAN profile XML is built server-side (`netWifiProfileXml`), written into the ACL-protected folder (`obj.psSafeDirLines`), used once and deleted; a run carrying a passphrase writes NO transcript. Profiles are never exported (`netsh wlan export` and `show profile ... key=clear` both disclose the key - neither string exists in the module, asserted). Sessions `invscanner-net-`, marker `@@INVNET@@`, `netPending` in every pump and dispatch, state `network-settings.json`, log `network-settings.log` (operation kinds, confirmations and counts - never an address, route, SSID or key). Linux: changes need NetworkManager, `ip route` changes are reported as non-persistent, and a WLAN passphrase is REFUSED because nmcli would expose it in the process list. No switch, no interval, no sweep - reading can be batched, changing never. |
+| `lib/tasksched.js` | scheduled tasks & cron jobs on a device (issue #13, v5.10.0): READ-ONLY listing (`tsk_list`/`tsk_get`) of the Windows Task Scheduler (`Get-ScheduledTask` + `Get-ScheduledTaskInfo`; state, first action, trigger kinds from the locale-independent CIM class name, principal, last/next run, last result, missed runs, `\Microsoft\` flagged as protected, own tasks sorted first, `total` reported so the 200-task cap is visible) and of Linux cron (`/etc/cron.d`, `/etc/crontab`, both user-crontab spool layouts) plus the systemd timers; mutations (`tsk_apply`) as a DATA-ONLY op list validated by `tskSanitizeOp`/`tskSanitizeOps` (enable/disable/delete/run/create/change - the ONE engine where a caller-supplied command is deliberately accepted, capped at 300/500 characters, stripped of control characters, and used as a cmdlet parameter or cron-file value, never as script text). Windows: `Register/Set/Unregister/Enable/Disable/Start-ScheduledTask`, triggers built from a closed vocabulary (`New-ScheduledTaskTrigger`), run-as SYSTEM or a named account with an **S4U logon - no password is ever asked for, stored or sent** (asserted). Linux: writes ONLY `/etc/cron.d/<name>` (root:root 0644, existing name refused, `%` escaped, name re-validated on the device), disable/enable by renaming to `.disabled` (cron ignores dotted names), delete by removing that file; `/etc/crontab`, user crontabs and systemd timers stay read-only and `run` is refused with a reason. **Operating-system tasks under `\Microsoft\` are refused for every mutation - server-side from the stored listing (`tskProtectedTarget`) AND again in the device script.** Create/change/delete/run need the typed device name (re-checked server-side). Sessions `invscanner-tsk-`, marker `@@INVTSK@@`, `tskPending` in every pump and dispatch, state `scheduled-tasks.json`, log `scheduled-tasks.log` (operation, task name, actor, confirmation - NEVER the command line, which can carry a token). Client transcript `invscanner-tasksched.log` via `psTranscriptLines`. No switch, no interval, no sweep. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -232,6 +233,13 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     device name typed plus a risk acknowledgement for anything that can drop the connection, and is refused a
     second time by the device itself when the interface in question carries the default route. No schedule, no
     fleet mutation, no reboot.
+14. **Scheduled tasks and cron jobs per device** (Devices > Device list, v5.10.0, issue #13): list what a device
+    runs on a schedule - Windows Task Scheduler with state, trigger, run-as, last/next run and result code, Linux
+    `/etc/cron.d`, `/etc/crontab`, the user crontabs and the systemd timers - and create, change, enable, disable,
+    run or delete an entry. The one feature that stores a caller-supplied COMMAND, so: operating-system tasks under
+    `\Microsoft\` are never mutated (refused server-side and on the device), create/change/delete/run need the
+    device name typed, no password is ever handled (SYSTEM or an S4U logon), the command is never logged, and on
+    Linux only `/etc/cron.d` is written. No schedule, no sweep, no automation of its own.
 
 ## Verified API facts (do not guess)
 
@@ -368,7 +376,7 @@ POST body `action=`:
     failed packages additionally get one `FAILED` line per package in `winget-update.log`, and upgraded
      packages that match (exactly or as substring) an ignore entry raise a `WARNING` line there |
 | `wg_programs` | — | the PACKAGES view (v3.0.0): aggregates `wgResults` per package id -> `{packages:[{id,name,ready,ok,failed,skipped,devices:[{node,label,state,from,to,time,dry}]}],note}` (≤400 packages, ≤200 devices each, sorted by ready+failed). `label` = admin given name first, then host name, then id; results of deleted devices are dropped; `not-installed` counts into `skipped` |
-| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net | whitelisted log tail (last 300 lines) |
+| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks | whitelisted log tail (last 300 lines) |
 | `sw_files` | — | installer library `{files:[{id,name,ext,size,sha256,time,by}], parts:[{uploadId,bytes}], limits:{chunkBytes,maxBytes,exts}, note}` |
 | `sw_upload` | `uploadId` (hex 8..40), `name`, `index`, `data` (base64url ≤ `chunkBytes` raw), `last` | chunked upload into `software/parts/<id>.part`; `{ok,next}`, order-error `{error,next,have}` or `{done,file}` (hash computed, committed as immutable `<newid>.<ext>`) |
 | `sw_delete_file` | `fileId` | removes an unused library entry + its file; refused (error) while a NOT-done task references it |
@@ -409,6 +417,10 @@ POST body `action=`:
 | `net_list` | `nodeId` | (v5.9.0) dispatches the READ-ONLY network listing on one Windows/Linux device (`invscanner-net-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. The answer is stored in `network-settings.json` with its own `listTime`, so an apply run never wipes the listing |
 | `net_get` | `nodeId` | (v5.9.0) the STORED listing of one device (`{data:{time,listTime,adapters,addresses,routes,dns,wifis,results,error,networkManager}, pending}`); no device traffic - this is what the device list's Details dialog renders |
 | `net_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for risky ops), `riskAck` ('true' - required for address/DHCP/route/profile-add), `wifiKey` + `wifiKey2` | (v5.9.0) runs a validated DATA-ONLY op list on ONE device: setdns/setip/setdhcp/addroute/delroute/addwifi/delwifi/connectwifi/disconnectwifi (≤ 20 ops, at most ONE addwifi per run). `confirm` is re-checked against the device name server-side; a passphrase is compared twice, embedded base64 in the one-shot script, never stored/logged/returned, and REFUSED on Linux. Offline/unsupported/busy devices answer an error, they are never queued |
+| `tsk_status` | — | (v5.10.0, issue #13) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,tasks,total,own,disabled,failed,crons,timers,ops,error}|null,pending}], running}` - `own` excludes the operating-system tasks, `failed` counts tasks whose last result code is neither 0 nor the informational 267009/267011 |
+| `tsk_list` | `nodeId` | (v5.10.0) dispatches the READ-ONLY listing on one Windows/Linux device (`invscanner-tsk-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. Stored in `scheduled-tasks.json` with its own `listTime`, so an apply run never wipes it |
+| `tsk_get` | `nodeId` | (v5.10.0) the STORED listing of one device (`{data:{time,listTime,tasks,crons,timers,total,results,error}, pending}`); no device traffic - this is what the device list's Details dialog renders |
+| `tsk_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for create/change/delete/run) | (v5.10.0) runs a validated DATA-ONLY op list on ONE device: enable/disable/delete/run/create/change (≤ 20 ops). `confirm` is re-checked against the device name; a task under `\Microsoft\` is refused before dispatch (and again on the device); `run` on Linux is refused with a reason; the command text is capped, stripped of control characters and never logged. Offline/unsupported/busy devices answer an error, they are never queued |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -732,6 +744,8 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 <plugins/inventoryscanner>/software-deploy.log   deploy log, rotated at ~5 MB
 <plugins/inventoryscanner>/network-settings.json last network listing/run per device (v5.9.0)
 <plugins/inventoryscanner>/network-settings.log  network audit log, rotated at ~5 MB (no addresses, no keys)
+<plugins/inventoryscanner>/scheduled-tasks.json last task listing/run per device (v5.10.0)
+<plugins/inventoryscanner>/scheduled-tasks.log  task audit log, rotated at ~5 MB (never a command line)
 <datapath>/../meshcentral-files/tmp/invsw-*.ext   staging for the agent wget (MeshCentral's own temp area;
                                   swept after task close and >24 h; NOT under the plugin folder, because
                                   agentdownload.ashx serves exclusively from <filespath>/tmp)
@@ -834,6 +848,9 @@ The network engine (v5.9.0) is the proof that the rule carries a configuration-h
 all - a *Network* column in the device list, three cards inside the Details dialog (interfaces/DNS, routes, WLAN
 profiles), one batch button for the read-only listing, and its log at the bottom of the page. The only `select` it
 owns chooses an INTERFACE of the device whose dialog is open: a property of that device, not a second device
+The scheduled-task engine (v5.10.0) follows the same shape with three cards of its own (Windows tasks, Linux cron,
+systemd timers) plus a client-side filter box, because a device can have two hundred tasks of which almost all
+belong to the operating system.
 selection.
 `applyConfigSourceUi` revert wiring still work, and the revert message finally lands in a visible `#settingsMsg`).
 
@@ -1453,7 +1470,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 917 behavioral assertions at v5.9.0 (109 steps; 917 PASS + 6 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 965 behavioral assertions at v5.10.0 (110 steps; 965 PASS + 7 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -2564,3 +2581,81 @@ v5.9.0 (this release): issue #12 - manage the local network configuration of a d
   row, four route contracts, the log whitelist incl. the two missing types, the file list, feature 13, the
   safe-folder helper, the device-selection rule, testing counts and this history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.8.2 -> 5.9.0.
+
+v5.10.0 (this release): issue #13 - manage the scheduled tasks and cron jobs of a device, in the device list.
+- **New module `lib/tasksched.js`, no new page.** Reading is one read-only script per device: Windows
+  `Get-ScheduledTask` + `Get-ScheduledTaskInfo` (state, first action and its kind, trigger kinds, principal,
+  last/next run, last result code, missed runs), Linux `/etc/cron.d`, `/etc/crontab`, both user-crontab spool
+  layouts and `systemctl list-timers`. Changing is a DATA-ONLY op list like the other engines: enable, disable,
+  delete, run, create, change - validated field by field (`tskSanitizeOp`), one unusable op refuses the whole
+  list, at most 20 per run. Routes `tsk_status`/`tsk_list`/`tsk_get`/`tsk_apply`, sessions `invscanner-tsk-`,
+  marker `@@INVTSK@@`, state `scheduled-tasks.json`, log `scheduled-tasks.log`, `get_log` type `tasks`, and
+  `tskPending` joined the one-runcommands-session-per-agent rule in the ten other engines.
+- **This is the one feature that stores a caller-supplied COMMAND, so the containment is explicit.** The command
+  never becomes script text: it travels base64 inside the operation blob and is handed to the cmdlets as a
+  parameter (`New-ScheduledTaskAction -Execute $invOp.command`) or written into the cron file as a value. It is
+  stripped of control characters and capped (300 command / 500 arguments) server-side, and on Linux a bare `%` is
+  escaped because cron reads it as a newline. It is NOT written to the plugin log - a command can carry a token -
+  so the log names the operation, the task, the actor and the confirmation instead. Triggers come from a closed
+  vocabulary (none/logon/startup/daily/weekly/once) with validated times and weekday NUMBERS that the server turns
+  into the cmdlet day names, so no schedule expression is ever typed. Linux schedules are five separately
+  validated cron columns.
+- **Operating-system tasks are taboo.** Anything under `\Microsoft\` is listed and flagged but refused for every
+  mutation - once server-side against the stored listing (`tskProtectedTarget`) and again inside the device
+  script, because a stale list must not be able to switch off Windows Update. Create/change/delete/run need the
+  device name typed, re-checked server-side; enable/disable ask for a plain confirmation. On Linux only
+  `/etc/cron.d` is ever written (one file per job, root:root 0644, an existing name refused instead of
+  overwritten, the name re-validated on the device so no traversal and no dotted name is possible); disable and
+  enable rename to and from `.disabled`, which cron ignores; `/etc/crontab`, the user crontabs and the systemd
+  timers stay read-only, and running a cron job on demand is refused with the reason rather than silently
+  skipped.
+- **No credential is ever handled.** A task runs as SYSTEM, or as a named account registered with an S4U logon -
+  the plugin neither asks for nor stores a password, and `ConvertTo-SecureString` / `-Password` do not appear in
+  the generated script (asserted). The honest consequence is documented in the panel: such a task cannot access
+  network shares. The client transcript is written through `psTranscriptLines` like in every other engine, and
+  the answer line still precedes `Stop-Transcript`.
+- **Measured on a real Windows 11** by executing the read-only listing (199 tasks in about 2 s), which found four
+  defects no server-side test could see: `[string]` on a DateTime renders in the DEVICE LOCALE ("12/01/2026
+  07:52:34" - ambiguous for any parser), so timestamps are formatted `yyyy-MM-dd HH:mm` and the pre-2000
+  sentinels become empty; 102 triggers landed in a useless `other` bucket because the mapper missed the generic
+  `MSFT_TaskTrigger` and the monthly one (measured: those 102 carry no StartBoundary, interval or days at all, so
+  they are now reported as `generic` plus whatever the trigger does carry); tasks with a COM-handler or e-mail
+  action have no `Execute` property, so the action column was empty - the action KIND is reported instead; and
+  the answer did not say how many tasks exist, making the 200-task cap invisible (`total` is now reported). The
+  cmdlet names of all six mutating cmdlets were verified read-only on the same machine.
+- **Four defects the new tests caught before shipping**, one of them serious: `tskProtectedTarget` compared
+  `t.protected` while the stored record field is `isProtected`, so the SERVER-SIDE guard against touching
+  operating-system tasks would never have fired (only the device-side re-check would have caught it); the
+  Windows task-name validator used an ASCII whitelist and refused real localized names ("Backup nächtlich") -
+  it is a blacklist now, because the name is data and never script text; an apply run preserved the listing but
+  not its `total`; and `run` on Linux was refused as "operation list unusable" instead of with the honest reason.
+- UI, in the device list only: a sortable *Tasks* column counting the OWN tasks (with disabled and failed-run
+  counts, and the OS tasks only as a total), a fleet total in its header, a "Read scheduled tasks" batch button,
+  the log at the bottom of the page, and three cards in the Details dialog - Windows tasks with a client-side
+  filter box (a device can have 200 of them), Linux cron jobs marking which are editable, and the read-only
+  systemd timers. Row buttons are Run / Disable-Enable / Edit / Delete, where Edit copies the stored values into
+  the create-or-update form below (the same pattern as the local-users password form). OS tasks show `protected`
+  instead of buttons.
+- Tests: +1 step / +48 assertions (965 PASS + 7 SKIP / 110 steps): the validation matrix (names per platform,
+  command cleaning and caps, run-as, working directory, the closed trigger vocabulary incl. the weekday-number to
+  day-name mapping, cron fields and five-field schedules), the op whitelist and whole-list refusal, the
+  confirmation classes, the read-only list script (no mutating cmdlet or schtasks verb, the protected-path
+  constant, the total, formatted timestamps, base64), the apply script (command and task name are NOT in the
+  script text - they are inside the decoded blob, the OS-task guard, all six cmdlets, no reboot, no password
+  handling, transcript with the marker before Stop-Transcript, overwrite refused), the Linux scripts (read-only
+  listing, writes only inside /etc/cron.d, the on-device name check, the % escape, the rename-based disable,
+  here-docs, no /tmp file, `sh -n` in CI), the PowerShell parser over both Windows scripts, both builders inside
+  the v5.8.1 transport dictionaries (now 17 PowerShell + 11 shell), the dispatch gates, an answer stored with an
+  Umlaut task name intact plus the total, the state round trip, the status counts (own apart from OS tasks,
+  disabled, failed), the four handler gates (no confirm, protected task, wrong name, unknown op), an apply that
+  keeps the listing, the Linux run refusal, a Linux create decoded back out of the gzip transport, the log
+  secrecy (the command line is absent), the timeout, the mutual exclusion in both directions and the
+  tskPending wiring in every other engine. +9 render assertions in tools/test-views.js (113 PASS). Panel
+  inventory regenerated (244 ids, 91 help texts, 5 links, 12 panels). A completeness audit against v5.9.0 shows
+  nothing lost: 68 -> 72 POST routes, no help key, batch operation or row action removed, all 210 $(id)
+  references resolve.
+- Docs: README (feature bullet, the Devices paragraph with the two unbendable rules and the Linux scope, the
+  privacy bullet on commands not being logged), SECURITY.md (the five-rule threat model, input validation,
+  defaults table), AGENTS.md (module row, four route contracts, the log whitelist, the file list, feature 14, the
+  device-selection note, testing counts and this history).
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 5.9.0 -> 5.10.0.
