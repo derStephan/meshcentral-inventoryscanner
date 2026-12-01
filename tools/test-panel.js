@@ -47,7 +47,7 @@ let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventorys
 // expose the internals to this test: inject right before the IIFE closes
 const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
-    'staPane', 'staMutable', 'staState', 'staWhere',
+    'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
@@ -158,13 +158,15 @@ const WIN = {
     events: 12, eventsErr: 3, netIp: '10.0.2.224', netAdapters: 2, netAddresses: 4, netRoutes: 21, netWifis: 1,
     tskTasks: 199, tskOwn: 9, tskTotal: 199, tskDisabled: 1, tskFailed: 2, excluded: false,
     staEntries: 5, staDisabled: 2, staRunonce: 1, staUsers: 1, staSkipped: 3, staTime: '2026-11-03T10:00:00Z',
+    svcTotal: 303, svcRunning: 127, svcStoppedAuto: 4, svcDisabled: 13, svcFailed: 0, svcTime: '2026-11-03T10:10:00Z',
     appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
     netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
 };
 const LIN = Object.assign({}, WIN, {
     id: 'node//l1', platform: 'linux', isWindows: false, os: 'Ubuntu 24.04.3 LTS', given: 'Ubuntu-Server',
     tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1,
-    staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0
+    staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0,
+    svcTotal: 2, svcRunning: 1, svcStoppedAuto: 0, svcDisabled: 0, svcFailed: 1
 });
 const details = {
     device: WIN,
@@ -212,6 +214,35 @@ const staLin = {
     pending: null
 };
 
+// the four Windows service shapes the listing really reports, all measured on a real Windows 11: a normal
+// automatic service, one that is automatic but NOT running (the interesting case), one whose configuration is
+// not readable (StartMode Unknown - never changed), and the agent's own service (taboo on the device too)
+const svcWin = {
+    data: {
+        time: '2026-11-03T10:10:00Z', listTime: '2026-11-03T10:10:00Z', platform: 'windows', total: 303, ownService: 'Mesh Agent',
+        services: [
+            { name: 'Spooler', displayName: 'Druckwarteschlange', description: 'Der Dienst verwaltet alle Druckaufträge.', state: 'Running', startMode: 'Auto', delayed: false, startName: 'LocalSystem', path: 'C:\\WINDOWS\\System32\\spoolsv.exe', pid: 2200, exitCode: 0, serviceType: 'Own Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: false },
+            { name: 'wuauserv', displayName: 'Windows Update', description: 'Windows Update', state: 'Stopped', startMode: 'Auto', delayed: true, startName: 'LocalSystem', path: 'C:\\WINDOWS\\system32\\svchost.exe -k netsvcs', pid: 0, exitCode: 1067, serviceType: 'Share Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: false },
+            { name: 'ALG', displayName: 'Gatewaydienst auf Anwendungsebene', description: '', state: 'Stopped', startMode: 'Manual', delayed: false, startName: 'LocalService', path: 'C:\\WINDOWS\\System32\\alg.exe', pid: 0, exitCode: 1077, serviceType: 'Own Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: false },
+            { name: 'LSM', displayName: 'Lokaler Sitzungs-Manager', description: '', state: 'Running', startMode: 'Unknown', delayed: false, startName: '', path: '', pid: 1648, exitCode: 0, serviceType: 'Share Process', acceptStop: false, unknownConfig: true, dependents: 0, isOwn: false },
+            { name: 'Mesh Agent', displayName: 'Mesh Agent', description: 'MeshCentral agent', state: 'Running', startMode: 'Auto', delayed: false, startName: 'LocalSystem', path: '"C:\\Program Files\\Mesh Agent\\MeshAgent.exe" ', pid: 4516, exitCode: 0, serviceType: 'Own Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: true }
+        ],
+        results: [{ op: 'disable', target: 'Spooler', ok: false, error: 'that is the service which runs this agent', note: '' }], error: ''
+    },
+    pending: null
+};
+const svcLin = {
+    data: {
+        time: '2026-11-03T10:10:00Z', listTime: '2026-11-03T10:10:00Z', platform: 'linux', total: 2, ownService: 'meshagent.service',
+        services: [
+            { name: 'ssh.service', displayName: 'ssh.service', description: 'OpenBSD Secure Shell server', state: 'active', sub: 'running', load: 'loaded', startMode: 'enabled', preset: 'enabled', path: '/lib/systemd/system/ssh.service', editable: false, isOwn: false },
+            { name: 'backup.service', displayName: 'backup.service', description: 'Nightly backup', state: 'inactive', sub: 'failed', load: 'loaded', startMode: 'enabled', preset: 'enabled', path: '/etc/systemd/system/backup.service', editable: true, isOwn: false }
+        ],
+        results: [], error: ''
+    },
+    pending: null
+};
+
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -219,12 +250,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 19 branches in 7 groups', keys.length === 19 && tree.length === 7, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 21 branches in 8 groups', keys.length === 21 && tree.length === 8, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -243,7 +274,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 
 // ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
 inv.dlApp.modalId = WIN.id;
-inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin };
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
 inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
 const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
 try {
@@ -289,16 +320,59 @@ try {
     check('the branch says how many profiles could not be read (a hive is never mounted)',
         staHtml.indexOf('3 profile(s) not read') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin };
     inv.dlSelectBranch('startup');
     check('on Linux a package-managed autostart entry is read-only while the user\u0027s own is changeable',
         paneEl.innerHTML.indexOf('read-only (package)') >= 0 && paneEl.innerHTML.indexOf('data-dlact="staenable"') >= 0
         && paneEl.innerHTML.indexOf('data-sid="alice"') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
+    // ---- the services branches (v6.2.0, issue #16) ----
+    inv.dlSelectBranch('svcwin');
+    const svcHtml = paneEl.innerHTML;
+    check('the Windows service branch offers start OR stop, restart, enable/disable and edit per service',
+        svcHtml.indexOf('data-dlact="svcstop"') >= 0 && svcHtml.indexOf('data-dlact="svcstart"') >= 0 &&
+        svcHtml.indexOf('data-dlact="svcrestart"') >= 0 && svcHtml.indexOf('data-dlact="svcdisable"') >= 0 &&
+        svcHtml.indexOf('data-dlact="svcedit"') >= 0);
+    check('the service branch has NO delete - disabling is the reversible answer, and the pane says why',
+        svcHtml.indexOf('svcdel') < 0 && svcHtml.indexOf('deldelete') < 0 && svcHtml.indexOf('no Delete') >= 0);
+    check('a service that is automatic but NOT running is flagged, because that is the one worth acting on',
+        svcHtml.indexOf('although automatic') >= 0 && svcHtml.indexOf('wuauserv') >= 0);
+    check('the delayed-automatic flag is shown as its own start type, not as plain automatic',
+        svcHtml.indexOf('automatic (delayed)') >= 0);
+    check('the agent\'s OWN service is marked and gets no buttons (the device refuses it a second time)',
+        svcHtml.indexOf('>agent</span>') >= 0 && svcHtml.indexOf('stopping or changing it would cut the only way back') >= 0);
+    check('a service whose configuration is not readable is listed but never changed, and Start stays possible',
+        svcHtml.indexOf('config not readable') >= 0 && svcHtml.indexOf('Lokaler Sitzungs-Manager') >= 0);
+    check('a localized service description and name survive into the rendered branch',
+        svcHtml.indexOf('Druckwarteschlange') >= 0 && svcHtml.indexOf('verwaltet alle Druckaufträge') >= 0);
+    check('the exit code of a stopped service is shown in hex too (1067 -> 0x42B), but 1077 "never started since boot" is suppressed as noise',
+        svcHtml.indexOf('0x42B') >= 0 && svcHtml.indexOf('0x435') < 0);
+    check('the create/change form names the LocalSystem rule and the missing logon-account option honestly',
+        svcHtml.indexOf('LocalSystem') >= 0 && svcHtml.indexOf('never handles one') >= 0);
+    inv.dlApp.modalId = LIN.id;
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin };
+    inv.dlSelectBranch('svcsysd');
+    const sysdHtml = paneEl.innerHTML;
+    check('the systemd branch shows a failed unit in red and marks a package unit file read-only',
+        sysdHtml.indexOf('>failed</b>') >= 0 && sysdHtml.indexOf('read-only</span>') >= 0 &&
+        sysdHtml.indexOf('backup.service') >= 0);
+    check('the systemd branch says that only /etc/systemd/system is written and that masking is not offered',
+        sysdHtml.indexOf('/etc/systemd/system') >= 0 && sysdHtml.indexOf('Masking is not offered') >= 0);
+    check('a Linux unit with no file on disk is reported as such instead of showing an empty cell',
+        inv.svcSysdPane(LIN, { data: { services: [{ name: 'generated.service', state: 'active', sub: 'running', startMode: 'static', path: '', editable: false, isOwn: false }], results: [] } }).indexOf('no file') >= 0);
+    inv.dlApp.modalId = WIN.id;
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
+    check('svcMayChange refuses the agent service and an unreadable configuration, but allows starting the latter',
+        inv.svcMayChange({ isOwn: true }, 'stop') === false && inv.svcMayChange({ isOwn: true }, 'start') === false &&
+        inv.svcMayChange({ unknownConfig: true }, 'stop') === false && inv.svcMayChange({ unknownConfig: true }, 'start') === true &&
+        inv.svcMayChange({ isOwn: false, unknownConfig: false }, 'stop') === true);
+    check('the Windows state cell reports a stopped automatic service differently from a stopped manual one',
+        /although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Auto' }, 'windows')) &&
+        !/although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Manual', exitCode: 0 }, 'windows')));
     inv.dlSelectBranch('devlogs');
-    check('the device log branch offers the startup log too',
-        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'startup'; }).length === 1);
+    check('the device log branch offers the services log too',
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -309,9 +383,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers all ELEVEN former batch operations plus the startup read (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 12, lost);
+    check('the bulk tree still offers all ELEVEN former batch operations plus the startup and service reads (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 13, lost);
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

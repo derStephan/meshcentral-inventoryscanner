@@ -75,6 +75,7 @@
   "dlRefreshBtn",
   "dlRunInfo",
   "dlStaTotal",
+  "dlSvcTotal",
   "dlTree",
   "dlTskTotal",
   "dlUsersTotal",
@@ -458,6 +459,10 @@
    "len": 201
   },
   {
+   "head": "' + (d.svcRunning || 0) + ' running' + (d.svcDisabled ? (' &middot; ' + d.svcDis",
+   "len": 110
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -676,6 +681,30 @@
   {
    "head": "Disabling writes the same state Windows\\' own Task Manager writes (the StartupAp",
    "len": 511
+  },
+  {
+   "head": "never read - nothing about this device\\'s services is stored yet.",
+   "len": 65
+  },
+  {
+   "head": "this device reported no service' + (isLinux ? ' unit' : '') + '.",
+   "len": 64
+  },
+  {
+   "head": "' + esc(s.description) + '",
+   "len": 26
+  },
+  {
+   "head": "' + s.dependents + ' dependent service(s)",
+   "len": 41
+  },
+  {
+   "head": "' + (isLinux ? 'A unit file is written ONLY into /etc/systemd/system - a unit wh",
+   "len": 782
+  },
+  {
+   "head": "a ' + esc(svc.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(svc",
+   "len": 142
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

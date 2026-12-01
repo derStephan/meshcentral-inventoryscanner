@@ -321,6 +321,37 @@ Please report security vulnerabilities by opening an issue.
   actor and counts - never a command line, and a listing logs counts only. No switch, no interval, no sweep: the
   read-only listing can be batched, changing is always one device.
 
+  **Services (v6.2.0, issue #16)** is the first engine that can stop a machine from doing its job, so its
+  containment is the strictest in the plugin. (a) *There is no delete.* A service registration carries a binary
+  path, a logon account, dependencies and recovery actions that a listing does not fully capture, so removing one
+  could not be undone from here - `disable` is the reversible answer, and `delete` is not in the operation
+  whitelist (asserted). (b) *The agent's own service is taboo*: stopping or changing the service that runs the
+  agent would cut the only way back to that device, with no remote action able to undo it. The device script
+  therefore walks its OWN process ancestry (up to eight hops) and refuses stop/restart/disable/change for any
+  service whose process id is in that chain or whose binary matches an ancestor's executable path - normalized
+  for quotes, arguments, case and the trailing space a real `PathName` carries (measured against the real
+  `Mesh Agent` service). The server refuses the same operation from the stored listing before it is ever sent.
+  (c) *What cannot be read is never changed:* four services on the audit machine report `StartMode = Unknown`
+  with an empty path because their configuration is not readable - they are listed, flagged, and refused for every
+  mutation except a plain start (which changes no configuration). (d) *Consent:* stop, restart, disable, change
+  and create need the device name typed, re-checked server-side; start and enable ask for a plain confirmation.
+  (e) *No injection surface:* the service name, display name, description, binary path and dependencies travel
+  base64 inside the operation blob and are handed to the cmdlets and to `sc.exe` as single argv elements - never
+  as script text and never inside a quoted command line. Measured: `sc.exe` rejects `start= delayed-auto` as ONE
+  argv (exit 1639) and accepts `start=` and `delayed-auto` as two, so the array form is both the working and the
+  safe one. (f) *No credential is ever handled:* a service is created to run as LocalSystem, `-Credential`,
+  `ConvertTo-SecureString` and `sc.exe password=`/`obj=` do not appear in the generated script (asserted), and
+  changing the logon account is therefore not offered - stated in the panel instead of silently missing.
+  (g) *Kernel drivers are not listed at all* (`Win32_SystemDriver`, the Boot/System start types): switching one
+  off can make a machine unbootable, and the issue asks for services. (h) *On Linux a unit FILE is only written
+  into `/etc/systemd/system`* - a unit whose file belongs to a package is refused for `change` because a
+  distribution update would silently undo the edit; start/stop/enable/disable work on every unit, `mask` is not
+  offered because it hides a unit from every other management tool too, and the unit name is re-validated on the
+  device before any path is built. The agent's own unit is read from `/proc/self/cgroup` and refused like on
+  Windows. The log records the operation, the service name, the actor and the confirmation - never a binary path
+  or a description, which can carry a share name or a token. No schedule, no sweep: reading can be batched,
+  changing is always one device.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
@@ -330,6 +361,10 @@ Please report security vulnerabilities by opening an issue.
   name becomes a file in `/etc/cron.d`), commands and arguments (control characters stripped, 300/500 characters),
   run-as account, working directory, a closed trigger vocabulary with validated times and weekday numbers, and
   five-field cron schedules validated column by column; at most 20 operations per run.
+- Services: service names (Windows free text without path separators or quote characters, Linux a unit file name
+  `^[A-Za-z0-9@:_.-]+\.service$` re-validated on the device), display names (300), descriptions (1000), binary
+  paths (500, must be absolute - a quoted Windows path is accepted because that is how services are registered),
+  dependencies (validated service names, ≤ 8) and a closed start-type vocabulary; at most 20 operations per run.
 - Startup programs: entry names (user text without path separators; a Linux name must be a `.desktop` file name and
   is re-validated on the device by a blacklist, not an ASCII whitelist, so a localized name works), the owner
   (a Windows account SID `S-1-5-21-...` or empty for the machine scope; a Linux account name in the `useradd`
@@ -358,6 +393,7 @@ Please report security vulnerabilities by opening an issue.
 | OS updates / upgrades, PC reset, restart, Windows Update repair | manual only, no automation exists |
 | Local accounts, profiles, network settings, scheduled tasks | manual only, per device, no automation exists |
 | Startup programs | manual only, per device, no automation exists; enable/disable only - no delete, no create |
+| Services | manual only, per device, no automation exists; no delete, and the agent's own service is never changed |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like

@@ -24,7 +24,8 @@ Sub-folders INSIDE the repository (views/, tools/, lib/) are unpacked as-is and 
                                license, nvd, settings, swlist, syslog, updates) - included as {{> panels/<name> }}
   views/partials/js/*.handlebars      one file per JS area (asset, bulk, core, cpe, deploy, devicelist, devpicker,
                                filters, findings, help, init, license, locations, nav, netsettings, os, prelude,
-                               reset, scan, settings, startup, state, swlist, syslog, tasksched, winget) - included
+                               reset, scan, services, settings, startup, state, swlist, syslog, tasksched,
+                               winget) - included
                                INSIDE the shell's IIFE, so the closure and all
                                its helpers stay exactly as they were; each fragment holds complete declarations
                                only and is syntax-checked on its own by tools/check.js
@@ -159,6 +160,7 @@ Consequences an agent must respect:
 | `lib/netsettings.js` | local network configuration of a device (issue #12, v5.9.0): READ-ONLY listing (`net_list`/`net_get`) of adapters (state, MAC, DHCP flag, which one carries the default route), addresses with prefix, DNS servers, the routing table and the stored WLAN profiles (Windows `Get-NetAdapter`/`Get-NetIPAddress`/`Get-DnsClientServerAddress`/`Get-NetRoute` plus the Wlansvc registry XML; Linux `/sys/class/net`, `ip -o`, resolv.conf/resolvectl, `nmcli`), and mutations (`net_apply`) as a DATA-ONLY op list validated by `netSanitizeOp`/`netSanitizeOps` (setdns/setip/setdhcp/addroute/delroute/addwifi/delwifi/connectwifi/disconnectwifi - no command text can reach a device). Connectivity-losing ops need the typed device name AND a risk acknowledgement (both re-checked server-side), and the DEVICE refuses again when the target interface carries the default route or the default route itself is touched. The WLAN profile XML is built server-side (`netWifiProfileXml`), written into the ACL-protected folder (`obj.psSafeDirLines`), used once and deleted; a run carrying a passphrase writes NO transcript. Profiles are never exported (`netsh wlan export` and `show profile ... key=clear` both disclose the key - neither string exists in the module, asserted). Sessions `invscanner-net-`, marker `@@INVNET@@`, `netPending` in every pump and dispatch, state `network-settings.json`, log `network-settings.log` (operation kinds, confirmations and counts - never an address, route, SSID or key). Linux: changes need NetworkManager, `ip route` changes are reported as non-persistent, and a WLAN passphrase is REFUSED because nmcli would expose it in the process list. No switch, no interval, no sweep - reading can be batched, changing never. |
 | `lib/tasksched.js` | scheduled tasks & cron jobs on a device (issue #13, v5.10.0): READ-ONLY listing (`tsk_list`/`tsk_get`) of the Windows Task Scheduler (`Get-ScheduledTask` + `Get-ScheduledTaskInfo`; state, first action, trigger kinds from the locale-independent CIM class name, principal, last/next run, last result, missed runs, `\Microsoft\` flagged as protected, own tasks sorted first, `total` reported so the 200-task cap is visible) and of Linux cron (`/etc/cron.d`, `/etc/crontab`, both user-crontab spool layouts) plus the systemd timers; mutations (`tsk_apply`) as a DATA-ONLY op list validated by `tskSanitizeOp`/`tskSanitizeOps` (enable/disable/delete/run/create/change - the ONE engine where a caller-supplied command is deliberately accepted, capped at 300/500 characters, stripped of control characters, and used as a cmdlet parameter or cron-file value, never as script text). Windows: `Register/Set/Unregister/Enable/Disable/Start-ScheduledTask`, triggers built from a closed vocabulary (`New-ScheduledTaskTrigger`), run-as SYSTEM or a named account with an **S4U logon - no password is ever asked for, stored or sent** (asserted). Linux: writes ONLY `/etc/cron.d/<name>` (root:root 0644, existing name refused, `%` escaped, name re-validated on the device), disable/enable by renaming to `.disabled` (cron ignores dotted names), delete by removing that file; `/etc/crontab`, user crontabs and systemd timers stay read-only and `run` is refused with a reason. **Operating-system tasks under `\Microsoft\` are refused for every mutation - server-side from the stored listing (`tskProtectedTarget`) AND again in the device script.** Create/change/delete/run need the typed device name (re-checked server-side). Sessions `invscanner-tsk-`, marker `@@INVTSK@@`, `tskPending` in every pump and dispatch, state `scheduled-tasks.json`, log `scheduled-tasks.log` (operation, task name, actor, confirmation - NEVER the command line, which can carry a token). Client transcript `invscanner-tasksched.log` via `psTranscriptLines`. No switch, no interval, no sweep. |
 | `lib/startup.js` | startup programs of a device (issue #15, v6.1.0): READ-ONLY listing (`sta_list`/`sta_get`) of everything that starts on its own - Windows machine Run key, its 32-bit `WOW6432Node` twin, both RunOnce keys, the all-users Startup folder and the same four places of every LOADED user hive (`Registry::HKEY_USERS\<SID>`, a hive is NEVER mounted), each with the enabled/disabled state Windows keeps in `Explorer\StartupApproved\{Run,Run32,StartupFolder}`; Linux the XDG autostart `.desktop` files (a user's own `~/.config/autostart` editable, `/etc/xdg/autostart` read-only because it belongs to a package). Mutations (`sta_apply`) are the REVERSIBLE PAIR ONLY - enable and disable, as a DATA-ONLY op list validated by `staSanitizeOp`/`staSanitizeOps`: Windows writes the same 12-byte StartupApproved value Task Manager writes (byte 0 = 2 enabled / 3 disabled + a FILETIME), into the SAME subkey the listing found it in (`appr`, so a 32-bit entry is never written into `Run`); Linux sets or removes `Hidden=true`, rewriting the file through a redirect so a root run cannot take the file's ownership from the user. NO delete (a vendor entry could not be restored) and NO create (that is a scheduled task with an at-logon trigger). The device re-checks that the entry exists, refuses a RunOnce entry and an unloaded hive; the server refuses an entry the stored listing does not contain, and a wrong bitness claim too. **Measured state bytes on a real Windows 11 build 26300: `0x02` enabled, `0x03` disabled, `0x04` ALSO enabled** (the HKLM `SecurityHealth` entry carries it while its process runs) - so only `0x03` counts as disabled and any other byte is reported together with its raw value. No typed device name (nothing is destroyed), no switch, no interval, no sweep. Sessions `invscanner-sta-`, marker `@@INVSTA@@`, `staPending` in every pump and dispatch, state `startup-programs.json`, log `startup-programs.log` (operation, entry name, actor and counts - never a command line), client transcript `invscanner-startup.log` via `psTranscriptLines`. |
+| `lib/services.js` | services of a device (issue #16, v6.2.0): READ-ONLY listing (`svc_list`/`svc_get`) of every service - Windows `Win32_Service` (name, display name, state, start mode incl. the delayed-automatic flag, account, binary path, description, pid, exit code, dependent count) and Linux the systemd service units (`systemctl list-units` joined with `list-unit-files`: runtime state, enablement, description, and whether the unit file is the administrator's own). Mutations (`svc_apply`) as a DATA-ONLY op list validated by `svcSanitizeOp`/`svcSanitizeOps`: start, stop, restart, enable, disable, change, create - **no delete**, because a service registration this plugin removed could not be restored (account, dependencies and recovery actions are not all recoverable from a listing). Windows writes through `Set-Service`/`Start-Service`/`Stop-Service`/`Restart-Service`/`New-Service` and `sc.exe` for the delayed-automatic flag and the binary path (measured: `sc.exe` REJECTS option and value in one argv, so every argument is its own argv element - which also makes injection impossible); Linux writes a unit file ONLY into `/etc/systemd/system` (a package unit is refused, a distribution update would undo the edit) plus `systemctl daemon-reload`. **THREE refusals, each checked server-side AND again on the device:** the service that runs the agent (stopping it would cut the only way back - detected by walking the script's own process ancestry and comparing process ids and normalized binary paths), a service whose configuration Windows will not show (`StartMode = Unknown`, measured on four services), and a `create` for a name that already exists. Kernel drivers (`Win32_SystemDriver`, the Boot/System start types) are deliberately NOT listed. No credential is ever handled: a new service runs as LocalSystem, and changing the logon account is not offered because it needs a password. Stop/restart/disable/change/create need the typed device name (re-checked server-side); start and enable need a plain confirmation. Sessions `invscanner-svc-`, marker `@@INVSVC@@`, `svcPending` in every pump and dispatch, state `services.json`, log `services.log` (operation, service name, actor, confirmation - never a binary path or a description), client transcript `invscanner-services.log`. No switch, no interval, no sweep. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -252,7 +254,7 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     device name typed, no password is ever handled (SYSTEM or an S4U logon), the command is never logged, and on
     Linux only `/etc/cron.d` is written. No schedule, no sweep, no automation of its own.
  15. **One workplace per device, one for the fleet** (v6.0.0, issue #18): the device list is information with a
-    single *Manage* button per row; the button opens a near page-filling dialog whose tree (7 groups, 19
+    single *Manage* button per row; the button opens a near page-filling dialog whose tree (8 groups, 21
     branches, one open at a time) holds every setting, action and log of that device - including the ones that
     used to have a register of their own. Everything that acts on several devices lives in
     Devices > Bulk operations, as a tree in the same order, with the location/device picker shared with
@@ -267,6 +269,14 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     should start at logon is a scheduled task with an at-logon trigger). A user hive is never mounted, so a
     profile that is not loaded is reported as not read; on Linux only a user's own autostart directory is
     writable. No schedule, no sweep, nothing runs automatically.
+ 17. **Services per device** (two branches of the Manage dialog, its read-only fleet run under Bulk
+    operations; v6.2.0, issue #16): list the services of a device - Windows with state, start type (including
+    delayed automatic), account, program and description, Linux as systemd units - and start, stop, restart,
+    enable, disable, change or create one. There is deliberately NO delete (a removed service registration
+    could not be restored), the service that runs the agent is taboo, a service whose configuration Windows
+    will not show is never changed, kernel drivers are not listed at all, and no logon password is ever
+    handled. Everything that can take a machine out of service needs the device name typed. No schedule, no
+    sweep, nothing runs automatically.
 
 ## Verified API facts (do not guess)
 
@@ -403,7 +413,7 @@ POST body `action=`:
     failed packages additionally get one `FAILED` line per package in `winget-update.log`, and upgraded
      packages that match (exactly or as substring) an ignore entry raise a `WARNING` line there |
 | `wg_programs` | â€” | the PACKAGES view (v3.0.0): aggregates `wgResults` per package id -> `{packages:[{id,name,ready,ok,failed,skipped,devices:[{node,label,state,from,to,time,dry}]}],note}` (â‰¤400 packages, â‰¤200 devices each, sorted by ready+failed). `label` = admin given name first, then host name, then id; results of deleted devices are dropped; `not-installed` counts into `skipped` |
-| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup | whitelisted log tail (last 300 lines) |
+| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup\|services | whitelisted log tail (last 300 lines) |
 | `sw_files` | â€” | installer library `{files:[{id,name,ext,size,sha256,time,by}], parts:[{uploadId,bytes}], limits:{chunkBytes,maxBytes,exts}, note}` |
 | `sw_upload` | `uploadId` (hex 8..40), `name`, `index`, `data` (base64url â‰¤ `chunkBytes` raw), `last` | chunked upload into `software/parts/<id>.part`; `{ok,next}`, order-error `{error,next,have}` or `{done,file}` (hash computed, committed as immutable `<newid>.<ext>`) |
 | `sw_delete_file` | `fileId` | removes an unused library entry + its file; refused (error) while a NOT-done task references it |
@@ -452,6 +462,10 @@ POST body `action=`:
 | `sta_list` | `nodeId` | (v6.1.0) dispatches the READ-ONLY listing on one Windows/Linux device (`invscanner-sta-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. Stored in `startup-programs.json` with its own `listTime`, so an apply run never wipes it. A user hive is never mounted - a profile that is not loaded is counted in `skippedUsers` |
 | `sta_get` | `nodeId` | (v6.1.0) the STORED listing of one device (`{data:{time,listTime,platform,entries,users,skippedUsers,results,error}, pending}`); no device traffic - this is what the Manage dialog branch renders |
 | `sta_apply` | `nodeId`, `ops` (JSON array) | (v6.1.0) runs a validated DATA-ONLY op list on ONE device: **enable / disable only** (<= 20 ops, one unusable op refuses the whole list). No typed device name is asked for, because nothing is destroyed and the change is reversible. An op must name an entry the stored listing reported - including its bitness (`wow`) - and carries the approval subkey (`appr`) the listing found the state in; RunOnce entries, unloaded hives and (on Linux) entries outside a user's own autostart directory are refused. Offline/unsupported/busy devices answer an error, they are never queued |
+| `svc_status` | — | (v6.2.0, issue #16) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,services,total,running,stoppedAuto,disabled,failed,own,ops,error}|null,pending}], running}` - `stoppedAuto` counts the Windows services whose start type is automatic but that are NOT running, `failed` the Linux units in state failed; `own` is the number of services this plugin will never change because they run the agent |
+| `svc_list` | `nodeId` | (v6.2.0) dispatches the READ-ONLY listing on one Windows/Linux device (`invscanner-svc-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. Stored in `services.json` with its own `listTime`, so an apply run never wipes it |
+| `svc_get` | `nodeId` | (v6.2.0) the STORED listing of one device (`{data:{time,listTime,platform,services,total,ownService,results,error}, pending}`); no device traffic - this is what the two Manage-dialog branches render |
+| `svc_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for stop/restart/disable/change/create) | (v6.2.0) runs a validated DATA-ONLY op list on ONE device: start/stop/restart/enable/disable/change/create (≤ 20 ops, one unusable op refuses the whole list). `confirm` is re-checked against the device name; an op must name a service the stored listing reported (a `create` must NOT); the agent's own service and a service whose configuration is unreadable are refused before dispatch and again on the device; a service name never becomes script text (it travels base64 and is passed as one argv element). There is no delete. Offline/unsupported/busy devices answer an error, they are never queued |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -554,24 +568,24 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 **Structure since v6.0.0 (issue #18) - read this before changing any panel.** Three surfaces, one rule each:
 
 1. **Devices > Device list is INFORMATION.** One row per device with the stored facts (findings, licenses,
-   accounts, events, network, tasks, startup entries, update state, OS state) and exactly ONE button: *Manage*.
-   No checkboxes, no per-row action buttons, no bulk bar, no logs at the bottom of the page. The columns are
-   sortable, the filter is client-side, and five column headers carry a fleet total (`dlUsersTotal`,
-   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`) summed over ALL devices - never over the filtered
-   view.
+   accounts, events, network, tasks, startup entries, services, update state, OS state) and exactly ONE button:
+   *Manage*. No checkboxes, no per-row action buttons, no bulk bar, no logs at the bottom of the page. The columns
+   are sortable, the filter is client-side, and six column headers carry a fleet total (`dlUsersTotal`,
+   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`, `dlSvcTotal`) summed over ALL devices - never over
+   the filtered view.
 2. **The Manage dialog is the per-device workplace.** `dlOpenManage(id)` opens `#invModal` and renders a TREE
-   (`dlTree()`: 7 groups, 19 branches) on the left and ONE branch pane on the right - "one branch open at a
-   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The six stored
-   answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`, `sta_get`) are fetched in ONE
-   `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status poll cannot
+   (`dlTree()`: 8 groups, 21 branches) on the left and ONE branch pane on the right - "one branch open at a
+   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The seven stored
+   answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`, `sta_get`, `svc_get`) are fetched
+   in ONE `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status poll cannot
    refetch.
    A branch that does not apply to the device is STILL LISTED (marked `n/a`) and its pane explains why -
    hiding it would read like a bug. Branch renderers live with their engine: `netIfPane`/`netRoutesPane`/
    `netWlanPane` (js/netsettings), `tskWinPane`/`tskCronPane`/`tskTimersPane` (js/tasksched), `staPane`
-   (js/startup), the rest in
+   (js/startup), `svcWinPane`/`svcSysdPane` (js/services), the rest in
    js/devicelist (`dlBrOverview`, `dlBrFindings`, `dlBrSoftware`, `dlBrWinget`, `dlBrOs`, `dlBrWu`,
    `dlBrRestart`, `dlBrReset`, `dlBrUsers`, `dlBrLicense`, `dlBrEvents`, `dlBrDevLogs`).
-   The *Logs of this device* branch tails ALL thirteen plugin logs (`DL_DEVLOGS`) and filters them to the lines
+   The *Logs of this device* branch tails ALL fourteen plugin logs (`DL_DEVLOGS`) and filters them to the lines
    of this device client-side - every log line starts with the node id.
 3. **Devices > Bulk operations is the fleet workplace.** `bkTree()` lists every option that can run on several
    devices, in the SAME group order as the dialog tree, one option open at a time. Each pane shows the
@@ -588,7 +602,7 @@ Do not write a second device selection anywhere.
 
 **Actions were not re-implemented by the restructure.** The dialog branches call the same functions that own
 them: `wgRunOne`, `osDeviceUpdate`/`osDeviceUpgrade`, `wuDiag`/`wuDeviceRepair`, `rbNotify`/`rbRestart`,
-`drProbe`/`drReset`, `licCollectOne`, plus the engine handlers `netAct`/`tskAct`/`staAct` and the local-users
+`drProbe`/`drReset`, `licCollectOne`, plus the engine handlers `netAct`/`tskAct`/`staAct`/`svcAct` and the local-users
 operations inside `dlActClick`. `dlActClick` is bound to BOTH `#dlDeviceBody` and `#invModalBody`, and a
 button that needs sibling inputs finds them inside its own card via `dlScopeOf` (`.msec`, fallback `td`).
 Messages: `dlSay()` writes into the dialog when one is open and always toasts; `showMsg()` repeats into the
@@ -599,7 +613,7 @@ in the shell (`#globalMsgs`) so an action started in one register can report int
 restructure needed them): check.js fails when the composed panel script CALLS a function that is not defined
 anywhere in it (a rename across partials leaves a caller behind, and nothing else notices), and test-views
 fails when an element the script binds a listener to does not exist in the rendered page (one missing id and
-the whole panel dies at load). test-views additionally names all 48 per-device actions and all 12 bulk
+the whole panel dies at load). test-views additionally names all 57 per-device actions and all 13 bulk
 operations and demands every one of them is still reachable.
 
 - **View composition (v5.3.0, counts and shell content updated in v6.0.0):** the panel is no longer one
@@ -833,6 +847,8 @@ operations and demands every one of them is still reachable.
 <plugins/inventoryscanner>/scheduled-tasks.log  task audit log, rotated at ~5 MB (never a command line)
 <plugins/inventoryscanner>/startup-programs.json last startup listing/run per device (v6.1.0)
 <plugins/inventoryscanner>/startup-programs.log  startup audit log, rotated at ~5 MB (never a command line)
+<plugins/inventoryscanner>/services.json         last service listing/run per device (v6.2.0)
+<plugins/inventoryscanner>/services.log          service audit log, rotated at ~5 MB (never a binary path)
 <datapath>/../meshcentral-files/tmp/invsw-*.ext   staging for the agent wget (MeshCentral's own temp area;
                                   swept after task close and >24 h; NOT under the plugin folder, because
                                   agentdownload.ashx serves exclusively from <filespath>/tmp)
@@ -944,6 +960,11 @@ The startup engine (v6.1.0, issue #15) is the same shape with ONE branch and no 
 column in the device list, the entry table inside the Manage dialog with a client-side filter, the read-only
 listing as a bulk option, and its log in the device's log branch. The only choice it offers per entry is the
 reversible enable/disable pair, so it owns no `select` and no settings key.
+The service engine (v6.2.0, issue #16) follows it with TWO branches (Windows services, systemd units), because the
+two platforms have nothing in common but the idea: a *Services* column whose red number counts the services that
+should run but do not, one create-or-change form per branch, and the read-only listing as a bulk option. Its one
+`select` chooses a START TYPE of the service in the open dialog - again a property of that device, not a device
+selection.
 
 ## Winget auto-update engine (verified contracts)
 
@@ -1561,7 +1582,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 1012 behavioral assertions at v6.1.0 (111 steps; 1012 PASS + 8 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 1064 behavioral assertions at v6.2.0 (112 steps; 1064 PASS + 9 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -1609,7 +1630,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   family: `show_cpe` is a **GET** action (posting it answers an error, not a list - call `obj.showCustomCpe` directly),
   and the license rules travel in a **plain base64** blob INSIDE the script while `wgTransport` gzips the whole script,
   so reading the rule values back needs two decode steps, not one.
-- `tools/test-panel.js`: 81 assertions at v6.1.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 19 branches for a Windows AND a Linux device from mock answers shaped like the real ones, asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all thirteen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
+- `tools/test-panel.js`: 101 assertions at v6.2.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 21 branches for a Windows AND a Linux device from mock answers shaped like the real ones, asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all thirteen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), that the service branch marks the agent's own service and an unreadable configuration instead of offering buttons for them, that a service which is automatic but not running is flagged, that the benign 1077 exit code is not shown as noise, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
 - `tools/test-views.js`: compiles all three views and renders them with mock data **and empty data**;
  without
   handlebars it SKIPs locally but FAILS when the `CI` environment variable is set (v4.3.0). Since v5.3.0 it
@@ -2924,3 +2945,92 @@ v6.1.0 (this release): issue #15 - manage the startup programs of a device, in t
   the log whitelist, the file list, feature 16, the panel-structure counts, the device-selection note and this
   history).
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.0.0 -> 6.1.0.
+v6.2.0 (this release): issue #16 - manage the services of a device, in the Manage dialog.
+- **New module `lib/services.js`, no new page.** Reading is one read-only script per device: Windows
+  `Win32_Service` (name, display name, state, start mode plus the delayed-automatic flag, account, binary path,
+  description, pid, exit code, dependent count), Linux the systemd service units from `systemctl list-units`
+  joined with `list-unit-files` (runtime state, enablement, description, and whether the unit file is the
+  administrator's own). Changing is a DATA-ONLY op list: start, stop, restart, enable, disable, change, create -
+  **no delete**. Routes `svc_status`/`svc_list`/`svc_get`/`svc_apply`, sessions `invscanner-svc-`, marker
+  `@@INVSVC@@`, state `services.json`, log `services.log`, `get_log` type `services`, and `svcPending`
+  joined the one-runcommands-session-per-agent rule in the thirteen other engines.
+- **This is the first engine that can stop a machine from doing its job, so the agent's own service is taboo.**
+  The device script walks its OWN process ancestry (up to eight hops) and refuses stop/restart/disable/change for
+  any service whose process id is in that chain OR whose binary matches an ancestor's executable path; the server
+  refuses the same operation from the stored listing before it is sent. Both detection rules were measured against
+  the real `Mesh Agent` service on the audit machine, which found a defect in the first implementation: a service
+  `PathName` is quoted AND carries a trailing space (`"C:\Program Files\Mesh Agent\MeshAgent.exe" `, measured),
+  so comparing it by splitting on the first space truncated an unquoted path to `C:\Program` and the guard would
+  never have fired. The comparison now normalizes quotes, arguments and case, and both rules were proven to flag
+  the real service (by process id and by executable path) while flagging nothing on a shell that is not running
+  under the agent.
+- **Measured on a real Windows 11 (build 26300), which settled four design questions with facts.** (1) 303 services
+  in 1.8 s through `Win32_Service`; `Get-Service` was rejected as the source because reading its `StartType`
+  THREW for one service (`McmSvc`) as a standard user, which would have dropped that row. (2) Four services
+  report `StartMode = Unknown` with an empty path (LSM, McmSvc, NetSetupSvc, PlutonQcService) - their
+  configuration is not readable, so they are listed, flagged and never changed (except a plain start, which changes
+  no configuration). (3) Delayed automatic start is a separate flag (25 services) that `Set-Service -StartupType`
+  CANNOT express, so that value goes through `sc.exe config <name> start= delayed-auto` - and `sc.exe` was
+  measured to REJECT option and value in one argv (`'start= disabled'` -> "invalid field start=", exit 1639) while
+  accepting them as separate argv elements (exit 1060 for a nonexistent service, i.e. the syntax parsed). Every
+  sc.exe argument is therefore its own argv element, which is also what makes injection impossible. (4) Kernel
+  drivers live in a different class (`Win32_SystemDriver`, 416 rows, Boot/System start types) and are NOT listed:
+  switching one off can make the machine unbootable and the issue asks for services. 228 localized German
+  descriptions round-tripped byte-exact through the base64 transport.
+- **The whole refusal chain was then executed on that machine**, which is safe by construction because this account
+  is not an administrator - every real change is impossible, so only the guards and the honest error reporting could
+  be observed: an unknown service ("no such service on this device"), a create for an existing name ("a service with
+  that name already exists"), the unreadable-configuration rule ("the configuration of this service is not
+  readable"), the agent's own service with the real MeshAgent path injected as an ancestor ("that is the service
+  which runs this agent - stopping or changing it would cut the only way back"), and a real stop of the print
+  spooler, which answered with the localized Windows access-denied error, `ok: false` and left the service
+  Running. A sixth case pinned that `start` is NOT blocked by the unreadable-configuration rule.
+- **Two defects the new tests caught before shipping.** (1) A quoted Windows binary path - the normal form, and the
+  form the Edit button copies out of the stored listing - was refused by the path validator, so *Edit then Update*
+  would have failed for almost every service; the drive-letter check now looks inside one pair of quotes. (2) The
+  exit code 1077 (ERROR_SERVICE_NEVER_STARTED, "no attempts to start the service have been made since the last
+  boot") was rendered on every stopped row, which is pure noise on a machine where 176 of 303 services are stopped;
+  it is now suppressed, and a real failure code is shown in decimal and hex.
+- **No delete, and no credential.** A service registration carries a binary path, an account, dependencies and
+  recovery actions that a listing does not fully capture, so a deleted service could not be restored from here -
+  `disable` is the reversible answer, and `delete` is not in the whitelist (asserted). A new service is created
+  to run as LocalSystem; `-Credential`, `ConvertTo-SecureString` and `sc.exe password=`/`obj=` do not appear
+  in the generated script (asserted), and changing the logon account is not offered - the pane says so instead of
+  leaving a gap to guess about. Stop/restart/disable/change/create need the device name typed (re-checked
+  server-side); start and enable need a plain confirmation. On Linux a unit file is written ONLY into
+  `/etc/systemd/system` (a package unit is refused for `change` with the reason), the name is re-validated on
+  the device, `mask` is not offered, and the agent's own unit comes from `/proc/self/cgroup`.
+- UI, in the device list only: a sortable *Services* column whose red number counts the services that SHOULD run
+  but do not (Windows automatic-and-stopped, Linux failed) with a fleet total in its header, a new *Services* group
+  in the Manage dialog with two branches (Windows services, systemd units - 8 groups / 21 branches now, seven stored
+  answers in one `Promise.all`), a client-side filter box because a device has 300 services, one create-or-change
+  form per branch (Edit copies the stored values into it, the local-users pattern), a "Read services" option in Bulk
+  operations, and the log in the device's log branch (fourteen logs now).
+- Tests: +1 step / +52 assertions (1064 PASS + 9 SKIP / 112 steps): the validation matrix (names per platform
+  including the measured "Mesh Agent" and the unit-file charset, text cleaning and caps, absolute-path rules for
+  both platforms including the quoted Windows form, the op whitelist with no delete, enable/disable start-type
+  rules, create-needs-a-path, change-must-change-something, dependency validation and cap, the whole-list refusal
+  and the cap, the confirmation classes), the read-only Windows list script (no mutating cmdlet or sc.exe verb, no
+  registry write, no reboot, Win32_Service and no kernel driver, the ancestry walk and its normalization, the
+  caps, base64), the apply script (every cmdlet, delayed-auto through sc.exe with separate argv elements and the
+  one-argv form absent, no delete anywhere, no reboot, all four device-side refusals, no credential, the names
+  base64-embedded and absent from the script text, the transcript before the work, the marker before
+  Stop-Transcript, the dependent-services note), both Linux scripts (read-only listing over two systemctl calls
+  with here-docs and no temp file, writes only inside /etc/systemd/system, daemon-reload, the on-device name
+  re-validation, the package-unit refusal, no mask, no delete, the unit file written field by field with chmod
+  0644, sh -n in CI), the PowerShell parser over both Windows scripts, the dispatch gates, an answer stored with
+  the agent flag, the unreadable-config flag, the delayed flag and the Umlaut description intact, the state-file
+  round trip, the status counts including "should run but does not", the seven handler gates (no confirm, wrong
+  confirm, delete, unlisted service, existing name for create, the agent's own service, an unreadable
+  configuration), start without a typed name, the busy refusal, an apply that keeps the listing, the Linux
+  dispatches on type 3, the log's secrecy, the timeout, the mutual exclusion in both directions, the svcPending
+  wiring in every other engine and the no-automation policy guard. +10 render assertions in tools/test-views.js
+  (146 PASS) and +20 in tools/test-panel.js (101 PASS). Panel inventory regenerated (234 ids, 123 help texts,
+  5 links, 12 panels). A completeness audit against v6.1.0 shows nothing lost: 75 -> 79 POST routes, 181 -> 199
+  help keys, 47 -> 56 dialog actions, 221 -> 222 static ids.
+- Docs: README (feature bullet, the two panel rows, the privacy bullet and the "nothing runs by itself" promise),
+  SECURITY.md (the eight-rule threat model, the input-validation list, the defaults table), AGENTS.md (module row,
+  four route contracts, the log whitelist, the file list, feature 17, the panel-structure counts, the
+  device-selection note and this history). No settings key was added: the engine has nothing to configure.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.1.0 -> 6.2.0.
+

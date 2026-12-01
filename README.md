@@ -42,6 +42,10 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
 * **Startup programs** - see what starts on its own (the Run keys, the Startup folders, the Linux autostart
   entries) and switch one entry off or on again - the OneDrive case. Written the same way Windows' own Task
   Manager writes it, so it is reversible and both views agree; nothing is ever deleted.
+* **Services** - list the services of a device (Windows service control manager, Linux systemd units) with state,
+  start type, account and program, and start, stop, restart, enable, disable, change or create one. The services
+  that *should* run but do not are counted in the device list. No delete, and the service that runs the agent can
+  never be touched.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
@@ -57,8 +61,8 @@ labour:
 
 | Where | What it is for |
 |---|---|
-| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
-| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
+| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
+| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
 | **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
@@ -75,7 +79,7 @@ Two promises that shape the whole panel:
   one device at a time, and always ask you to type the device name. Everything else only *reports* a pending restart.
 * **Nothing runs by itself** unless you switch it on: the winget updater needs its master switch *and* a device
   group, the license collection and the logs collection are off by default, and deployment, account changes, network
-  changes, task changes, startup changes and the PC reset have no automation at all.
+  changes, task changes, startup changes, service changes and the PC reset have no automation at all.
 
 ### Good to know
 
@@ -206,6 +210,10 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
 * **Scheduled commands are not logged.** The task log names the operation, the task, who started it and whether the
   device name was confirmed - never the command line, because a command can carry a token. The startup log follows
   the same rule: operation, entry name, actor and counts, never a command line.
+* **Services are never deleted, and the agent's own service is taboo.** There is no Delete button at all - a
+  service registration this plugin removed could not be restored. Stopping, disabling, changing and creating ask
+  for the device name; the service that runs the MeshCentral agent and any service whose configuration Windows
+  will not show are refused on the server *and again on the device*, and no logon password is ever handled.
 * **Startup entries are never deleted and no user hive is ever mounted.** The only change offered is the reversible
   enable/disable pair that Windows' own Task Manager uses, an entry that was not in the last listing is refused, and
   the startup entries of a user who is not logged on are reported as *not read* instead of being loaded from disk.

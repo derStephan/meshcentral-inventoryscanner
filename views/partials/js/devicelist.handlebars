@@ -1,8 +1,8 @@
         // ---------- unified device list (v4.9.5, reworked by issue #9; tree dialog since v6.0.0, issue #18) ----------
         //
         // One row per device, merged from data already stored on this server (os_status, wg_status, dr_status,
-        // lic_status, lu_status, sy_status, net_status, tsk_status, sta_status and the read-only fleet index) -
-        // opening this view sends NO command to any device.
+        // lic_status, lu_status, sy_status, net_status, tsk_status, sta_status, svc_status and the read-only
+        // fleet index) - opening this view sends NO command to any device.
         //
         // Since v6.0.0 the table is INFORMATION ONLY and every device has exactly one button: Manage. It opens a
         // dialog with a tree on the left (grouped like Windows Computer Management) and one branch at a time on
@@ -51,7 +51,7 @@
             Promise.all([
                 post('os_status', {}), post('wg_status', {}), post('dr_status', {}), post('lic_status', {}), post('sw_fleet', {}),
                 post('lu_status', {}), post('sy_status', {}), post('net_status', {}), post('tsk_status', {}),
-                post('sta_status', {})
+                post('sta_status', {}), post('svc_status', {})
             ]).then(function (rs) {
                 var byId = {};
                 function ensure(d) {
@@ -166,6 +166,17 @@
                     e.staError = d.last ? (d.last.error || '') : '';
                     e.staPending = d.pending || null;
                 });
+                ((rs[10] && rs[10].devices) || []).forEach(function (d) {
+                    var e = ensure(d);
+                    e.svcTotal = d.last ? (d.last.services || 0) : null;
+                    e.svcRunning = d.last ? (d.last.running || 0) : null;
+                    e.svcStoppedAuto = d.last ? (d.last.stoppedAuto || 0) : null;
+                    e.svcDisabled = d.last ? (d.last.disabled || 0) : null;
+                    e.svcFailed = d.last ? (d.last.failed || 0) : null;
+                    e.svcTime = d.last ? (d.last.listTime || d.last.time) : '';
+                    e.svcError = d.last ? (d.last.error || '') : '';
+                    e.svcPending = d.pending || null;
+                });
                 var arr = Object.keys(byId).map(function (k) { return byId[k]; });
                 dlApp.byId = byId; dlApp.devices = arr;
                 var cur = (rs[0] && rs[0].current) || {};
@@ -184,7 +195,7 @@
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
             var busy = dlApp.devices.some(function (d) {
                 return !!d.wgPending || !!d.luPending || !!d.syPending || !!d.netPending || !!d.tskPending ||
-                    !!d.staPending || !!d.osPending || !!d.wuPending || !!d.rbPending;
+                    !!d.staPending || !!d.svcPending || !!d.osPending || !!d.wuPending || !!d.rbPending;
             });
             if (!busy) { return; }
             if (currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
@@ -224,6 +235,9 @@
                 // number an admin acts on - a device with 40 enabled entries is not more interesting than one
                 // where somebody switched four off. Never-read devices sort first.
                 case 'startup': return (d.staEntries == null) ? -1 : (d.staDisabled || 0);
+                // v6.2.0: the Services column sorts by how many services SHOULD run but do not (Windows: start
+                // type automatic and not running, Linux: unit state failed) - that is the number worth acting on.
+                case 'services': return (d.svcTotal == null) ? -1 : ((d.svcStoppedAuto || 0) + (d.svcFailed || 0));
                 case 'apps': return (d.appUpdates == null) ? -1 : (d.appUpdates || 0);
                 case 'osstate': return (d.osState === 'urgent') ? 3 : ((d.osState === 'available') ? 2 : ((d.osState === 'unknown') ? 1 : 0));
                 default: return String(d.given || d.host || '').toLowerCase();
@@ -293,12 +307,18 @@
                             : ((d.staEntries || 0) + ' <span class="hint">entries</span>'
                                 + ((d.staDisabled || 0) ? ' <b style="color:#8a6d3b">' + d.staDisabled + ' off</b>' : '')
                                 + '<div class="hint">' + (d.staUsers ? (d.staUsers + ' profile(s)') : 'machine scope') + (d.staRunonce ? (' &middot; ' + d.staRunonce + ' once') : '') + (d.staSkipped ? (' &middot; ' + d.staSkipped + ' not read') : '') + '</div>'))) + '</td>'
+                    + '<td style="font-size:11px" title="' + esc(d.svcTime ? ('read ' + fmtLocal(d.svcTime)) : 'never read') + (d.svcError ? (' - ' + d.svcError) : '') + '">' + (d.svcPending
+                        ? '<span style="color:#06c">reading...</span>'
+                        : (d.svcTotal == null ? '<span style="color:#888">-</span>'
+                            : ((d.svcTotal || 0) + ' <span class="hint">svc</span>'
+                                + (((d.svcStoppedAuto || 0) + (d.svcFailed || 0)) ? ' <b style="color:#a33" title="services that should be running but are not">' + ((d.svcStoppedAuto || 0) + (d.svcFailed || 0)) + ' down</b>' : '')
+                                + '<div class="hint">' + (d.svcRunning || 0) + ' running' + (d.svcDisabled ? (' &middot; ' + d.svcDisabled + ' disabled') : '') + '</div>'))) + '</td>'
                     + '<td style="font-size:11px">' + apps + '</td>'
                     + '<td style="font-size:11px">' + oss + '</td>'
                     + '<td><button class="rowbtn act" data-dlact="manage" data-id="' + esc(d.id) + '" data-help="dl.manage">Manage</button></td>'
                     + '</tr>';
             }
-            if (html === '') { html = '<tr><td colspan="14" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="15" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
@@ -311,6 +331,7 @@
             var tu = 0, ta = 0, to = 0, lu = 0, te = 0, terr = 0, le = 0, ln = 0, nAd = 0, nIp = 0, nWl = 0;
             var lt = 0, lOwn = 0, lDis = 0, lCron = 0;
             var ls = 0, lEnt = 0, lOff = 0, lSkip = 0;
+            var lv = 0, lSvc = 0, lDown = 0, lRun = 0;
             for (var qi = 0; qi < dlApp.devices.length; qi++) {
                 var x = dlApp.devices[qi];
                 if (x.users != null) { lu++; tu += x.users || 0; ta += x.usersAdmin || 0; to += x.usersOrphan || 0; }
@@ -318,12 +339,14 @@
                 if (x.netAddresses != null) { ln++; nAd += x.netAdapters || 0; nIp += x.netAddresses || 0; nWl += x.netWifis || 0; }
                 if (x.tskTasks != null) { lt++; lOwn += x.tskOwn || 0; lDis += x.tskDisabled || 0; lCron += x.tskCrons || 0; }
                 if (x.staEntries != null) { ls++; lEnt += x.staEntries || 0; lOff += x.staDisabled || 0; lSkip += x.staSkipped || 0; }
+                if (x.svcTotal != null) { lv++; lSvc += x.svcTotal || 0; lRun += x.svcRunning || 0; lDown += (x.svcStoppedAuto || 0) + (x.svcFailed || 0); }
             }
             var ut = $('dlUsersTotal'); if (ut) { ut.innerHTML = lu ? ('<span title="' + ta + ' of them administrator(s)">&Sigma; ' + tu + '</span>' + (to ? ' <b style="color:#a33">' + to + '</b>' : '')) : ''; }
             var et = $('dlEventsTotal'); if (et) { et.innerHTML = le ? ('<span title="' + le + ' device(s) with a stored collection">&Sigma; ' + te + '</span>' + (terr ? ' <b style="color:#a33">' + terr + '</b>' : '')) : ''; }
             var nt = $('dlNetTotal'); if (nt) { nt.innerHTML = ln ? ('<span title="' + nAd + ' adapter(s), ' + nIp + ' address(es) over ' + ln + ' device(s)">&Sigma; ' + ln + '</span>' + (nWl ? ' <span class="hint">' + nWl + ' wlan</span>' : '')) : ''; }
             var tt = $('dlTskTotal'); if (tt) { tt.innerHTML = lt ? ('<span title="' + lOwn + ' own task(s), ' + lDis + ' disabled, ' + lCron + ' cron job(s) over ' + lt + ' device(s)">&Sigma; ' + lOwn + '</span>' + (lDis ? ' <b style="color:#8a6d3b">' + lDis + ' off</b>' : '')) : ''; }
             var st = $('dlStaTotal'); if (st) { st.innerHTML = ls ? ('<span title="' + lEnt + ' startup entry(ies) over ' + ls + ' device(s)' + (lSkip ? (', ' + lSkip + ' profile(s) not read') : '') + '">&Sigma; ' + lEnt + '</span>' + (lOff ? ' <b style="color:#8a6d3b">' + lOff + ' off</b>' : '')) : ''; }
+            var vt = $('dlSvcTotal'); if (vt) { vt.innerHTML = lv ? ('<span title="' + lRun + ' running of ' + lSvc + ' service(s) over ' + lv + ' device(s)">&Sigma; ' + lSvc + '</span>' + (lDown ? ' <b style="color:#a33">' + lDown + ' down</b>' : '')) : ''; }
         }
 
         // ================= the Manage dialog: a tree, one branch at a time =================
@@ -378,6 +401,12 @@
                     ]
                 },
                 {
+                    key: 'services', label: 'Services', items: [
+                        { key: 'svcwin', label: 'Services (Windows)', help: 'br.svcwin', ok: isWin, why: 'Windows services are managed through the service control manager - a Linux device uses systemd units instead.' },
+                        { key: 'svcsysd', label: 'Services (systemd units)', help: 'br.svcsysd', ok: isLin, why: 'systemd units are a Linux facility - a Windows device uses the service control manager instead.' }
+                    ]
+                },
+                {
                     key: 'licenses', label: 'Licenses', items: [
                         { key: 'license', label: 'License keys', help: 'br.license', ok: isWin, why: 'The license rules read the Windows registry, Windows files and WMI; there is no equivalent collection for Linux.' }
                     ]
@@ -394,7 +423,7 @@
         function dlOpenManage(id) {
             var d = dlApp.byId[id] || { id: id };
             dlApp.modalId = id;
-            dlApp.dlg = { id: id, row: d, d: null, lu: null, sy: null, net: null, tsk: null, sta: null };
+            dlApp.dlg = { id: id, row: d, d: null, lu: null, sy: null, net: null, tsk: null, sta: null, svc: null };
             // keep the branch the admin was looking at when the same device is reopened in this page session
             if (!dlApp.branch) { dlApp.branch = 'overview'; }
             $('invModalTitle').textContent = d.given || d.host || id;
@@ -438,7 +467,7 @@
         }
 
         /**
-         * @brief Fetch (or reuse) the six STORED answers behind the dialog in one go. No device is contacted,
+         * @brief Fetch (or reuse) the seven STORED answers behind the dialog in one go. No device is contacted,
          * so switching branches is instant and a status poll cannot turn into a request loop (v5.4.1).
          */
         function dlLoadDlg(id, force) {
@@ -455,11 +484,12 @@
                 post('sy_get', { nodeId: id }).catch(function () { return {}; }),
                 post('net_get', { nodeId: id }).catch(function () { return {}; }),
                 post('tsk_get', { nodeId: id }).catch(function () { return {}; }),
-                post('sta_get', { nodeId: id }).catch(function () { return {}; })
+                post('sta_get', { nodeId: id }).catch(function () { return {}; }),
+                post('svc_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
-                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {} };
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {} };
                 dlApp.details[id] = dlg;
                 if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
             }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
@@ -541,6 +571,8 @@
                 case 'netroutes': return netRoutesPane(dev, dlg.net || {});
                 case 'netwlan': return netWlanPane(dev, dlg.net || {});
                 case 'startup': return staPane(dev, dlg.sta || {});
+                case 'svcwin': return svcWinPane(dev, dlg.svc || {});
+                case 'svcsysd': return svcSysdPane(dev, dlg.svc || {});
                 case 'taskswin': return tskWinPane(dev, dlg.tsk || {});
                 case 'cron': return tskCronPane(dev, dlg.tsk || {});
                 case 'timers': return tskTimersPane(dev, dlg.tsk || {});
@@ -585,6 +617,7 @@
                 + fact('Network', (row.netAddresses == null) ? 'never read' : ((row.netIp || 'no address') + ', ' + (row.netAdapters || 0) + ' interface(s)'))
                 + fact('Scheduled tasks', (row.tskTasks == null) ? 'never read' : ((row.tskOwn || 0) + ' own, ' + (row.tskTotal || 0) + ' total'))
                 + fact('Startup programs', (row.staEntries == null) ? 'never read' : ((row.staEntries || 0) + ' entry(ies), ' + (row.staDisabled || 0) + ' disabled'))
+                + fact('Services', (row.svcTotal == null) ? 'never read' : ((row.svcTotal || 0) + ' service(s), ' + (row.svcRunning || 0) + ' running' + (((row.svcStoppedAuto || 0) + (row.svcFailed || 0)) ? (', <b style="color:#a33">' + ((row.svcStoppedAuto || 0) + (row.svcFailed || 0)) + ' that should run</b>') : '')))
                 + '</div>'
                 + '<div class="mbar" style="margin-top:10px"><button class="rowbtn" data-dlact="dlrefresh" data-id="' + esc(dev.id || '') + '" data-help="dl.refreshdet">Refresh everything in this dialog</button>'
                 + '<span class="hint">read from what this server has stored - no command goes to the device</span></div>';
@@ -801,6 +834,7 @@
             { type: 'net', label: 'Network settings (network-settings.log)' },
             { type: 'tasks', label: 'Scheduled tasks (scheduled-tasks.log)' },
             { type: 'startup', label: 'Startup programs (startup-programs.log)' },
+            { type: 'services', label: 'Services (services.log)' },
             { type: 'syslog', label: 'Logs & events collection (syslog-collection.log)' },
             { type: 'license', label: 'License collection (license-collection.log)' },
             { type: 'deploy', label: 'Software deploy (software-deploy.log)' },
@@ -921,6 +955,7 @@
             else if (act.indexOf('net') === 0) { netAct(act, id, b); }
             else if (act.indexOf('tsk') === 0) { tskAct(act, id, b); }
             else if (act.indexOf('sta') === 0) { staAct(act, id, b); }
+            else if (act.indexOf('svc') === 0) { svcAct(act, id, b); }
             // ---- local account mutations (data-only ops, validated server-side) ----
             else if (act === 'lupwfill') {
                 var cell0 = dlScopeOf(b);
@@ -1034,6 +1069,7 @@
             var t = e.target;
             if (t && t.className && String(t.className).indexOf('tsk-q') >= 0) { tskFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (t && t.className && String(t.className).indexOf('sta-q') >= 0) { staFilterRows(dlScopeOf(t), t.value || ''); return; }
+            if (t && t.className && String(t.className).indexOf('svc-q') >= 0) { svcFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (!t || !t.className || String(t.className).indexOf('dlsy-q') < 0) { return; }
             var did = t.getAttribute('data-id');
             var box = this.querySelector('.dlsy-list');

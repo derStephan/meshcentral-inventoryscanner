@@ -1,0 +1,317 @@
+        // ---------- services of one device (v6.2.0, issue #16) ----------
+        //
+        // The per-device part of this engine lives in the Device list's Manage dialog, like every other engine:
+        // two branches (Windows services, systemd units) and their buttons. There is no page and no device
+        // drop-down - the device is the row that opened the dialog.
+        //
+        // Two rules shape every button below. (1) There is NO delete: a service this plugin deleted could not be
+        // restored, because its registration carries a binary path, an account, dependencies and recovery
+        // settings that no listing captures - "disable" is the reversible answer to "this should not run".
+        // (2) The service that runs the agent is taboo, on the server-listed flag AND again on the device:
+        // stopping it would cut the only way back to that machine.
+
+        /** @brief The note every branch of an offline device carries: reading works, acting does not. */
+        function svcOfflineNote(device) {
+            return (device && device.online) ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+        }
+
+        /** @brief The startup types the server accepts, in the order an admin expects them. */
+        var SVC_START_TYPES = [
+            { v: 'automatic', t: 'automatic (start with Windows)' },
+            { v: 'automaticdelayed', t: 'automatic, delayed (start shortly after Windows)' },
+            { v: 'manual', t: 'manual (start on demand)' },
+            { v: 'disabled', t: 'disabled (never start)' }
+        ];
+
+        /** @brief One start type as a word: Windows reports Auto/Manual/Disabled plus the delayed flag. */
+        function svcStartText(s) {
+            if (s.startMode === 'Unknown') { return '<span class="hint" title="the configuration of this service is not readable, so this plugin never changes it">not readable</span>'; }
+            var t = String(s.startMode || '');
+            if (t === 'Auto') { t = s.delayed ? 'automatic (delayed)' : 'automatic'; }
+            else if (t === 'Manual') { t = 'manual'; }
+            else if (t === 'Disabled') { t = 'disabled'; }
+            return esc(t);
+        }
+
+        /**
+         * @brief The last exit code of a stopped service - shown only when it says something. 1077 is
+         * ERROR_SERVICE_NEVER_STARTED ("no attempts to start the service have been made since the last boot"),
+         * which is the normal state of a stopped manual service and would be pure noise on every row.
+         * @param {object} s - One stored service.
+         * @returns {string} HTML, possibly empty.
+         */
+        function svcExitNote(s) {
+            var c = parseInt(s && s.exitCode, 10);
+            if (!c || isNaN(c) || c === 1077) { return ''; }
+            return ' <span class="hint" title="the last exit code of this service">exit ' + c + ' (0x' + (c >>> 0).toString(16).toUpperCase() + ')</span>';
+        }
+
+        /** @brief The runtime state, coloured: a service that should run but does not is the interesting one. */
+        function svcStateText(s, platform) {
+            if (platform === 'linux') {
+                var sub = String(s.sub || s.state || '');
+                if (String(s.state || '') === 'failed' || sub === 'failed') { return '<b style="color:#a33">failed</b>'; }
+                if (String(s.state || '') === 'active') { return '<span style="color:#1d7a3a">' + esc(sub || 'active') + '</span>'; }
+                return '<span class="hint">' + esc(sub || s.state || 'inactive') + '</span>';
+            }
+            if (String(s.state || '') === 'Running') { return '<span style="color:#1d7a3a">running</span>' + (s.pid ? (' <span class="hint">pid ' + s.pid + '</span>') : ''); }
+            // "Auto" but not running is what an admin looks for: it should be up and it is not
+            if (String(s.startMode || '') === 'Auto') { return '<b style="color:#a33">stopped</b> <span class="hint" title="the start type is automatic, so Windows should have started this service">although automatic</span>' + svcExitNote(s); }
+            return '<span class="hint">stopped</span>' + svcExitNote(s);
+        }
+
+        /**
+         * @brief Whether a row gets buttons. The agent's own service and a service whose configuration cannot be
+         * read are listed - with the reason - but never changed.
+         * @param {object} s - One stored service.
+         * @param {string} op - The operation about to be offered.
+         * @returns {boolean}
+         */
+        function svcMayChange(s, op) {
+            if (!s || s.isOwn === true) { return false; }
+            // starting a service changes no configuration, so the unreadable-config rule does not apply to it
+            if (s.unknownConfig === true && op !== 'start') { return false; }
+            return true;
+        }
+
+        /**
+         * @brief Build one of the two service branches of the Manage dialog. WHICH branch is rendered is decided
+         * by the caller, not by the device: a branch that does not apply is intercepted by dlSelectBranch (it
+         * shows the reason), but the renderer itself always returns a card - an empty pane would read like a bug.
+         * @param {object} device - The device row of the list.
+         * @param {object} svc - The svc_get answer: { data, pending }.
+         * @param {boolean} asLinux - true renders the systemd branch, false the Windows branch.
+         * @returns {string} HTML for the dialog pane.
+         */
+        function svcPanes(device, svc, asLinux) {
+            var d = svc && svc.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var isLinux = (asLinux === true);
+            var platform = isLinux ? 'linux' : 'windows';
+            var rows = (d && d.services) || [];
+            var h = '';
+
+            {
+                var a = '';
+                if (!d) {
+                    a = '<div class="hint">never read - nothing about this device\'s services is stored yet.</div>'
+                        + '<div class="mbar"><button class="rowbtn act" data-dlact="svcread" data-id="' + id + '" data-help="svc.read"' + off + '>Read the services now</button></div>';
+                } else {
+                    var run = 0, dis = 0, bad = 0;
+                    for (var i = 0; i < rows.length; i++) {
+                        var s0 = rows[i];
+                        if (isLinux ? (String(s0.state || '') === 'active') : (String(s0.state || '') === 'Running')) { run++; }
+                        if (isLinux ? (String(s0.startMode || '') === 'disabled') : (String(s0.startMode || '') === 'Disabled')) { dis++; }
+                        if (isLinux ? (String(s0.sub || '') === 'failed') : (String(s0.startMode || '') === 'Auto' && String(s0.state || '') !== 'Running')) { bad++; }
+                    }
+                    a = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                        + rows.length + ' service(s)' + ((d.total && d.total > rows.length) ? (' of ' + d.total + ' (the rest are not listed)') : '')
+                        + ' &middot; ' + run + ' running' + (bad ? (', <b style="color:#a33">' + bad + ' that should run but do not</b>') : '')
+                        + (dis ? (', ' + dis + ' disabled') : '')
+                        + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                        + '<button class="rowbtn" data-dlact="svcread" data-id="' + id + '" data-help="svc.read"' + off + '>Read again</button>'
+                        + '<input class="svc-q filter-input" type="text" style="min-width:200px" placeholder="filter these services..." data-help="svc.filter"></div>';
+
+                    if (!rows.length) {
+                        a += '<div class="hint">this device reported no service' + (isLinux ? ' unit' : '') + '.</div>';
+                    } else {
+                        a += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                            + '<th style="cursor:default">Service</th><th style="cursor:default">State</th>'
+                            + '<th style="cursor:default">' + (isLinux ? 'Enabled' : 'Start type') + '</th>'
+                            + (isLinux ? '' : '<th style="cursor:default">Runs as</th>')
+                            + '<th style="cursor:default">' + (isLinux ? 'Unit file' : 'Program') + '</th>'
+                            + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                        for (var k = 0; k < rows.length; k++) {
+                            var s = rows[k];
+                            var nm = String(s.name || '');
+                            var search = (nm + ' ' + (s.displayName || '') + ' ' + (s.description || '') + ' ' + (s.path || '') + ' ' + (s.startName || '')).toLowerCase();
+                            var attrs = ' data-id="' + id + '" data-name="' + esc(nm) + '"';
+                            var running = isLinux ? (String(s.state || '') === 'active') : (String(s.state || '') === 'Running');
+                            var enabled = isLinux ? !(String(s.startMode || '') === 'disabled') : (String(s.startMode || '') !== 'Disabled');
+                            var acts = '';
+                            if (s.isOwn === true) {
+                                acts = '<span class="badge badge-builtin" title="this is the service that runs the MeshCentral agent - stopping or changing it would cut the only way back to this device, so the device refuses it too">agent</span>';
+                            } else if (s.unknownConfig === true) {
+                                acts = '<span class="hint" title="Windows does not let this plugin read the configuration of this service, so it is never changed">config not readable</span>'
+                                    + (svcMayChange(s, 'start') ? ' <button class="small" data-dlact="svcstart"' + attrs + ' data-help="svc.start"' + (running || off ? ' disabled' : '') + '>Start</button>' : '');
+                            } else {
+                                acts = '<span class="mbar" style="margin:0">'
+                                    + (running
+                                        ? '<button class="small" data-dlact="svcstop"' + attrs + ' data-help="svc.stop"' + off + '>Stop</button>'
+                                        : '<button class="small" data-dlact="svcstart"' + attrs + ' data-help="svc.start"' + off + '>Start</button>')
+                                    + '<button class="small" data-dlact="svcrestart"' + attrs + ' data-help="svc.restart"' + (running ? off : ' disabled') + '>Restart</button>'
+                                    + (enabled
+                                        ? '<button class="small" data-dlact="svcdisable"' + attrs + ' data-help="svc.disable"' + off + '>Disable</button>'
+                                        : '<button class="small" data-dlact="svcenable"' + attrs + ' data-help="svc.enable"' + off + '>Enable</button>')
+                                    + '<button class="small" data-dlact="svcedit"' + attrs + ' data-help="svc.edit"' + off + '>Edit</button>'
+                                    + '</span>';
+                            }
+                            a += '<tr data-svcrow="' + esc(search) + '"><td><b>' + esc(s.displayName || nm) + '</b>'
+                                + ((s.displayName && s.displayName !== nm) ? ('<div class="hint">' + esc(nm) + '</div>') : '')
+                                + (s.description ? '<div class="hint" style="max-width:320px">' + esc(s.description) + '</div>' : '')
+                                + '</td>'
+                                + '<td>' + svcStateText(s, platform) + '</td>'
+                                + '<td>' + (isLinux
+                                    ? (esc(String(s.startMode || '')) + (s.preset ? (' <span class="hint">preset ' + esc(s.preset) + '</span>') : ''))
+                                    : svcStartText(s)) + '</td>'
+                                + (isLinux ? '' : ('<td class="hint">' + esc(s.startName || '') + '</td>'))
+                                + '<td style="max-width:300px;overflow-wrap:anywhere" class="hint">' + (s.path ? esc(s.path) : (isLinux ? '<span title="no unit file on disk - a generated or a masked unit">no file</span>' : '-'))
+                                + (isLinux ? ((s.editable ? '' : (s.path ? ' <span class="hint" title="the file belongs to a package, so a distribution update would undo an edit">read-only</span>' : ''))) : '')
+                                + ((s.dependents > 0) ? ('<div class="hint">' + s.dependents + ' dependent service(s)</div>') : '')
+                                + '</td>'
+                                + '<td>' + acts + '</td></tr>';
+                        }
+                        a += '</tbody></table></div>';
+                    }
+
+                    // one form for create and change, filled by the Edit button (the local-users pattern)
+                    a += '<div class="mbar" style="margin-top:8px"><span class="hint">' + (isLinux ? 'New or changed unit:' : 'New or changed service:') + '</span>'
+                        + '<input class="svc-name filter-input" type="text" style="min-width:170px" placeholder="' + (isLinux ? 'unit name, e.g. backup.service' : 'service name') + '" data-help="svc.name">'
+                        + '<input class="svc-dn filter-input" type="text" style="min-width:150px" placeholder="display name (optional)">'
+                        + '<input class="svc-path filter-input" type="text" style="min-width:260px" placeholder="' + (isLinux ? 'program to run, e.g. /usr/local/bin/backup.sh' : 'program to run, e.g. C:\\tools\\svc.exe') + '" data-help="svc.path">'
+                        + '<select class="svc-start filter-select" data-help="svc.starttype">' + SVC_START_TYPES.map(function (x) { return '<option value="' + x.v + '">' + esc(x.t) + '</option>'; }).join('') + '</select>'
+                        + '<input class="svc-desc filter-input" type="text" style="min-width:200px" placeholder="description (optional)"></div>';
+                    a += '<div class="mbar">'
+                        + (isLinux ? '' : '<input class="svc-deps filter-input" type="text" style="min-width:200px" placeholder="depends on (service names, comma separated)" data-help="svc.deps">')
+                        + '<button class="small" data-dlact="svccreate" data-id="' + id + '" data-help="svc.create"' + off + '>' + (isLinux ? 'Create unit' : 'Create service') + '</button>'
+                        + '<button class="small" data-dlact="svcchange" data-id="' + id + '" data-help="svc.change"' + off + '>' + (isLinux ? 'Update this unit' : 'Update this service') + '</button></div>';
+                    a += '<div class="hint">' + (isLinux
+                        ? 'A unit file is written ONLY into <code>/etc/systemd/system</code> - a unit whose file belongs to a package is listed but not rewritten here, because a distribution update would silently undo the edit. Start, stop, restart, enable and disable work on every unit. Masking is not offered: it hides a unit from every other tool too.'
+                        : 'A service is created to run as <b>LocalSystem</b> - changing the logon account needs a password, and this plugin never handles one. There is deliberately no Delete: a service this plugin removed could not be restored (its account, dependencies and recovery settings are not all recoverable from a listing), so use Disable. The agent\'s own service and any service whose configuration Windows will not show are refused here and again on the device.')
+                        + '</div>';
+
+                    var res = (d.results || []);
+                    if (res.length) {
+                        a += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:160px">'
+                            + res.map(function (r) {
+                                return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                                    + ' ' + esc(r.op || '') + ' <b>' + esc(r.target || '') + '</b>'
+                                    + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                                    + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                            }).join('') + '</div>';
+                    }
+                    if (svc && svc.pending) {
+                        a += '<div class="hint" style="margin-top:6px">a ' + esc(svc.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(svc.pending.since)) + ' - press Refresh when the device answered.</div>';
+                    }
+                }
+                h += '<div class="msec wide"><h4>' + (isLinux ? 'Services (systemd units)' : 'Services (Windows)') + '</h4>' + svcOfflineNote(device) + a + '</div>';
+            }
+            return h;
+        }
+
+        /** @brief The two branches of the Manage dialog tree, one call each. */
+        function svcWinPane(device, svc) { return svcPanes(device, svc, false); }
+        function svcSysdPane(device, svc) { return svcPanes(device, svc, true); }
+
+        /** @brief The filter box above the service table: client-side, no request per keystroke. */
+        function svcFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('tr[data-svcrow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                rows[i].style.display = (!needle || String(rows[i].getAttribute('data-svcrow')).indexOf(needle) >= 0) ? '' : 'none';
+            }
+        }
+
+        /**
+         * @brief The buttons of the service branches. Every mutation goes through svc_apply with a DATA-ONLY
+         * operation list; the operations that can stop a machine from working carry the typed device name, which
+         * the server re-checks.
+         * @param {string} act - The data-dlact value.
+         * @param {string} id - The node id.
+         * @param {object} b - The clicked element (its card scopes the input lookups).
+         */
+        function svcAct(act, id, b) {
+            var scope = dlScopeOf(b);
+            var dev = dlApp.byId[id] || {};
+            var devName = String(dev.given || dev.host || '');
+            var isLinux = (String(dev.platform || '') === 'linux');
+            var val = function (sel) { var e = scope ? scope.querySelector(sel) : null; return e ? String(e.value || '') : ''; };
+            var after = function (ms) { setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, ms || 5000); };
+
+            if (act === 'svcread') {
+                post('svc_list', { nodeId: id }).then(function (r) {
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only listing dispatched - press Refresh when the device answered.', true);
+                    after(4000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+
+            if (act === 'svcedit') {
+                // fill the form of the same card from the stored row - reading a value is not a mutation
+                var set = function (sel, v) { var e = scope ? scope.querySelector(sel) : null; if (e) { e.value = String(v == null ? '' : v); } };
+                var row = svcRowOf(b.getAttribute('data-name'));
+                set('.svc-name', b.getAttribute('data-name'));
+                set('.svc-dn', row ? row.displayName : '');
+                set('.svc-desc', row ? row.description : '');
+                set('.svc-path', row ? row.path : '');
+                if (row) {
+                    var st = isLinux ? ((String(row.startMode || '') === 'disabled') ? 'disabled' : 'automatic')
+                        : ((String(row.startMode || '') === 'Disabled') ? 'disabled'
+                            : ((String(row.startMode || '') === 'Manual') ? 'manual'
+                                : (row.delayed ? 'automaticdelayed' : 'automatic')));
+                    set('.svc-start', st);
+                }
+                dlSay('The stored values are in the form below - change them and press "Update this ' + (isLinux ? 'unit' : 'service') + '".', true);
+                return;
+            }
+
+            var op = null, what = '', needsConfirm = false;
+            if (act === 'svcstart' || act === 'svcstop' || act === 'svcrestart' || act === 'svcdisable' || act === 'svcenable') {
+                var nm = String(b.getAttribute('data-name') || '');
+                if (!nm) { dlSay('That row has no service name.', false); return; }
+                op = { op: act.substring(3), name: nm };
+                if (act === 'svcenable') { op.start = val('.svc-start') || 'automatic'; }
+                needsConfirm = (act === 'svcstop' || act === 'svcrestart' || act === 'svcdisable');
+                what = ({
+                    svcstart: 'STARTING "' + nm + '"',
+                    svcstop: 'STOPPING "' + nm + '" - whatever it does for the users of this device stops with it',
+                    svcrestart: 'RESTARTING "' + nm + '"',
+                    svcdisable: 'DISABLING "' + nm + '" - it will not start again until it is enabled',
+                    svcenable: 'enabling "' + nm + '"'
+                })[act];
+            } else if (act === 'svccreate' || act === 'svcchange') {
+                var name = val('.svc-name').trim();
+                var p = val('.svc-path').trim();
+                if (!name) { dlSay('A service name is required.', false); return; }
+                if (act === 'svccreate' && !p) { dlSay('A new service needs the program to run (an absolute path).', false); return; }
+                op = { op: (act === 'svccreate' ? 'create' : 'change'), name: name };
+                if (p !== '') { op.path = p; }
+                var dn = val('.svc-dn').trim(); if (dn !== '') { op.displayName = dn; }
+                var de = val('.svc-desc').trim(); if (de !== '') { op.description = de; }
+                var stt = val('.svc-start'); if (stt !== '') { op.start = stt; }
+                if (!isLinux) {
+                    var dp = val('.svc-deps').trim();
+                    if (dp !== '') { op.depends = dp.split(','); }
+                }
+                if (act === 'svcchange' && op.path == null && op.displayName == null && op.description == null &&
+                    op.start == null && op.depends == null) { dlSay('Nothing to change - fill in at least one field.', false); return; }
+                needsConfirm = true;
+                what = (act === 'svccreate' ? 'CREATING' : 'CHANGING') + ' "' + name + '"' + (p ? (', which will run: ' + p) : '');
+            } else {
+                return;
+            }
+
+            var body = { nodeId: id, ops: JSON.stringify([op]) };
+            if (needsConfirm) {
+                var typed = window.prompt(what + ' on "' + devName + '". Type the device name to confirm:', '');
+                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { dlSay('Confirmation does not match the device name - nothing was sent.', false); return; }
+                body.confirm = typed.trim();
+            } else if (!window.confirm(what.charAt(0).toUpperCase() + what.substring(1) + ' on "' + devName + '"?')) { return; }
+
+            post('svc_apply', body).then(function (r) {
+                if (r.error) { dlSay(r.error, false); return; }
+                dlSay('Dispatched. The answer says per operation whether the device accepted it - press Refresh when it arrived.', true);
+                after(5000);
+            }).catch(function (e) { dlSay(e.message, false); });
+        }
+
+        /** @brief The stored service row of the open dialog, by name (used by the Edit button). */
+        function svcRowOf(name) {
+            var d = (dlApp.dlg && dlApp.dlg.svc && dlApp.dlg.svc.data) || null;
+            if (!d || !d.services) { return null; }
+            for (var i = 0; i < d.services.length; i++) { if (String(d.services[i].name) === String(name)) { return d.services[i]; } }
+            return null;
+        }

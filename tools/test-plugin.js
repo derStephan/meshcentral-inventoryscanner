@@ -6104,6 +6104,333 @@ steps.push(function (next) {
 
 
 
+// ---- v6.2.0 (issue #16): services - a read-only listing, the reversible change set, and no delete ----
+steps.push(function (next) {
+    // (a) validation: what an operation may say
+    check('v6.2.0 svc name: a Windows service name is free text (measured: "Mesh Agent") but never a path or a quote, a Linux name is a unit file',
+        obj.svcValidName('Mesh Agent', 'windows') === true && obj.svcValidName('meshcentral.exe', 'windows') === true &&
+        obj.svcValidName('Druckwarteschlange', 'windows') === true &&
+        obj.svcValidName('a\\b', 'windows') === false && obj.svcValidName('a/b', 'windows') === false &&
+        obj.svcValidName('a"b', 'windows') === false && obj.svcValidName("a'b", 'windows') === false &&
+        obj.svcValidName('a$b', 'windows') === false && obj.svcValidName('a`b', 'windows') === false &&
+        obj.svcValidName('', 'windows') === false && obj.svcValidName(new Array(220).join('x'), 'windows') === false &&
+        obj.svcValidName('backup.service', 'linux') === true && obj.svcValidName('svc@1.service', 'linux') === true &&
+        obj.svcValidName('backup', 'linux') === false && obj.svcValidName('../x.service', 'linux') === false &&
+        obj.svcValidName('a/b.service', 'linux') === false);
+    check('v6.2.0 svc text: control characters collapse to spaces and the length is capped, but the text itself stays free',
+        obj.svcCleanText('Druck' + String.fromCharCode(10) + 'warteschlange', 300) === 'Druck warteschlange' &&
+        obj.svcCleanText('  x  ', 300) === 'x' && obj.svcCleanText('', 300) === null &&
+        obj.svcCleanText(new Array(400).join('x'), 300) === null && obj.svcCleanText(null, 300) === null);
+    check('v6.2.0 svc path: an absolute path only - a drive letter on Windows, a leading slash on Linux',
+        obj.svcCleanPath('C:\\tools\\svc.exe -arg', 'windows') === 'C:\\tools\\svc.exe -arg' &&
+        obj.svcCleanPath('"C:\\Program Files\\x\\y.exe"', 'windows') === '"C:\\Program Files\\x\\y.exe"' &&
+        obj.svcCleanPath('relative\\svc.exe', 'windows') === null &&
+        obj.svcCleanPath('/usr/local/bin/backup.sh', 'linux') === '/usr/local/bin/backup.sh' &&
+        obj.svcCleanPath('usr/local/bin/x', 'linux') === null && obj.svcCleanPath('/etc/../bin/x', 'linux') === null);
+    check('v6.2.0 svc ops: the whitelist is start/stop/restart/enable/disable/change/create - there is NO delete',
+        ['start', 'stop', 'restart', 'enable', 'disable', 'change', 'create'].every(function (o) {
+            var r = obj.svcSanitizeOp({ op: o, name: 'Spooler', path: 'C:\\x.exe', start: 'automatic' }, 'windows');
+            return r != null && r.op === o;
+        }) &&
+        obj.svcSanitizeOp({ op: 'delete', name: 'Spooler' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'remove', name: 'Spooler' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'mask', name: 'ssh.service' }, 'linux') === null &&
+        obj.SVC_OPS.indexOf('delete') < 0);
+    check('v6.2.0 svc ops: enable needs a start type that is not disabled, disable always means disabled',
+        obj.svcSanitizeOp({ op: 'enable', name: 'Spooler', start: 'manual' }, 'windows').start === 'manual' &&
+        obj.svcSanitizeOp({ op: 'enable', name: 'Spooler', start: 'automaticdelayed' }, 'windows').start === 'automaticdelayed' &&
+        obj.svcSanitizeOp({ op: 'enable', name: 'Spooler' }, 'windows').start === 'automatic' &&
+        obj.svcSanitizeOp({ op: 'enable', name: 'Spooler', start: 'disabled' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'enable', name: 'Spooler', start: 'boot' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'disable', name: 'Spooler', start: 'manual' }, 'windows').start === 'disabled');
+    check('v6.2.0 svc ops: a create needs the program to run, a change must change SOMETHING',
+        obj.svcSanitizeOp({ op: 'create', name: 'NewSvc' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'create', name: 'NewSvc', path: 'C:\\x.exe' }, 'windows').path === 'C:\\x.exe' &&
+        obj.svcSanitizeOp({ op: 'create', name: 'NewSvc', path: 'C:\\x.exe' }, 'windows').start === 'automatic' &&
+        obj.svcSanitizeOp({ op: 'change', name: 'Spooler' }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'change', name: 'Spooler', description: 'new text' }, 'windows').description === 'new text');
+    check('v6.2.0 svc ops: dependencies are validated names, de-duplicated and capped',
+        (obj.svcSanitizeOp({ op: 'change', name: 'S', depends: ['RpcSs', 'RpcSs', 'Dnscache'] }, 'windows').depends || []).join(',') === 'RpcSs,Dnscache' &&
+        obj.svcSanitizeOp({ op: 'change', name: 'S', depends: 'RpcSs, Dnscache' }, 'windows').depends.length === 2 &&
+        obj.svcSanitizeOp({ op: 'change', name: 'S', depends: ['a\\b'] }, 'windows') === null &&
+        obj.svcSanitizeOp({ op: 'change', name: 'S', depends: new Array(obj.SVC_MAX_DEPENDS + 3).join('x').split('').map(function (c, i) { return 'svc' + i; }) }, 'windows') === null);
+    check('v6.2.0 svc ops: one unusable op refuses the WHOLE list, an empty list is refused and the list is capped',
+        obj.svcSanitizeOps([{ op: 'stop', name: 'A' }, { op: 'delete', name: 'B' }], 'windows') === null &&
+        obj.svcSanitizeOps([], 'windows') === null &&
+        obj.svcSanitizeOps(new Array(obj.SVC_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'start', name: 'A' }; }), 'windows') === null &&
+        (obj.svcSanitizeOps([{ op: 'start', name: 'A' }], 'windows') || []).length === 1);
+    check('v6.2.0 svc confirmations: everything that can take a machine out of service needs the typed device name, start and enable do not',
+        ['stop', 'restart', 'disable', 'change', 'create'].every(function (o) { return obj.svcNeedsConfirm(o) === true; }) &&
+        ['start', 'enable'].every(function (o) { return obj.svcNeedsConfirm(o) === false; }));
+
+    // (b) the generated device scripts
+    var vList = obj.svcBuildWinListScript();
+    var vApply = obj.svcBuildWinApplyScript(obj.svcSanitizeOps([
+        { op: 'stop', name: 'Spooler' },
+        { op: 'create', name: 'InvScanner Test Service', path: 'C:\\tools\\svc.exe -arg', displayName: 'Test', description: 'a test', start: 'automaticdelayed', depends: ['RpcSs'] }
+    ], 'windows'));
+    check('v6.2.0 svc win list: READ-ONLY - no cmdlet or sc.exe verb that could change a service, no registry write, no reboot',
+        ['Set-Service', 'New-Service', 'Stop-Service', 'Start-Service', 'Restart-Service', 'sc.exe', 'Set-ItemProperty',
+            'Remove-Item', 'New-Item ', 'reg add', 'reg delete', 'reg load', 'LoadKey', 'Restart-Computer', 'shutdown']
+            .every(function (t) { return vList.indexOf(t) < 0; }) && vList.indexOf(obj.SVC_MARKER) >= 0);
+    check('v6.2.0 svc win list: reads Win32_Service (measured: Get-Service THREW for one service as a standard user) and lists no kernel driver',
+        vList.indexOf('Get-CimInstance Win32_Service') >= 0 && vList.indexOf('Win32_SystemDriver') < 0 &&
+        vList.indexOf(String(obj.SVC_MAX_SERVICES)) >= 0 && vList.indexOf('total = $invAll.Count') >= 0 &&
+        /ToBase64String/.test(vList));
+    check('v6.2.0 svc win list: the own-service detection walks the process ancestry and normalizes a quoted path with arguments',
+        vList.indexOf('Win32_Process') >= 0 && vList.indexOf('ParentProcessId') >= 0 &&
+        vList.indexOf(String(obj.SVC_MAX_ANCESTRY_HOPS)) >= 0 && vList.indexOf('$invNormBin') >= 0 &&
+        vList.indexOf('$invSameBin') >= 0 && vList.indexOf('isOwn = $invOwn') >= 0 && vList.indexOf('unknownConfig') >= 0);
+    check('v6.2.0 svc win apply: the mutating cmdlets are there, delayed-auto goes through sc.exe with SEPARATE argv elements (measured: one argv is rejected)',
+        vApply.indexOf('Start-Service -Name $invTg') >= 0 && vApply.indexOf('Stop-Service -Name $invTg -Force') >= 0 &&
+        vApply.indexOf('Restart-Service -Name $invTg -Force') >= 0 && vApply.indexOf('Set-Service -Name $name -StartupType $invT') >= 0 &&
+        vApply.indexOf("New-Service @invNew") >= 0 && vApply.indexOf("'start=' 'delayed-auto'") >= 0 &&
+        vApply.indexOf("'binPath=' ([string]$invOp.path)") >= 0 && vApply.indexOf("'start= delayed-auto'") < 0);
+    check('v6.2.0 svc win apply: NO delete of a service exists anywhere, and no reboot is ever issued',
+        vApply.indexOf('Remove-Service') < 0 && vApply.indexOf("'delete'") < 0 && vApply.indexOf('sc.exe delete') < 0 &&
+        vApply.indexOf("'delete'") < 0 && !/Restart-Computer|shutdown|Stop-Computer/.test(vApply));
+    check('v6.2.0 svc win apply: the device refuses its own service, an unreadable configuration, a missing service and an existing name for create',
+        vApply.indexOf('that is the service which runs this agent') >= 0 &&
+        vApply.indexOf('the configuration of this service is not readable') >= 0 &&
+        vApply.indexOf('no such service on this device') >= 0 &&
+        vApply.indexOf('a service with that name already exists') >= 0);
+    check('v6.2.0 svc win apply: no credential is ever handled - a new service runs as LocalSystem, no -Credential and no sc.exe password= option',
+        vApply.indexOf('-Credential') < 0 && vApply.indexOf('ConvertTo-SecureString') < 0 &&
+        vApply.indexOf("'password='") < 0 && vApply.indexOf('obj=') < 0 &&
+        vApply.indexOf('created to run as LocalSystem') >= 0);
+    check('v6.2.0 svc win apply: the names and texts travel base64 in the op blob, the transcript starts BEFORE the work and the answer precedes Stop-Transcript',
+        vApply.indexOf('Spooler') < 0 && vApply.indexOf('InvScanner Test Service') < 0 && vApply.indexOf('C:\\tools\\svc.exe') < 0 &&
+        vApply.indexOf('FromBase64String') >= 0 && vApply.indexOf('Start-Transcript') >= 0 &&
+        vApply.indexOf('Start-Transcript') < vApply.indexOf('foreach ($invOp in $invR.ops)') &&
+        markerBeforeStop(vApply, obj.SVC_MARKER));
+    check('v6.2.0 svc win apply: stopping names the dependent services it takes down with it',
+        vApply.indexOf('DependentServices') >= 0 && vApply.indexOf('dependent service(s) stopped too') >= 0);
+
+    var vLin = obj.svcBuildLinuxListScript();
+    var vLinApply = obj.svcBuildLinuxApplyScript(obj.svcSanitizeOps([
+        { op: 'create', name: 'backup.service', path: '/usr/local/bin/backup.sh', description: 'Nightly backup', start: 'automatic' },
+        { op: 'disable', name: 'ssh.service' }
+    ], 'linux'));
+    check('v6.2.0 svc linux list: READ-ONLY over two systemctl calls, here-docs instead of pipes, no temp file',
+        vLin.indexOf('systemctl list-units --type=service --all --no-legend --plain') >= 0 &&
+        vLin.indexOf('systemctl list-unit-files --type=service --no-legend --plain') >= 0 &&
+        vLin.indexOf('| while read') < 0 && vLin.indexOf('<<INVSVCU') >= 0 && vLin.indexOf('<<INVSVCF') >= 0 &&
+        vLin.indexOf('/tmp/') < 0 && vLin.indexOf('mktemp') < 0 && vLin.indexOf('rm ') < 0 && vLin.indexOf('mv ') < 0 &&
+        vLin.indexOf('systemctl start') < 0 && vLin.indexOf('systemctl stop') < 0 && vLin.indexOf('systemctl enable') < 0 &&
+        vLin.indexOf('/proc/self/cgroup') >= 0 && vLin.indexOf(obj.SVC_MARKER) >= 0);
+    check('v6.2.0 svc linux apply: writes ONLY into /etc/systemd/system, reloads the daemon, re-validates the unit name on the device and refuses a package unit',
+        vLinApply.indexOf('/etc/systemd/system') >= 0 && vLinApply.indexOf('systemctl daemon-reload') >= 0 &&
+        vLinApply.indexOf('inv_safename') >= 0 && vLinApply.indexOf('belongs to a package') >= 0 &&
+        vLinApply.indexOf('/usr/lib/systemd/system') < 0 && vLinApply.indexOf('/lib/systemd') < 0 &&
+        vLinApply.indexOf('backup.service') < 0 && vLinApply.indexOf('inv_opsb64=') >= 0 &&
+        vLinApply.indexOf('/tmp/') < 0 && !/reboot|shutdown -r|systemctl poweroff/.test(vLinApply));
+    check('v6.2.0 svc linux apply: no unit is ever deleted or masked, and the agent\'s own unit is refused',
+        vLinApply.indexOf('systemctl mask') < 0 && vLinApply.indexOf('rm -f -- "/etc/systemd/system') < 0 &&
+        vLinApply.indexOf('disable') >= 0 && vLinApply.indexOf('that is the unit which runs this agent') >= 0);
+    check('v6.2.0 svc linux apply: a unit file is written from validated fields only, one printf per key, and chmod 0644',
+        vLinApply.indexOf("printf '%s\\n' '[Unit]'") >= 0 && vLinApply.indexOf('ExecStart=') >= 0 &&
+        vLinApply.indexOf('WantedBy=multi-user.target') >= 0 && vLinApply.indexOf('chmod 0644') >= 0 &&
+        vLinApply.indexOf('[Install]') >= 0);
+
+    var vdir = workdir.tmpDir('invscanner-svc-ps-' + Date.now()); fs.mkdirSync(vdir, { recursive: true });
+    var vps = [vList, vApply].map(function (src, i) {
+        var f = path.join(vdir, 'svc' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (vps[0] == null) { console.log('SKIP svc scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v6.2.0 svc scripts: the PowerShell parser reports no error for the list and the apply script',
+            vps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            vps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    var vsh = path.join(vdir, 'svc.sh'); fs.writeFileSync(vsh, vLin);
+    var vsh2 = path.join(vdir, 'svc-apply.sh'); fs.writeFileSync(vsh2, vLinApply);
+    try {
+        require('child_process').execFileSync('sh', ['-n', vsh], { stdio: 'ignore' });
+        require('child_process').execFileSync('sh', ['-n', vsh2], { stdio: 'ignore' });
+        check('v6.2.0 svc scripts: both Linux scripts pass sh -n', true);
+    } catch (e) {
+        if (e && e.code === 'ENOENT') { console.log('SKIP svc scripts: sh -n (no POSIX shell on this machine)'); }
+        else { check('v6.2.0 svc scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+    }
+
+    // (c) handlers, gates, storage
+    var dpV = workdir.tmpDir('invscanner-svc-' + Date.now()); fs.mkdirSync(dpV, { recursive: true });
+    var vNodes = [
+        { _id: 'node//v1', meshid: 'mesh//grp1', rname: 'win-host', name: 'SvcWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//v2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'SvcLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//v3', meshid: 'mesh//grp1', rname: 'off-host', name: 'SvcOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//v4', meshid: 'mesh//grp1', rname: 'mac-host', name: 'SvcMac', osdesc: 'Apple macOS 15.1' }
+    ];
+    var dbV = { GetAllType: function (t, cb) { cb(null, t === 'node' ? vNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, vNodes.filter(function (x) { return x._id === id; })); } };
+    var sentV = [];
+    var agentsV = { 'node//v1': { send: function (m) { sentV.push(JSON.parse(m)); } }, 'node//v2': { send: function (m) { sentV.push(JSON.parse(m)); } } };
+    var oV = factory({ parent: { db: dbV, datapath: dpV, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsV }, DispatchEvent: function () { } } });
+    // the listing measured on a real Windows 11: a normal service, one automatic but stopped, one whose config
+    // is unreadable, and the agent's own service
+    var svcAnswer = {
+        services: [
+            { name: 'Spooler', displayName: 'Druckwarteschlange', description: 'Der Dienst verwaltet alle Druckaufträge.', state: 'Running', startMode: 'Auto', delayed: false, startName: 'LocalSystem', path: 'C:\\WINDOWS\\System32\\spoolsv.exe', pid: 2200, exitCode: 0, serviceType: 'Own Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: false },
+            { name: 'wuauserv', displayName: 'Windows Update', description: '', state: 'Stopped', startMode: 'Auto', delayed: true, startName: 'LocalSystem', path: 'C:\\WINDOWS\\system32\\svchost.exe -k netsvcs', pid: 0, exitCode: 1067, serviceType: 'Share Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: false },
+            { name: 'LSM', displayName: 'Lokaler Sitzungs-Manager', description: '', state: 'Running', startMode: 'Unknown', delayed: false, startName: '', path: '', pid: 1648, exitCode: 0, serviceType: 'Share Process', acceptStop: false, unknownConfig: true, dependents: 0, isOwn: false },
+            { name: 'Mesh Agent', displayName: 'Mesh Agent', description: 'MeshCentral agent', state: 'Running', startMode: 'Auto', delayed: false, startName: 'LocalSystem', path: '"C:\\Program Files\\Mesh Agent\\MeshAgent.exe" ', pid: 4516, exitCode: 0, serviceType: 'Own Process', acceptStop: true, unknownConfig: false, dependents: 0, isOwn: true }
+        ],
+        total: 303, ownService: 'Mesh Agent', results: [], error: ''
+    };
+    oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v4' } }, mockRes(function (mac) {
+        check('v6.2.0 svc_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v3' } }, mockRes(function (off) {
+            check('v6.2.0 svc_list: an offline device is refused - nothing is queued', !!off.error && /offline/i.test(off.error), off);
+            oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v1' } }, mockRes(function (d1) {
+                check('v6.2.0 svc_list: dispatches the read-only listing on an invscanner-svc- session (Windows runcommands type 1)',
+                    d1.started === true && sentV.length === 1 && sentV[0].type === 1 &&
+                    String(sentV[0].sessionid).indexOf('invscanner-svc-') === 0 && String(sentV[0].responseid).indexOf('invscanner-svc-') === 0,
+                    sentV[0] && sentV[0].type);
+                var pay = oV.SVC_MARKER + Buffer.from(JSON.stringify(svcAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oV.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentV[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//v1');
+                var rec = oV.svcResults['v1'] || {};
+                check('v6.2.0 svc answer: consumed, stored per node, the session released, the total and the own service kept',
+                    consumed === true && (rec.services || []).length === 4 && rec.total === 303 &&
+                    rec.ownService === 'Mesh Agent' && rec.listTime !== '' && oV.svcPending['node//v1'] == null &&
+                    fs.existsSync(oV.svcResultsPath), rec.total);
+                check('v6.2.0 svc answer: the agent flag and the unreadable-configuration flag survive the store',
+                    rec.services[3].isOwn === true && rec.services[2].unknownConfig === true &&
+                    rec.services[1].delayed === true && rec.services[1].exitCode === 1067, rec.services[3] && rec.services[3].isOwn);
+                check('v6.2.0 svc answer: a localized display name and description survive the base64 transport byte-exact',
+                    String(rec.services[0].displayName) === 'Druckwarteschlange' &&
+                    String(rec.services[0].description) === 'Der Dienst verwaltet alle Druckaufträge.', rec.services[0].description);
+                check('v6.2.0 svc answer: the state file is persisted and reloadable',
+                    (function () {
+                        oV.svcSaveResults();
+                        var o2 = factory({ parent: { db: dbV, datapath: dpV, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.svcLoadResults();
+                        return !!(o2.svcResults['v1'] && (o2.svcResults['v1'].services || []).length === 4 && o2.svcResults['v1'].total === 303);
+                    })());
+                oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_status' } }, mockRes(function (st) {
+                    var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//v1'; })[0] || {};
+                    check('v6.2.0 svc_status: only Windows/Linux devices, and the count that matters is "should run but does not"',
+                        (st.devices || []).length === 3 && !!w1.last && w1.last.services === 4 && w1.last.total === 303 &&
+                        w1.last.running === 3 && w1.last.stoppedAuto === 1 && w1.last.disabled === 0 && w1.last.own === 1, w1.last);
+                    oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_get', nodeId: 'node//v1' } }, mockRes(function (g) {
+                        check('v6.2.0 svc_get: answers the STORED listing without touching the device',
+                            !!(g.data && (g.data.services || []).length === 4) && g.pending === null && sentV.length === 1, sentV.length);
+                        var sentBase = sentV.length;
+                        oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'stop', name: 'Spooler' }]) } }, mockRes(function (nc) {
+                            check('v6.2.0 svc_apply: stopping without the typed device name is refused and nothing is sent',
+                                !!nc.error && /Confirmation does not match/.test(nc.error) && sentV.length === sentBase, nc);
+                            oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'stop', name: 'Spooler' }]), confirm: 'WrongName' } }, mockRes(function (wn) {
+                                check('v6.2.0 svc_apply: a wrong device name is refused (the server re-checks what the browser asked for)',
+                                    !!wn.error && /Confirmation does not match/.test(wn.error) && sentV.length === sentBase, wn);
+                                oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'delete', name: 'Spooler' }]), confirm: 'SvcWin' } }, mockRes(function (de) {
+                                    check('v6.2.0 svc_apply: a delete is refused - this engine cannot destroy a service registration',
+                                        !!de.error && /unusable/i.test(de.error) && /no delete/i.test(de.error) && sentV.length === sentBase, de);
+                                    oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'stop', name: 'NeverListed' }]), confirm: 'SvcWin' } }, mockRes(function (un) {
+                                        check('v6.2.0 svc_apply: a service the stored listing does not report is refused',
+                                            !!un.error && /not in the stored listing/.test(un.error) && sentV.length === sentBase, un);
+                                        oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'create', name: 'Spooler', path: 'C:\\x.exe' }]), confirm: 'SvcWin' } }, mockRes(function (ex) {
+                                            check('v6.2.0 svc_apply: creating a service whose name already exists is refused instead of overwriting it',
+                                                !!ex.error && /already exists/.test(ex.error) && sentV.length === sentBase, ex);
+                                            oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'stop', name: 'Mesh Agent' }]), confirm: 'SvcWin' } }, mockRes(function (ow) {
+                                                check('v6.2.0 svc_apply: the service that runs the agent is refused SERVER-side (the device refuses it again)',
+                                                    !!ow.error && /runs the MeshCentral agent/.test(ow.error) && sentV.length === sentBase, ow);
+                                                oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'disable', name: 'LSM' }]), confirm: 'SvcWin' } }, mockRes(function (uc) {
+                                                    check('v6.2.0 svc_apply: a service whose configuration is not readable is refused - except for a plain start',
+                                                        !!uc.error && /not readable/.test(uc.error) && sentV.length === sentBase, uc);
+                                                    oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'start', name: 'LSM' }]) } }, mockRes(function (st2) {
+                                                        check('v6.2.0 svc_apply: start needs no typed name and is dispatched even for an unreadable configuration (it changes nothing)',
+                                                            st2.started === true && sentV.length === sentBase + 1 && sentV[sentV.length - 1].type === 1 &&
+                                                            String(sentV[sentV.length - 1].cmds).indexOf('LSM') < 0, st2);
+                                                        oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'disable', name: 'Spooler' }]), confirm: 'SvcWin' } }, mockRes(function (busy) {
+                                                            check('v6.2.0 svc exclusion: a second run on the SAME device is refused while one is in flight',
+                                                                !!busy.error && /Another task is running/.test(busy.error) && sentV.length === sentBase + 1, busy);
+                                                            var sidA = (sentV[sentV.length - 1] || {}).sessionid;
+                                                            oV.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sidA, result: oV.SVC_MARKER + Buffer.from(JSON.stringify({ services: [], total: 0, ownService: '', results: [{ op: 'start', target: 'LSM', ok: false, error: 'access denied', note: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//v1');
+                                                            var rec2 = oV.svcResults['v1'] || {};
+                                                            check('v6.2.0 svc answer: an APPLY run keeps the last listing, so nobody is told to read the device again',
+                                                                (rec2.services || []).length === 4 && (rec2.results || []).length === 1 &&
+                                                                rec2.results[0].ok === false && rec2.total === 303, [(rec2.services || []).length, rec2.total]);
+                                                            sentV.length = 0;
+                                                            oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v2' } }, mockRes(function (l2) {
+                                                                check('v6.2.0 svc_list: a Linux device is dispatched on runcommands type 3 with the systemd listing',
+                                                                    l2.started === true && sentV.length === 1 && sentV[0].type === 3 &&
+                                                                    String(sentV[0].cmds).indexOf('base64') >= 0, sentV[0] && sentV[0].type);
+                                                                var linAnswer = {
+                                                                    services: [
+                                                                        { name: 'ssh.service', displayName: 'ssh.service', description: 'OpenBSD Secure Shell server', state: 'active', sub: 'running', load: 'loaded', startMode: 'enabled', preset: 'enabled', path: '/lib/systemd/system/ssh.service', editable: false, isOwn: false },
+                                                                        { name: 'backup.service', displayName: 'backup.service', description: 'Nächtliches Backup', state: 'inactive', sub: 'failed', load: 'loaded', startMode: 'disabled', preset: 'enabled', path: '/etc/systemd/system/backup.service', editable: true, isOwn: false }
+                                                                    ],
+                                                                    total: 2, ownService: 'meshagent.service', results: [], error: ''
+                                                                };
+                                                                oV.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentV[0] || {}).sessionid, result: oV.SVC_MARKER + Buffer.from(JSON.stringify(linAnswer), 'utf8').toString('base64') }, '', 'node//v2');
+                                                                var recL = oV.svcResults['v2'] || {};
+                                                                check('v6.2.0 svc answer: a Linux listing keeps the editable flag and the failed state, with an Umlaut description intact',
+                                                                    (recL.services || []).length === 2 && recL.services[0].editable === false &&
+                                                                    recL.services[1].editable === true && recL.services[1].sub === 'failed' &&
+                                                                    recL.services[1].description === 'Nächtliches Backup' && recL.platform === 'linux', recL.platform);
+                                                                sentV.length = 0;
+                                                                oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v2', ops: JSON.stringify([{ op: 'change', name: 'ssh.service', path: '/bin/sh' }]), confirm: 'SvcLin' } }, mockRes(function (pkg) {
+                                                                    check('v6.2.0 svc_apply: changing a Linux unit is dispatched, and the DEVICE refuses a package unit (the file is not in /etc/systemd/system)',
+                                                                        pkg.started === true && sentV.length === 1 && sentV[0].type === 3, pkg);
+                                                                    oV.svcTimeout(oV.svcPending['node//v2']);
+                                                                    check('v6.2.0 svc timeout: a run that never answers is closed as timeout and the session is released',
+                                                                        ((oV.svcResults['v2'] || {}).error === 'timeout') && oV.svcPending['node//v2'] == null,
+                                                                        (oV.svcResults['v2'] || {}).error);
+                                                                    var logTxt = '';
+                                                                    try { logTxt = fs.readFileSync(oV.svcLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                                    check('v6.2.0 svc log: names the operation, the service, the actor and the confirmation, but NEVER a binary path or a description',
+                                                                        logTxt.indexOf('start LSM') >= 0 && logTxt.indexOf('change ssh.service') >= 0 &&
+                                                                        logTxt.indexOf('device name confirmed') >= 0 && logTxt.indexOf('list dispatched') >= 0 &&
+                                                                        logTxt.indexOf('spoolsv.exe') < 0 && logTxt.indexOf('svchost.exe') < 0 &&
+                                                                        logTxt.indexOf('Druckaufträge') < 0 && logTxt.indexOf('/bin/sh') < 0, logTxt.substring(0, 300));
+                                                                    oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v1' } }, mockRes(function (p1) {
+                                                                        oV.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//v1' } }, mockRes(function (p2) {
+                                                                            check('v6.2.0 svc exclusion: while a service run is in flight, the task engine refuses the same device',
+                                                                                p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                            oV.svcTimeout(oV.svcPending['node//v1']);
+                                                                            oV.staPending['node//v1'] = { nodeid: 'node//v1', since: Date.now() };
+                                                                            oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v1' } }, mockRes(function (p3) {
+                                                                                check('v6.2.0 svc exclusion: and the other way round - a device with a startup run refuses a service run',
+                                                                                    !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                delete oV.staPending['node//v1'];
+                                                                                var srcAll = pluginSrc();
+                                                                                check('v6.2.0 svc exclusion: every other engine checks svcPending (one runcommands session per agent)',
+                                                                                    (srcAll.match(/svcPending/g) || []).length >= 14 &&
+                                                                                    srcAll.indexOf('obj.svcPending[nodeid] != null) continue;') >= 0 &&
+                                                                                    srcAll.indexOf('obj.svcPending && obj.svcPending[job.nodeid] != null') >= 0,
+                                                                                    (srcAll.match(/svcPending/g) || []).length);
+                                                                                check('v6.2.0 svc policy: nothing runs automatically - no sweep, no schedule, no pump and no fleet mutation',
+                                                                                    srcAll.indexOf('svcSweepOnce') < 0 && srcAll.indexOf('scheduleServices') < 0 &&
+                                                                                    srcAll.indexOf('svcPump') < 0 && srcAll.indexOf('svcStartBatch') < 0 &&
+                                                                                    srcAll.indexOf('obj.svcTargetNodes') < 0);
+                                                                                oV.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'services' } }, mockRes(function (lg) {
+                                                                                    check('v6.2.0 get_log: type services tails services.log and names the file',
+                                                                                        !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('services.log') >= 0, lg && lg.file);
+                                                                                    next();
+                                                                                }), user);
+                                                                            }), user);
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
+
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.
