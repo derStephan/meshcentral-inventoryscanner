@@ -5375,13 +5375,16 @@ steps.push(function (next) {
                                             oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n2' } }, mockRes(function (rl) {
                                                 var sid2 = sentN[sentN.length - 1] && sentN[sentN.length - 1].sessionid;
                                                 oN.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid2, result: oN.NET_MARKER + Buffer.from(JSON.stringify(netAnswer), 'utf8').toString('base64') }, '', 'node//n2');
+                                                // captured BEFORE the apply: comparing two ISO stamps would be timing-dependent (on a fast
+                                                // runner both runs land in the same millisecond, and the assertion failed in CI, not locally)
+                                                var listTimeBefore = String((oN.netResults['n2'] || {}).listTime || '');
                                                 oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n2', ops: JSON.stringify([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }]) } }, mockRes(function (ap) {
                                                     var sid3 = sentN[sentN.length - 1] && sentN[sentN.length - 1].sessionid;
                                                     oN.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid3, result: oN.NET_MARKER + Buffer.from(JSON.stringify({ adapters: [], addresses: [], routes: [], dns: [], wifis: [], results: [{ op: 'setdns', target: 'eth0', ok: true, error: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//n2');
                                                     var rec2 = oN.netResults['n2'] || {};
                                                     check('v5.9.0 net answer: an APPLY run keeps the last listing (listTime survives), so nobody is told to read again for nothing',
                                                         ap.started === true && (rec2.adapters || []).length === 1 && (rec2.results || []).length === 1 &&
-                                                        rec2.results[0].ok === true && !!rec2.listTime && rec2.listTime !== rec2.time, rec2.listTime);
+                                                        rec2.results[0].ok === true && listTimeBefore !== '' && rec2.listTime === listTimeBefore, rec2.listTime);
                                                     // a WLAN passphrase on Linux is refused server-side
                                                     oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_apply', nodeId: 'node//n2', ops: JSON.stringify([{ op: 'addwifi', name: 'Gast', ssid: 'Gast', auth: 'WPA2PSK', cipher: 'AES' }]), confirm: 'NetLin', riskAck: 'true', wifiKey: 'Abcd-1234', wifiKey2: 'Abcd-1234' } }, mockRes(function (lk) {
                                                         check('v5.9.0 net_apply: a WLAN passphrase is refused on Linux (nmcli would expose it in the process list)',
