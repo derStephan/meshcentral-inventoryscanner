@@ -45,7 +45,8 @@
                     ]
                 },
                 {
-                    key: 'automation', label: 'Scheduled work', items: [
+                    key: 'automation', label: 'Startup & scheduled work', items: [
+                        { key: 'stalist', label: 'Read startup programs', help: 'bk.stalist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
                         { key: 'tsklist', label: 'Read scheduled tasks / cron jobs', help: 'bk.tsklist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
                     ]
                 },
@@ -183,6 +184,7 @@
                 case 'setpw': return 'Sets ONE new password for the chosen administrator account on every selected online device.';
                 case 'netlist': return 'Runs the READ-ONLY listing of interfaces, addresses, DNS servers, routes and WLAN profiles. Changing network settings is per device in the Manage dialog, because it can cut a device off.';
                 case 'tsklist': return 'Runs the READ-ONLY listing of scheduled tasks (Windows) or cron jobs and systemd timers (Linux). Creating or changing a task is per device in the Manage dialog.';
+                case 'stalist': return 'Runs the READ-ONLY listing of what starts automatically: the Windows Run keys, the Startup folders and their enabled/disabled state, or the XDG autostart entries on Linux. Enabling or disabling one entry is per device in the Manage dialog.';
                 case 'licenses': return 'Reads the license keys with the configured rules - read-only, as SYSTEM, only while the master switch under Software &gt; License keys is on. The keys stay on this server and are never logged.';
                 case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
                 case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
@@ -257,7 +259,7 @@
                 return;
             }
             if (key === 'syslogs' && !window.confirm('Read the error/warning events of ' + ids.length + ' selected device(s)? This is read-only on every device.')) { return; }
-            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
+            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
             if (!route) { showMsg('bkMsg', 'This option has no batch run.', false); return; }
             Promise.all(ids.map(function (id) { return post(route, { nodeId: id }); })).then(function (rs) {
                 var errs = rs.filter(function (r) { return r && r.error; });

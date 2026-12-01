@@ -5,7 +5,7 @@
  *
  * Why this exists: `check.js` proves the panel script PARSES and that every function it calls is defined, and
  * `test-views.js` proves the rendered page contains the right markup. Neither one ever RUNS the code. But the
- * panel binds ~64 listeners at load time and renders 18 dialog branches from data shapes the server defines -
+ * panel binds ~64 listeners at load time and renders 19 dialog branches from data shapes the server defines -
  * so the failure modes that matter most after a restructure are runtime ones:
  *   - a binding target that no longer exists throws at load and kills the WHOLE panel before any button works,
  *   - a branch renderer that reads `d.reset.modes.keepfiles` on an undefined object only fails when an admin
@@ -13,7 +13,7 @@
  *   - an option that stopped applying to a platform silently disappears instead of explaining itself.
  * This tool runs the real script in Node's `vm` against a minimal DOM stub and then calls the renderers with
  * mock answers whose shapes are taken from the engines (lib/fleetindex.js, lib/localusers.js, lib/syslogs.js,
- * lib/netsettings.js, lib/tasksched.js). No dependencies, no network, no files written (so it needs no
+ * lib/netsettings.js, lib/tasksched.js, lib/startup.js). No dependencies, no network, no files written (so it needs no
  * tools/workdir.js scratch).
  *
  * The internals are reachable because the script is injected with an export hook just before its IIFE closes -
@@ -47,6 +47,7 @@ let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventorys
 // expose the internals to this test: inject right before the IIFE closes
 const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
+    'staPane', 'staMutable', 'staState', 'staWhere',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
@@ -156,12 +157,14 @@ const WIN = {
     osNote: '', cve: 3, cveSev: 'HIGH', license: 2, licenseBad: 1, users: 4, usersAdmin: 2, usersOrphan: 1,
     events: 12, eventsErr: 3, netIp: '10.0.2.224', netAdapters: 2, netAddresses: 4, netRoutes: 21, netWifis: 1,
     tskTasks: 199, tskOwn: 9, tskTotal: 199, tskDisabled: 1, tskFailed: 2, excluded: false,
+    staEntries: 5, staDisabled: 2, staRunonce: 1, staUsers: 1, staSkipped: 3, staTime: '2026-11-03T10:00:00Z',
     appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
     netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
 };
 const LIN = Object.assign({}, WIN, {
     id: 'node//l1', platform: 'linux', isWindows: false, os: 'Ubuntu 24.04.3 LTS', given: 'Ubuntu-Server',
-    tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1
+    tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1,
+    staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0
 });
 const details = {
     device: WIN,
@@ -180,6 +183,34 @@ const lu = { data: { time: '2026-11-03T09:00:00Z', users: [{ name: 'Administrato
 const sy = { data: { time: '2026-11-03T09:30:00Z', events: [{ t: '2026-11-03 08:00', lvl: 'Error', src: 'DCOM', id: '10016', prov: 'Microsoft-Windows-DistributedCOM', msg: 'Für die Berechtigung wurde keine Freigabe erteilt.' }] }, custom: ['/var/log/syslog'], maxCustomFiles: 12 };
 const net = { data: { time: '2026-11-03T09:40:00Z', listTime: '2026-11-03T09:40:00Z', adapters: [{ name: 'Ethernet', desc: 'Intel I219', status: 'Up', mac: 'B8-85-84', speed: '1 Gbps', ifIndex: 14, dhcp: true, isDefault: true }], addresses: [{ iface: 'Ethernet', ip: '10.0.2.224', prefix: 16, family: 'IPv4' }], routes: [{ dest: '0.0.0.0', prefixLen: 0, nextHop: '10.0.0.254', iface: 'Ethernet', metric: 0, isDefault: true }], dns: [{ iface: 'Ethernet', family: 'IPv4', servers: ['10.0.0.16'] }], wifis: [{ name: 'Büro WLAN', ssid: 'Büro WLAN', auth: 'WPA2PSK', cipher: 'AES', mode: 'auto', source: 'registry', connected: true }], results: [], networkManager: false } };
 const tsk = { data: { time: '2026-11-03T09:50:00Z', listTime: '2026-11-03T09:50:00Z', tasks: [{ name: 'Backup nächtlich', path: '\\', state: 'Ready', enabled: true, isProtected: false, action: 'C:\\tools\\backup.exe', kind: 'execute', args: '--full', workdir: 'C:\\tools', actions: 1, runAs: 'SYSTEM', logonType: 'ServiceAccount', runLevel: 'Highest', triggers: 'daily', startBoundary: '2026-12-02 03:30', lastRun: '2026-12-01 03:30', nextRun: '2026-12-02 03:30', lastResult: '0', missed: 0 }, { name: 'Windows Update', path: '\\Microsoft\\Windows\\WindowsUpdate\\', state: 'Ready', enabled: true, isProtected: true, action: 'com-handler', kind: 'com-handler', triggers: 'generic', lastResult: '267011' }], crons: [{ name: 'backup', source: 'cron.d', user: 'root', schedule: '30 2 * * *', command: '/usr/local/bin/backup.sh', enabled: true, editable: true }, { name: 'etc-crontab', source: 'crontab', user: 'root', schedule: '*/5 * * * *', command: '/usr/lib/x', enabled: true, editable: false }], timers: [{ name: 'apt-daily.timer', last: 'n/a', next: 'Mon 2026-12-01', comment: 'apt-daily.service' }], total: 199, results: [] } };
+// the four shapes a startup listing really produces, all measured on a real Windows 11: a machine Run entry
+// whose state byte is 4 (measured ENABLED - its process runs), a per-user entry disabled through
+// StartupApproved, a RunOnce entry (never mutable) and a Startup-folder shortcut with an Umlaut in its name
+const staWin = {
+    data: {
+        time: '2026-11-03T10:00:00Z', listTime: '2026-11-03T10:00:00Z', platform: 'windows', users: 1, skippedUsers: 3,
+        entries: [
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'SecurityHealth', command: 'C:\\WINDOWS\\system32\\SecurityHealthSystray.exe', path: '', state: 4, appr: 'Run', wow: false, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'KeePass 2 PreLoad', command: '"C:\\Program Files\\KeePass 2\\KeePass.exe" --preload', path: '', state: -1, appr: 'Run', wow: false, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'run', scope: 'user', sid: 'S-1-5-21-1111-2222-3333-1118', user: 'PC\\alice', name: 'OneDrive', command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', path: '', state: 3, appr: 'Run', wow: false, enabled: false, hive: 'Registry::HKEY_USERS\\S-1-5-21-1111-2222-3333-1118' },
+            { kind: 'runonce', scope: 'machine', sid: '', user: '', name: 'msedge_cleanup_{56EB18F8}', command: 'C:\\Program Files (x86)\\Microsoft\\Edge\\setup.exe', path: '', state: -1, appr: '', wow: false, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'folder', scope: 'user', sid: 'S-1-5-21-1111-2222-3333-1118', user: 'PC\\alice', name: 'CLCL.exe - Verknüpfung.lnk', command: 'C:\\tools\\CLCL\\CLCL.exe', path: 'C:\\Users\\alice\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\CLCL.exe - Verknüpfung.lnk', state: 3, appr: 'StartupFolder', wow: false, enabled: false, hive: '' }
+        ],
+        results: [{ op: 'disable', target: 'OneDrive', ok: true, error: '' }], error: ''
+    },
+    pending: null
+};
+const staLin = {
+    data: {
+        time: '2026-11-03T10:00:00Z', listTime: '2026-11-03T10:00:00Z', platform: 'linux', users: 2, skippedUsers: 0,
+        entries: [
+            { kind: 'desktop', scope: 'system', sid: '', user: '', name: 'org.gnome.SettingsDaemon.desktop', title: 'GNOME Settings Daemon', command: '/usr/libexec/gsd', path: '/etc/xdg/autostart/org.gnome.SettingsDaemon.desktop', state: -1, appr: '', wow: false, enabled: true, editable: false },
+            { kind: 'desktop', scope: 'user', sid: 'alice', user: 'alice', name: 'nextcloud.desktop', title: 'Nextcloud', command: '/usr/bin/nextcloud --background', path: '/home/alice/.config/autostart/nextcloud.desktop', state: -1, appr: '', wow: false, enabled: false, editable: true }
+        ],
+        results: [], error: ''
+    },
+    pending: null
+};
 
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
@@ -188,12 +219,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 18 branches in 7 groups', keys.length === 18 && tree.length === 7, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 19 branches in 7 groups', keys.length === 19 && tree.length === 7, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -212,7 +243,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 
 // ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
 inv.dlApp.modalId = WIN.id;
-inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk };
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin };
 inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
 const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
 try {
@@ -238,6 +269,36 @@ try {
     inv.dlSelectBranch('taskswin');
     check('the task branch marks an operating-system task as protected instead of offering buttons for it',
         !!paneEl && paneEl.innerHTML.indexOf('>protected</span>') >= 0 && paneEl.innerHTML.indexOf('data-dlact="tskdelete"') >= 0);
+    // ---- the startup branch (v6.1.0, issue #15) ----
+    inv.dlSelectBranch('startup');
+    const staHtml = paneEl.innerHTML;
+    check('the startup branch offers exactly the reversible pair - Disable on an enabled entry, Enable on a disabled one',
+        staHtml.indexOf('data-dlact="stadisable"') >= 0 && staHtml.indexOf('data-dlact="staenable"') >= 0
+        && staHtml.indexOf('data-dlact="stadel"') < 0 && staHtml.indexOf('Delete') < 0);
+    check('a RunOnce entry is listed but gets no button, with the reason',
+        staHtml.indexOf('msedge_cleanup_{56EB18F8}') >= 0 && staHtml.indexOf('gone after one run') >= 0);
+    check('the measured state byte 4 is shown as enabled WITH its raw value, never as a state the plugin invented',
+        staHtml.indexOf('SecurityHealth') >= 0 && staHtml.indexOf('state 4') >= 0);
+    check('an entry with no StartupApproved value is reported as enabled and says it was never switched off',
+        staHtml.indexOf('never switched off') >= 0);
+    check('the operation carries what the device needs to find the entry again: kind, owner, approval subkey and bitness',
+        staHtml.indexOf('data-kind="run"') >= 0 && staHtml.indexOf('data-sid="S-1-5-21-1111-2222-3333-1118"') >= 0
+        && staHtml.indexOf('data-appr="StartupFolder"') >= 0 && staHtml.indexOf('data-wow="false"') >= 0);
+    check('a startup entry name keeps its Umlaut through the panel', staHtml.indexOf('CLCL.exe - Verknüpfung.lnk') >= 0);
+    check('the last change is listed with its outcome', staHtml.indexOf('Last change') >= 0 && staHtml.indexOf('>ok</b>') >= 0);
+    check('the branch says how many profiles could not be read (a hive is never mounted)',
+        staHtml.indexOf('3 profile(s) not read') >= 0);
+    inv.dlApp.modalId = LIN.id;
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin };
+    inv.dlSelectBranch('startup');
+    check('on Linux a package-managed autostart entry is read-only while the user\u0027s own is changeable',
+        paneEl.innerHTML.indexOf('read-only (package)') >= 0 && paneEl.innerHTML.indexOf('data-dlact="staenable"') >= 0
+        && paneEl.innerHTML.indexOf('data-sid="alice"') >= 0);
+    inv.dlApp.modalId = WIN.id;
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin };
+    inv.dlSelectBranch('devlogs');
+    check('the device log branch offers the startup log too',
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'startup'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -248,9 +309,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers all ELEVEN former batch operations (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0, lost);
+    check('the bulk tree still offers all ELEVEN former batch operations plus the startup read (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 12, lost);
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

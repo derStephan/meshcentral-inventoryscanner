@@ -1,0 +1,211 @@
+        // ---------- startup programs of one device (v6.1.0, issue #15) ----------
+        //
+        // What runs when the machine starts or a user logs on - the OneDrive case the issue names. Like every
+        // other engine this one lives in the Device list's Manage dialog: one branch, no page, no device
+        // drop-down. The device is the row that opened the dialog.
+        //
+        // Only ENABLE and DISABLE are offered, exactly like Windows' own Task Manager, and both are written the
+        // same way (the StartupApproved state byte on Windows, Hidden=true in the .desktop file on Linux), so
+        // the two views agree instead of fighting. There is deliberately no delete - a vendor's startup entry
+        // could not be restored by this plugin - and no create: a program that should start at logon is a
+        // scheduled task with an at-logon trigger, which the Scheduled tasks branch already does.
+
+        /** @brief The note every branch of an offline device carries: reading works, acting does not. */
+        function staOfflineNote(device) {
+            return (device && device.online) ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+        }
+
+        /**
+         * @brief How one entry may be changed. A RunOnce entry is gone after one run, a package-managed
+         * autostart file belongs to the distribution - both are listed, neither is mutable, and the pane says
+         * why instead of showing a button that would be refused.
+         * @param {object} e - One stored entry.
+         * @param {string} platform - 'windows' | 'linux'.
+         * @returns {boolean}
+         */
+        function staMutable(e, platform) {
+            if (!e) { return false; }
+            if (e.kind === 'runonce') { return false; }
+            if (platform === 'linux') { return e.editable === true; }
+            return (e.kind === 'run' || e.kind === 'folder');
+        }
+
+        /** @brief Where an entry lives, in one short line: scope, owner and the place inside them. */
+        function staWhere(e, platform) {
+            if (platform === 'linux') {
+                return (e.scope === 'system')
+                    ? '/etc/xdg/autostart <span class="hint">(all users)</span>'
+                    : ('~' + esc(e.user || e.sid || '') + '/.config/autostart');
+            }
+            if (e.kind === 'folder') {
+                return (e.scope === 'machine' ? 'StartUp folder <span class="hint">(all users)</span>' : ('StartUp folder of ' + esc(e.user || e.sid || '')));
+            }
+            if (e.kind === 'runonce') {
+                return (e.scope === 'machine' ? 'RunOnce <span class="hint">(machine)</span>' : ('RunOnce of ' + esc(e.user || e.sid || '')));
+            }
+            var reg = (e.wow === true) ? 'Run <span class="hint">(32-bit)</span>' : 'Run';
+            return (e.scope === 'machine' ? (reg + ' <span class="hint">(machine)</span>') : (reg + ' of ' + esc(e.user || e.sid || '')));
+        }
+
+        /**
+         * @brief The state cell. Only the measured 0x03 counts as disabled; any other byte is shown as enabled
+         * TOGETHER with its raw value, because 0x04 was measured enabled on a real Windows 11 and an unknown
+         * byte must not be presented as a fact the plugin cannot prove.
+         * @param {object} e - One stored entry.
+         * @returns {string} HTML.
+         */
+        function staState(e) {
+            if (e.kind === 'runonce') { return '<span class="hint">runs once</span>'; }
+            if (e.enabled === false) { return '<b style="color:#8a6d3b">disabled</b>'; }
+            if (e.state != null && e.state >= 0 && e.state !== 2) {
+                return '<span style="color:#1d7a3a">enabled</span> <span class="hint" title="Windows reports the state as a byte in its StartupApproved key. Only 3 means disabled; this entry carries ' + esc(String(e.state)) + ', which Windows still runs.">state ' + esc(String(e.state)) + '</span>';
+            }
+            if (e.state === -1 && e.kind !== 'desktop') {
+                return '<span style="color:#1d7a3a">enabled</span> <span class="hint" title="no StartupApproved value exists for this entry, which is how Windows keeps an entry it has never been asked about - it runs.">never switched off</span>';
+            }
+            return '<span style="color:#1d7a3a">enabled</span>';
+        }
+
+        /**
+         * @brief The Startup programs branch of the Manage dialog: the stored listing of one device, grouped
+         * by nothing (the Where column carries the scope), with a client-side filter and one Enable/Disable
+         * pair per mutable entry.
+         * @param {object} device - The device row of the list.
+         * @param {object} sta - The sta_get answer: { data, pending }.
+         * @returns {string} HTML for the dialog pane.
+         */
+        function staPane(device, sta) {
+            var d = sta && sta.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var platform = String(device.platform || (d && d.platform) || '');
+            var entries = (d && d.entries) || [];
+            var b = '';
+
+            if (!d) {
+                b = '<div class="hint">never read - nothing about this device\'s startup programs is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="staread" data-id="' + id + '" data-help="sta.read"' + off + '>Read the startup programs now</button></div>';
+            } else {
+                var dis = 0, mut = 0;
+                for (var i = 0; i < entries.length; i++) {
+                    if (entries[i].enabled === false) { dis++; }
+                    if (staMutable(entries[i], platform)) { mut++; }
+                }
+                b = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                    + entries.length + ' entry(ies), <b>' + dis + ' disabled</b>, ' + mut + ' of them changeable here'
+                    + (d.users ? (' &middot; ' + d.users + ' user profile(s)') : '')
+                    + (d.skippedUsers ? (' &middot; <span title="a profile that is not loaded cannot be read - this plugin never mounts a hive, and on Linux a home directory that does not exist is skipped">' + d.skippedUsers + ' profile(s) not read</span>') : '')
+                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                    + '<button class="rowbtn" data-dlact="staread" data-id="' + id + '" data-help="sta.read"' + off + '>Read again</button>'
+                    + '<input class="sta-q filter-input" type="text" style="min-width:200px" placeholder="filter these entries..." data-help="sta.filter"></div>';
+
+                if (!entries.length) {
+                    b += '<div class="hint">this device reported no startup entry - neither a Run key value nor a Startup folder item'
+                        + (platform === 'linux' ? ' nor an autostart file' : '') + '.</div>';
+                } else {
+                    b += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Entry</th><th style="cursor:default">What it starts</th>'
+                        + '<th style="cursor:default">Where</th><th style="cursor:default">State</th>'
+                        + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                    for (var k = 0; k < entries.length; k++) {
+                        var e = entries[k];
+                        var nm = String(e.name || '');
+                        var search = (nm + ' ' + (e.title || '') + ' ' + (e.command || '') + ' ' + (e.user || '') + ' ' + (e.path || '')).toLowerCase();
+                        var attrs = ' data-id="' + id + '" data-name="' + esc(nm) + '" data-kind="' + esc(e.kind || '') + '"'
+                            + ' data-sid="' + esc(e.sid || '') + '" data-appr="' + esc(e.appr || '') + '"'
+                            + ' data-wow="' + (e.wow === true ? 'true' : 'false') + '"';
+                        b += '<tr data-starow="' + esc(search) + '"><td><b>' + esc(e.title || nm) + '</b>'
+                            + (e.title ? ('<div class="hint">' + esc(nm) + '</div>') : '')
+                            + (e.kind === 'runonce' ? ' <span class="badge badge-varies" title="Windows removes a RunOnce entry after it ran once">RunOnce</span>' : '')
+                            + '</td>'
+                            + '<td style="max-width:340px;overflow-wrap:anywhere">' + (e.command ? esc(e.command) : '<span class="hint">no command reported</span>')
+                            + (e.path ? '<div class="hint">' + esc(e.path) + '</div>' : '')
+                            + (e.tryExec ? '<div class="hint">only if present: ' + esc(e.tryExec) + '</div>' : '')
+                            + '</td>'
+                            + '<td class="hint">' + staWhere(e, platform) + '</td>'
+                            + '<td>' + staState(e) + '</td>'
+                            + '<td>' + (staMutable(e, platform)
+                                ? '<span class="mbar" style="margin:0">'
+                                + (e.enabled === false
+                                    ? '<button class="small" data-dlact="staenable"' + attrs + ' data-help="sta.enable"' + off + '>Enable</button>'
+                                    : '<button class="small" data-dlact="stadisable"' + attrs + ' data-help="sta.disable"' + off + '>Disable</button>')
+                                + '</span>'
+                                : '<span class="hint">' + (e.kind === 'runonce'
+                                    ? 'gone after one run'
+                                    : (platform === 'linux' ? 'read-only (package)' : 'read-only')) + '</span>') + '</td></tr>';
+                    }
+                    b += '</tbody></table></div>';
+                }
+
+                var res = (d.results || []);
+                if (res.length) {
+                    b += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:160px">'
+                        + res.map(function (r) {
+                            return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                                + ' ' + esc(r.op || '') + ' <b>' + esc(r.target || '') + '</b>'
+                                + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '') + '</div>';
+                        }).join('') + '</div>';
+                }
+                if (sta && sta.pending) {
+                    b += '<div class="hint" style="margin-top:6px">a ' + esc(sta.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sta.pending.since)) + ' - press Refresh when the device answered.</div>';
+                }
+            }
+
+            b += '<div class="hint" style="margin-top:6px">Disabling writes the same state Windows\' own Task Manager writes (the <code>StartupApproved</code> byte on Windows, '
+                + '<code>Hidden=true</code> in the autostart file on Linux), so both views show the same thing and the change is reversible - which is why there is no delete here. '
+                + 'A profile that is not loaded is never mounted, so the startup entries of a user who is not logged on cannot be read or changed. '
+                + 'A program that SHOULD start at logon is a scheduled task with an at-logon trigger - see the Scheduled tasks branch.</div>';
+            return '<div class="msec wide"><h4>Startup programs</h4>' + staOfflineNote(device) + b + '</div>';
+        }
+
+        /** @brief The filter box above the entry table: client-side, no request per keystroke. */
+        function staFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('tr[data-starow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                rows[i].style.display = (!needle || String(rows[i].getAttribute('data-starow')).indexOf(needle) >= 0) ? '' : 'none';
+            }
+        }
+
+        /**
+         * @brief The buttons of the startup branch. Reading is one read-only run; changing sends a DATA-ONLY
+         * operation list (op, kind, name, owner, and on Windows the approval subkey and the bitness the listing
+         * reported) - never a command, never a path.
+         * @param {string} act - The data-dlact value.
+         * @param {string} id - The node id.
+         * @param {object} b - The clicked element.
+         */
+        function staAct(act, id, b) {
+            var dev = dlApp.byId[id] || {};
+            var devName = String(dev.given || dev.host || '');
+            var after = function (ms) { setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, ms || 4000); };
+
+            if (act === 'staread') {
+                post('sta_list', { nodeId: id }).then(function (r) {
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only listing dispatched - press Refresh when the device answered.', true);
+                    after(4000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+
+            if (act !== 'staenable' && act !== 'stadisable') { return; }
+            var want = (act === 'staenable') ? 'enable' : 'disable';
+            var nm = String(b.getAttribute('data-name') || '');
+            if (!nm) { dlSay('That entry has no name.', false); return; }
+            var op = { op: want, kind: String(b.getAttribute('data-kind') || ''), name: nm };
+            var sid = String(b.getAttribute('data-sid') || '');
+            if (sid !== '') { op.sid = sid; }
+            var appr = String(b.getAttribute('data-appr') || '');
+            if (appr !== '') { op.appr = appr; }
+            if (String(b.getAttribute('data-wow') || '') === 'true') { op.wow = true; }
+            if (!window.confirm((want === 'enable' ? 'Enable' : 'Disable') + ' the startup entry "' + nm + '" on "' + devName + '"?'
+                + (want === 'disable' ? ' It will no longer start automatically - the entry itself stays where it is.' : ''))) { return; }
+
+            post('sta_apply', { nodeId: id, ops: JSON.stringify([op]) }).then(function (r) {
+                if (r.error) { dlSay(r.error, false); return; }
+                dlSay('Dispatched. The answer says per operation whether the device accepted it - press Refresh when it arrived.', true);
+                after(5000);
+            }).catch(function (e) { dlSay(e.message, false); });
+        }

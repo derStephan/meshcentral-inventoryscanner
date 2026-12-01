@@ -5793,6 +5793,317 @@ steps.push(function (next) {
 
 
 
+// ---- v6.1.0 (issue #15): startup programs - a read-only listing and the reversible enable/disable pair ----
+steps.push(function (next) {
+    // (a) validation: what an operation may say
+    check('v6.1.0 sta name: an entry name is user text (spaces, Umlaute) but never a path, and a Linux name must be a .desktop file',
+        obj.staValidName('KeePass 2 PreLoad', 'windows') === true &&
+        obj.staValidName('CLCL.exe - Verknüpfung.lnk', 'windows') === true &&
+        obj.staValidName('..\\Windows\\x', 'windows') === false && obj.staValidName('a/b', 'windows') === false &&
+        obj.staValidName('', 'windows') === false && obj.staValidName(new Array(220).join('x'), 'windows') === false &&
+        obj.staValidName('nextcloud.desktop', 'linux') === true && obj.staValidName('Wetterübersicht.desktop', 'linux') === true &&
+        obj.staValidName('nextcloud', 'linux') === false && obj.staValidName('../x.desktop', 'linux') === false &&
+        obj.staValidName('a\\b.desktop', 'linux') === false);
+    check('v6.1.0 sta owner: a Windows op carries a real account SID (or none = machine scope), a Linux op carries an account NAME',
+        obj.staValidSid('') === true && obj.staValidSid('S-1-5-21-688740154-2570047750-877614647-1118') === true &&
+        obj.staValidSid('alice') === false && obj.staValidSid('S-1-5-18') === false &&
+        obj.staValidUser('alice') === true && obj.staValidUser('svc_backup') === true &&
+        obj.staValidUser('Alice') === false && obj.staValidUser('../alice') === false && obj.staValidUser('') === false);
+    check('v6.1.0 sta ops: the whitelist is the reversible pair - no delete and no create (a logon task is the Scheduled tasks branch)',
+        obj.staSanitizeOp({ op: 'enable', kind: 'run', name: 'OneDrive' }, 'windows').op === 'enable' &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'folder', name: 'Firefox.lnk', sid: 'S-1-5-21-1-2-3-4' }, 'windows').kind === 'folder' &&
+        obj.staSanitizeOp({ op: 'delete', kind: 'run', name: 'OneDrive' }, 'windows') === null &&
+        obj.staSanitizeOp({ op: 'create', kind: 'run', name: 'X', command: 'C:\\x.exe' }, 'windows') === null &&
+        obj.staSanitizeOp({ op: 'run', kind: 'run', name: 'X' }, 'windows') === null);
+    check('v6.1.0 sta ops: a RunOnce entry is never mutable and the kind whitelist is per platform',
+        obj.staSanitizeOp({ op: 'disable', kind: 'runonce', name: 'msedge_cleanup' }, 'windows') === null &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'desktop', name: 'x.desktop', sid: 'alice' }, 'windows') === null &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'run', name: 'OneDrive' }, 'linux') === null &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'desktop', name: 'x.desktop', sid: 'alice' }, 'linux').scope === 'user');
+    check('v6.1.0 sta ops: a Linux entry must belong to a USER - the package-managed system directory is read-only',
+        obj.staSanitizeOp({ op: 'disable', kind: 'desktop', name: 'x.desktop' }, 'linux') === null &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'desktop', name: 'x.desktop', sid: 'alice' }, 'linux') != null);
+    check('v6.1.0 sta ops: the approval subkey comes only from the closed vocabulary and the 32-bit flag survives',
+        obj.staSanitizeOp({ op: 'disable', kind: 'run', name: 'X', appr: 'Run32', wow: true }, 'windows').appr === 'Run32' &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'run', name: 'X', appr: 'Run32', wow: true }, 'windows').wow === true &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'run', name: 'X', appr: '..\\..\\Policies' }, 'windows') === null &&
+        obj.staSanitizeOp({ op: 'disable', kind: 'run', name: 'X' }, 'windows').appr === undefined);
+    check('v6.1.0 sta ops: one unusable op refuses the WHOLE list, an empty list is refused and the list is capped',
+        obj.staSanitizeOps([{ op: 'disable', kind: 'run', name: 'A' }, { op: 'delete', kind: 'run', name: 'B' }], 'windows') === null &&
+        obj.staSanitizeOps([], 'windows') === null &&
+        obj.staSanitizeOps(new Array(obj.STA_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'enable', kind: 'run', name: 'A' }; }), 'windows') === null &&
+        (obj.staSanitizeOps([{ op: 'enable', kind: 'run', name: 'A' }], 'windows') || []).length === 1);
+
+    // (b) the generated device scripts
+    var sList = obj.staBuildWinListScript();
+    var sApply = obj.staBuildWinApplyScript(obj.staSanitizeOps([
+        { op: 'disable', kind: 'run', name: 'OneDrive', sid: 'S-1-5-21-1111-2222-3333-1118', appr: 'Run' },
+        { op: 'enable', kind: 'folder', name: 'CLCL.exe - Verknüpfung.lnk', sid: 'S-1-5-21-1111-2222-3333-1118', appr: 'StartupFolder' }
+    ], 'windows'));
+    check('v6.1.0 sta win list: READ-ONLY - nothing is written, created or removed, no hive is ever mounted, no transcript is started',
+        sList.indexOf('Set-ItemProperty') < 0 && sList.indexOf('Remove-Item') < 0 && sList.indexOf('New-Item ') < 0 &&
+        sList.indexOf('reg add') < 0 && sList.indexOf('reg delete') < 0 && sList.indexOf('reg load') < 0 &&
+        sList.indexOf('LoadKey') < 0 && sList.indexOf('reg save') < 0 && sList.indexOf('Start-Transcript') < 0 &&
+        !/Restart-Computer|shutdown/i.test(sList));
+    check('v6.1.0 sta win list: reads every startup place - both Run keys of the machine and of every LOADED hive, RunOnce and both Startup folders',
+        sList.indexOf(obj.STA_WIN_MACHINE_RUN) >= 0 && sList.indexOf(obj.STA_WIN_MACHINE_RUN32) >= 0 &&
+        sList.indexOf('WOW6432Node') >= 0 && sList.indexOf('RunOnce') >= 0 &&
+        sList.indexOf(obj.STA_WIN_ALLUSERS_FOLDER) >= 0 && sList.indexOf(obj.STA_WIN_USER_FOLDER) >= 0 &&
+        sList.indexOf('ProfileList') >= 0 && sList.indexOf('Registry::HKEY_USERS') >= 0 &&
+        sList.indexOf('Test-Path -LiteralPath $invRoot') >= 0 && sList.indexOf(String(obj.STA_MAX_USERS)) >= 0);
+    check('v6.1.0 sta win list: the state byte is DISCOVERED in Run, Run32 or StartupFolder and reported with the entry, the answer is base64',
+        sList.indexOf("@('Run32', 'Run')") >= 0 && sList.indexOf("@('Run', 'Run32')") >= 0 &&
+        sList.indexOf("@('StartupFolder')") >= 0 && sList.indexOf('appr = $invA[1]') >= 0 &&
+        sList.indexOf('wow = $wow') >= 0 && sList.indexOf(String(obj.STA_MAX_ENTRIES)) >= 0 &&
+        sList.indexOf(obj.STA_MARKER) >= 0 && /ToBase64String/.test(sList));
+    check('v6.1.0 sta win apply: writes ONLY the StartupApproved state - 12 bytes, byte 0 = 2 or 3, with a FILETIME when disabling',
+        sApply.indexOf('Set-ItemProperty') >= 0 && sApply.indexOf('New-Object byte[] 12') >= 0 &&
+        sApply.indexOf('$invB[0] = [byte]$state') >= 0 && sApply.indexOf('ToFileTime') >= 0 &&
+        sApply.indexOf(obj.STA_WIN_APPROVED) >= 0 && sApply.indexOf('Remove-Item') < 0);
+    check('v6.1.0 sta win apply: the state is written back into the SAME approval subkey the listing found it in (Run32 for a 32-bit entry)',
+        sApply.indexOf("$invSub = 'Run'") >= 0 && sApply.indexOf("$invSub = 'Run32'") >= 0 &&
+        sApply.indexOf("$invSub = 'StartupFolder'") >= 0 &&
+        sApply.indexOf("([string]$appr -eq 'Run') -or ([string]$appr -eq 'Run32')") >= 0 &&
+        sApply.indexOf(obj.STA_WIN_MACHINE_RUN32) >= 0);
+    check('v6.1.0 sta win apply: the device re-checks that the entry exists, refuses a RunOnce entry and an unloaded hive, and never reboots',
+        sApply.indexOf('no such Run entry on this device') >= 0 &&
+        sApply.indexOf('no such startup folder item on this device') >= 0 &&
+        sApply.indexOf('a RunOnce entry is removed by Windows after one run') >= 0 &&
+        sApply.indexOf('that user hive is not loaded') >= 0 &&
+        sApply.indexOf('this plugin never mounts a hive') >= 0 &&
+        !/Restart-Computer|shutdown/i.test(sApply));
+    check('v6.1.0 sta win apply: the entry names travel base64 in the op blob, the transcript starts BEFORE the work and the answer precedes Stop-Transcript',
+        sApply.indexOf('OneDrive') < 0 && sApply.indexOf('CLCL.exe') < 0 && sApply.indexOf('Verknüpfung') < 0 &&
+        sApply.indexOf('FromBase64String') >= 0 && sApply.indexOf('Start-Transcript') >= 0 &&
+        sApply.indexOf('Start-Transcript') < sApply.indexOf('foreach ($invOp in $invR.ops)') &&
+        markerBeforeStop(sApply, obj.STA_MARKER));
+
+    var sLin = obj.staBuildLinuxListScript();
+    var sLinApply = obj.staBuildLinuxApplyScript(obj.staSanitizeOps([
+        { op: 'disable', kind: 'desktop', name: 'nextcloud.desktop', sid: 'alice' }
+    ], 'linux'));
+    check('v6.1.0 sta linux list: READ-ONLY over /etc/xdg/autostart and every user\'s own directory - no redirect, no temp file, no rm/mv',
+        sLin.indexOf('/etc/xdg/autostart') >= 0 && sLin.indexOf('.config/autostart') >= 0 &&
+        sLin.indexOf('Hidden=') >= 0 && sLin.indexOf('NoDisplay=') >= 0 && sLin.indexOf('/etc/passwd') >= 0 &&
+        sLin.indexOf(' > ') < 0 && sLin.indexOf('/tmp/') < 0 && sLin.indexOf('mktemp') < 0 &&
+        sLin.indexOf('rm ') < 0 && sLin.indexOf('mv ') < 0 && sLin.indexOf('sed -i') < 0 &&
+        sLin.indexOf(obj.STA_MARKER) >= 0 && /base64/.test(sLin));
+    check('v6.1.0 sta linux apply: writes ONLY Hidden=true inside a user\'s own autostart directory, re-derives the home from the account name and re-validates the file name on the device',
+        sLinApply.indexOf('Hidden=true') >= 0 && sLinApply.indexOf('.config/autostart') >= 0 &&
+        sLinApply.indexOf('getent passwd') >= 0 && sLinApply.indexOf('inv_safe') >= 0 &&
+        sLinApply.indexOf('/etc/xdg/autostart are read-only here') >= 0 &&
+        sLinApply.indexOf('nextcloud.desktop') < 0 && sLinApply.indexOf('inv_opsb64=') >= 0 &&
+        !/reboot|shutdown -r|systemctl/.test(sLinApply));
+    check('v6.1.0 sta linux apply: the file is rewritten in place (no temp file, no mv) so a root run cannot take the user\'s file away from them',
+        sLinApply.indexOf('.invtmp') < 0 && sLinApply.indexOf('mv ') < 0 && sLinApply.indexOf('inv_write') >= 0 &&
+        sLinApply.indexOf('/tmp/') < 0 && sLinApply.indexOf('chown') < 0);
+
+    var sdir = workdir.tmpDir('invscanner-sta-ps-' + Date.now()); fs.mkdirSync(sdir, { recursive: true });
+    var sps = [sList, sApply].map(function (src, i) {
+        var f = path.join(sdir, 'sta' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (sps[0] == null) { console.log('SKIP sta scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v6.1.0 sta scripts: the PowerShell parser reports no error for the list and the apply script',
+            sps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            sps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    var ssh = path.join(sdir, 'sta.sh'); fs.writeFileSync(ssh, sLin);
+    var ssh2 = path.join(sdir, 'sta-apply.sh'); fs.writeFileSync(ssh2, sLinApply);
+    try {
+        require('child_process').execFileSync('sh', ['-n', ssh], { stdio: 'ignore' });
+        require('child_process').execFileSync('sh', ['-n', ssh2], { stdio: 'ignore' });
+        check('v6.1.0 sta scripts: both Linux scripts pass sh -n', true);
+    } catch (e) {
+        if (e && e.code === 'ENOENT') { console.log('SKIP sta scripts: sh -n (no POSIX shell on this machine)'); }
+        else { check('v6.1.0 sta scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+    }
+
+    // (c) handlers, gates, storage
+    var dpS = workdir.tmpDir('invscanner-sta-' + Date.now()); fs.mkdirSync(dpS, { recursive: true });
+    var sNodes = [
+        { _id: 'node//s1', meshid: 'mesh//grp1', rname: 'win-host', name: 'StaWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'StaLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//s3', meshid: 'mesh//grp1', rname: 'off-host', name: 'StaOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s4', meshid: 'mesh//grp1', rname: 'mac-host', name: 'StaMac', osdesc: 'Apple macOS 15.1' }
+    ];
+    var dbS = { GetAllType: function (t, cb) { cb(null, t === 'node' ? sNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, sNodes.filter(function (x) { return x._id === id; })); } };
+    var sentS = [];
+    var agentsS = { 'node//s1': { send: function (m) { sentS.push(JSON.parse(m)); } }, 'node//s2': { send: function (m) { sentS.push(JSON.parse(m)); } } };
+    var oS = factory({ parent: { db: dbS, datapath: dpS, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsS }, DispatchEvent: function () { } } });
+    // a listing shaped exactly like the answer measured on a real Windows 11: state 4 (measured ENABLED),
+    // state 3 (disabled), state -1 (no approval value), a RunOnce entry and a shortcut with an Umlaut
+    var staAnswer = {
+        entries: [
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'SecurityHealth', command: 'C:\\WINDOWS\\system32\\SecurityHealthSystray.exe', path: '', state: 4, appr: 'Run', wow: false, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'run', scope: 'user', sid: 'S-1-5-21-1111-2222-3333-1118', user: 'PC\\alice', name: 'OneDrive', command: 'C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe /background', path: '', state: 3, appr: 'Run', wow: false, enabled: false, hive: 'Registry::HKEY_USERS\\S-1-5-21-1111-2222-3333-1118' },
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'Old32Bit', command: 'C:\\SysWOW64\\x.exe', path: '', state: 2, appr: 'Run32', wow: true, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'runonce', scope: 'machine', sid: '', user: '', name: 'msedge_cleanup_{56EB18F8}', command: 'C:\\Program Files (x86)\\Microsoft\\Edge\\setup.exe', path: '', state: -1, appr: '', wow: false, enabled: true, hive: 'HKLM:\\' },
+            { kind: 'folder', scope: 'user', sid: 'S-1-5-21-1111-2222-3333-1118', user: 'PC\\alice', name: 'CLCL.exe - Verknüpfung.lnk', command: 'C:\\tools\\CLCL\\CLCL.exe', path: 'C:\\Users\\alice\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\CLCL.exe - Verknüpfung.lnk', state: 3, appr: 'StartupFolder', wow: false, enabled: false, hive: '' }
+        ],
+        users: 1, skippedUsers: 3, results: [], error: ''
+    };
+    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s4' } }, mockRes(function (mac) {
+        check('v6.1.0 sta_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s3' } }, mockRes(function (off) {
+            check('v6.1.0 sta_list: an offline device is refused - nothing is queued', !!off.error && /offline/i.test(off.error), off);
+            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s1' } }, mockRes(function (d1) {
+                check('v6.1.0 sta_list: dispatches the read-only listing on an invscanner-sta- session (Windows runcommands type 1)',
+                    d1.started === true && sentS.length === 1 && sentS[0].type === 1 &&
+                    String(sentS[0].sessionid).indexOf('invscanner-sta-') === 0 && String(sentS[0].responseid).indexOf('invscanner-sta-') === 0,
+                    sentS[0] && sentS[0].type);
+                var pay = oS.STA_MARKER + Buffer.from(JSON.stringify(staAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentS[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//s1');
+                var rec = oS.staResults['s1'] || {};
+                check('v6.1.0 sta answer: consumed, stored per node, the session released and the profile counts kept',
+                    consumed === true && (rec.entries || []).length === 5 && rec.users === 1 && rec.skippedUsers === 3 &&
+                    rec.listTime !== '' && oS.staPending['node//s1'] == null && fs.existsSync(oS.staResultsPath), rec.users);
+                check('v6.1.0 sta answer: only the measured 0x03 counts as disabled - the state-4 entry stays enabled and keeps its raw byte',
+                    rec.entries[0].state === 4 && rec.entries[0].enabled === true &&
+                    rec.entries[1].state === 3 && rec.entries[1].enabled === false &&
+                    rec.entries[3].state === -1 && rec.entries[3].enabled === true && rec.entries[3].kind === 'runonce',
+                    rec.entries[0] && rec.entries[0].state);
+                check('v6.1.0 sta answer: the approval subkey and the 32-bit flag survive the store (a mutation writes back to that same subkey)',
+                    rec.entries[0].appr === 'Run' && rec.entries[2].appr === 'Run32' && rec.entries[2].wow === true &&
+                    rec.entries[4].appr === 'StartupFolder' && rec.entries[1].wow === false, rec.entries[2] && rec.entries[2].appr);
+                check('v6.1.0 sta answer: an Umlaut entry name survives the base64 transport byte-exact',
+                    String(rec.entries[4] && rec.entries[4].name) === 'CLCL.exe - Verknüpfung.lnk', rec.entries[4] && rec.entries[4].name);
+                check('v6.1.0 sta answer: an unknown approval subkey from a device is dropped instead of stored',
+                    (function () {
+                        var shaped = oS.staShape({ entries: [{ kind: 'run', name: 'X', appr: '..\\..\\Policies', state: 2 }], users: 0, skippedUsers: 0, results: [] }, { platform: 'windows' });
+                        return shaped.entries[0].appr === '';
+                    })());
+                check('v6.1.0 sta answer: the state file is persisted and reloadable',
+                    (function () {
+                        oS.staSaveResults();
+                        var o2 = factory({ parent: { db: dbS, datapath: dpS, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.staLoadResults();
+                        return !!(o2.staResults['s1'] && (o2.staResults['s1'].entries || []).length === 5 && o2.staResults['s1'].users === 1);
+                    })());
+                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_status' } }, mockRes(function (st) {
+                    var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//s1'; })[0] || {};
+                    check('v6.1.0 sta_status: only Windows/Linux devices, with entry, disabled, RunOnce and profile counts',
+                        (st.devices || []).length === 3 && !!w1.last && w1.last.entries === 5 && w1.last.disabled === 2 &&
+                        w1.last.runonce === 1 && w1.last.users === 1 && w1.last.skippedUsers === 3 && w1.platform === 'windows',
+                        w1.last);
+                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_get', nodeId: 'node//s1' } }, mockRes(function (g) {
+                        check('v6.1.0 sta_get: answers the STORED listing without touching the device',
+                            !!(g.data && (g.data.entries || []).length === 5) && g.pending === null && sentS.length === 1, sentS.length);
+                        var sentBase = sentS.length;
+                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'delete', kind: 'run', name: 'OneDrive', sid: 'S-1-5-21-1111-2222-3333-1118' }]) } }, mockRes(function (dl) {
+                            check('v6.1.0 sta_apply: an op outside the whitelist is refused and nothing is sent (there is no delete here)',
+                                !!dl.error && /unusable/i.test(dl.error) && sentS.length === sentBase, dl);
+                            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'disable', kind: 'run', name: 'NeverListed' }]) } }, mockRes(function (un) {
+                                check('v6.1.0 sta_apply: an entry the stored listing does not contain is refused - no StartupApproved value is invented',
+                                    !!un.error && /not in the stored listing/.test(un.error) && sentS.length === sentBase, un);
+                                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'disable', kind: 'runonce', name: 'msedge_cleanup_{56EB18F8}' }]) } }, mockRes(function (ro) {
+                                    check('v6.1.0 sta_apply: a RunOnce entry is refused server-side too',
+                                        !!ro.error && /unusable/i.test(ro.error) && sentS.length === sentBase, ro);
+                                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'disable', kind: 'run', name: 'Old32Bit', wow: false }]) } }, mockRes(function (bw) {
+                                        check('v6.1.0 sta_apply: claiming the wrong bitness for a listed entry is refused (it would write to the wrong Run key)',
+                                            !!bw.error && /not in the stored listing/.test(bw.error) && sentS.length === sentBase, bw);
+                                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'disable', kind: 'run', name: 'OneDrive', sid: 'S-1-5-21-1111-2222-3333-1118', appr: 'Run' }]) } }, mockRes(function (dis) {
+                                            check('v6.1.0 sta_apply: enable/disable need no typed name and are dispatched with the op blob base64-embedded',
+                                                dis.started === true && dis.ops === 1 && sentS.length === sentBase + 1 &&
+                                                sentS[sentS.length - 1].type === 1 &&
+                                                String(sentS[sentS.length - 1].cmds).indexOf('OneDrive') < 0, dis);
+                                            var sidA = (sentS[sentS.length - 1] || {}).sessionid;
+                                            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'enable', kind: 'run', name: 'OneDrive', sid: 'S-1-5-21-1111-2222-3333-1118' }]) } }, mockRes(function (busy) {
+                                                check('v6.1.0 sta exclusion: a second run on the SAME device is refused while one is in flight (one runcommands session per agent)',
+                                                    !!busy.error && /Another task is running/.test(busy.error) && sentS.length === sentBase + 1, busy);
+                                            oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sidA, result: oS.STA_MARKER + Buffer.from(JSON.stringify({ entries: [], users: 0, skippedUsers: 0, results: [{ op: 'disable', target: 'OneDrive', ok: true, error: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//s1');
+                                            var rec2 = oS.staResults['s1'] || {};
+                                            check('v6.1.0 sta answer: an APPLY run keeps the last listing, so nobody is told to read the device again',
+                                                (rec2.entries || []).length === 5 && (rec2.results || []).length === 1 &&
+                                                rec2.results[0].ok === true && rec2.users === 1 && rec2.skippedUsers === 3,
+                                                [(rec2.entries || []).length, (rec2.results || []).length]);
+                                            sentS.length = 0;
+                                                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s2' } }, mockRes(function (l2) {
+                                                    check('v6.1.0 sta_list: a Linux device is dispatched on runcommands type 3 with the XDG autostart listing',
+                                                        l2.started === true && sentS.length === 1 && sentS[0].type === 3 &&
+                                                        String(sentS[0].cmds).indexOf('base64') >= 0, sentS[0] && sentS[0].type);
+                                                    var linAnswer = {
+                                                        entries: [
+                                                            { kind: 'desktop', scope: 'system', sid: '', user: '', name: 'org.gnome.SettingsDaemon.desktop', title: 'GNOME Settings Daemon', command: '/usr/libexec/gsd', path: '/etc/xdg/autostart/org.gnome.SettingsDaemon.desktop', tryExec: '', noDisplay: '', enabled: true, editable: false },
+                                                            { kind: 'desktop', scope: 'user', sid: 'alice', user: 'alice', name: 'nextcloud.desktop', title: 'Nextcloud', command: '/usr/bin/nextcloud --background', path: '/home/alice/.config/autostart/nextcloud.desktop', tryExec: '/usr/bin/nextcloud', noDisplay: '', enabled: false, editable: true }
+                                                        ],
+                                                        users: 2, skippedUsers: 0, results: [], error: ''
+                                                    };
+                                                    oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentS[0] || {}).sessionid, result: oS.STA_MARKER + Buffer.from(JSON.stringify(linAnswer), 'utf8').toString('base64') }, '', 'node//s2');
+                                                    var recL = oS.staResults['s2'] || {};
+                                                    check('v6.1.0 sta answer: a Linux listing keeps the editable flag, so a package-managed entry stays read-only',
+                                                        (recL.entries || []).length === 2 && recL.entries[0].editable === false &&
+                                                        recL.entries[1].editable === true && recL.entries[1].enabled === false &&
+                                                        recL.platform === 'linux', recL.platform);
+                                                    sentS.length = 0;
+                                                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s2', ops: JSON.stringify([{ op: 'disable', kind: 'desktop', name: 'org.gnome.SettingsDaemon.desktop' }]) } }, mockRes(function (sys) {
+                                                        check('v6.1.0 sta_apply: a Linux entry without an owning user is refused (the system directory is read-only)',
+                                                            !!sys.error && /unusable/i.test(sys.error) && sentS.length === 0, sys);
+                                                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s2', ops: JSON.stringify([{ op: 'enable', kind: 'desktop', name: 'nextcloud.desktop', sid: 'alice' }]) } }, mockRes(function (len) {
+                                                            check('v6.1.0 sta_apply: a Linux enable is dispatched on type 3 with the op list base64-embedded',
+                                                                len.started === true && sentS.length === 1 && sentS[0].type === 3 &&
+                                                                String(sentS[0].cmds).indexOf('nextcloud.desktop') < 0, sentS.length);
+                                                            oS.staTimeout(oS.staPending['node//s2']);
+                                                            check('v6.1.0 sta timeout: a run that never answers is closed as timeout and the session is released',
+                                                                ((oS.staResults['s2'] || {}).error === 'timeout') && oS.staPending['node//s2'] == null,
+                                                                (oS.staResults['s2'] || {}).error);
+                                                            var logTxt = '';
+                                                            try { logTxt = fs.readFileSync(oS.staLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                            check('v6.1.0 sta log: names the operation, the entry and the actor, but never a command line and never the entries of a listing',
+                                                                logTxt.indexOf('apply dispatched by admin: disable OneDrive') >= 0 &&
+                                                                logTxt.indexOf('list dispatched by admin') >= 0 &&
+                                                                logTxt.indexOf('5 startup entr(y/ies) over 1 user(s)') >= 0 &&
+                                                                logTxt.indexOf('OneDrive.exe') < 0 && logTxt.indexOf('/background') < 0 &&
+                                                                logTxt.indexOf('SecurityHealth') < 0 && logTxt.indexOf('CLCL') < 0,
+                                                                logTxt.substring(0, 200));
+                                                            oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s1' } }, mockRes(function (p1) {
+                                                                oS.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//s1' } }, mockRes(function (p2) {
+                                                                    check('v6.1.0 sta exclusion: while a startup run is in flight, the task engine refuses the same device',
+                                                                        p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                    oS.staTimeout(oS.staPending['node//s1']);
+                                                                    oS.netPending['node//s1'] = { nodeid: 'node//s1', since: Date.now() };
+                                                                    oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s1' } }, mockRes(function (p3) {
+                                                                        check('v6.1.0 sta exclusion: and the other way round - a device with a network run refuses a startup run',
+                                                                            !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                        delete oS.netPending['node//s1'];
+                                                                        var srcAll = pluginSrc();
+                                                                        check('v6.1.0 sta exclusion: every other engine checks staPending (one runcommands session per agent)',
+                                                                            (srcAll.match(/staPending/g) || []).length >= 14 &&
+                                                                            srcAll.indexOf('obj.staPending[nodeid] != null) continue;') >= 0 &&
+                                                                            srcAll.indexOf('obj.staPending && obj.staPending[job.nodeid] != null') >= 0,
+                                                                            (srcAll.match(/staPending/g) || []).length);
+                                                                        check('v6.1.0 sta policy: nothing runs automatically - no sweep, no schedule, no pump and no fleet mutation',
+                                                                            srcAll.indexOf('staSweepOnce') < 0 && srcAll.indexOf('scheduleStartup') < 0 &&
+                                                                            srcAll.indexOf('staPump') < 0 && srcAll.indexOf('staStartBatch') < 0 &&
+                                                                            srcAll.indexOf('obj.staTargetNodes') < 0);
+                                                                        oS.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'startup' } }, mockRes(function (lg) {
+                                                                            check('v6.1.0 get_log: type startup tails startup-programs.log and names the file',
+                                                                                !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('startup-programs.log') >= 0, lg && lg.file);
+                                                                            next();
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
+
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

@@ -39,6 +39,9 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
 * **Network settings** - read and change interfaces, addresses, DNS servers, routes and stored WLAN profiles.
 * **Scheduled tasks and cron jobs** - list, create, change, enable, disable, run and delete what a device does on
   its own schedule.
+* **Startup programs** - see what starts on its own (the Run keys, the Startup folders, the Linux autostart
+  entries) and switch one entry off or on again - the OneDrive case. Written the same way Windows' own Task
+  Manager writes it, so it is reversible and both views agree; nothing is ever deleted.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
@@ -54,8 +57,8 @@ labour:
 
 | Where | What it is for |
 |---|---|
-| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
-| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
+| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
+| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
 | **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
@@ -72,7 +75,7 @@ Two promises that shape the whole panel:
   one device at a time, and always ask you to type the device name. Everything else only *reports* a pending restart.
 * **Nothing runs by itself** unless you switch it on: the winget updater needs its master switch *and* a device
   group, the license collection and the logs collection are off by default, and deployment, account changes, network
-  changes, task changes and the PC reset have no automation at all.
+  changes, task changes, startup changes and the PC reset have no automation at all.
 
 ### Good to know
 
@@ -201,7 +204,11 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
   reconstructed. Local-user passwords and WLAN passphrases are typed twice, compared on the server, sent base64 in a
   one-shot script and then forgotten: never stored, never logged, never shown again.
 * **Scheduled commands are not logged.** The task log names the operation, the task, who started it and whether the
-  device name was confirmed - never the command line, because a command can carry a token.
+  device name was confirmed - never the command line, because a command can carry a token. The startup log follows
+  the same rule: operation, entry name, actor and counts, never a command line.
+* **Startup entries are never deleted and no user hive is ever mounted.** The only change offered is the reversible
+  enable/disable pair that Windows' own Task Manager uses, an entry that was not in the last listing is refused, and
+  the startup entries of a user who is not logged on are reported as *not read* instead of being loaded from disk.
 * **Dangerous changes are gated twice**: the server asks for the device name (and, for network changes that can cut
   the connection, an explicit risk acknowledgement), and the device re-checks the dangerous case itself - it will not
   disable its last administrator, not touch an operating-system task, and not change the interface that carries its

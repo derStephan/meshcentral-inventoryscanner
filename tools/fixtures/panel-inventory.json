@@ -74,6 +74,7 @@
   "dlPane",
   "dlRefreshBtn",
   "dlRunInfo",
+  "dlStaTotal",
   "dlTree",
   "dlTskTotal",
   "dlUsersTotal",
@@ -453,6 +454,10 @@
    "len": 230
   },
   {
+   "head": "' + (d.staUsers ? (d.staUsers + ' profile(s)') : 'machine scope') + (d.staRunonc",
+   "len": 201
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -651,6 +656,26 @@
   {
    "head": "Listed for completeness - a timer is a unit file, so this plugin neither creates",
    "len": 97
+  },
+  {
+   "head": "never read - nothing about this device\\'s startup programs is stored yet.",
+   "len": 73
+  },
+  {
+   "head": "this device reported no startup entry - neither a Run key value nor a Startup fo",
+   "len": 152
+  },
+  {
+   "head": "only if present: ' + esc(e.tryExec) + '",
+   "len": 39
+  },
+  {
+   "head": "a ' + esc(sta.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sta",
+   "len": 142
+  },
+  {
+   "head": "Disabling writes the same state Windows\\' own Task Manager writes (the StartupAp",
+   "len": 511
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

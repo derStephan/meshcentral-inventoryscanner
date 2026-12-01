@@ -290,6 +290,37 @@ Please report security vulnerabilities by opening an issue.
   *Cron jobs*, *systemd timers*) and the read-only listing can be batched under Devices > Bulk operations. The
   restructure moved buttons, not gates: every confirmation, every refusal and every script is unchanged.
 
+  **Startup programs (v6.1.0, issue #15)** changes what a machine does at every boot or logon, so the design goal
+  was that nothing irreversible can happen and that the plugin cannot disagree with Windows. Five rules.
+  (a) *Only the reversible pair:* enable and disable. There is deliberately NO delete (a vendor's startup entry
+  this plugin removed could not be restored) and NO create (a program that should start at logon is a scheduled
+  task with an at-logon trigger, which the Scheduled tasks branch does). Because nothing is destroyed, no typed
+  device name is asked for - a plain confirmation is enough, and one click reverses it.
+  (b) *The change is written the way the operating system writes it:* on Windows the 12-byte `StartupApproved`
+  value (byte 0 = 2 enabled / 3 disabled, plus the FILETIME of the change), on Linux `Hidden=true` in the
+  `.desktop` file. Both are the mechanisms Windows' Task Manager and the desktop environment use, so the two views
+  agree instead of fighting, and a disable never touches the entry itself.
+  (c) *Nothing is written to a place a previous read did not report:* an operation must name an entry of the stored
+  listing - compared by name, kind, owner AND bitness - and the device re-checks that the Run value or the shortcut
+  file really exists. A forged or stale request therefore cannot invent a `StartupApproved` value for an entry that
+  was never there. The state is written back into exactly the approval subkey the listing found it in (`Run`,
+  `Run32` for a 32-bit entry, `StartupFolder`), because guessing that location would silently write somewhere
+  Windows ignores. Only the measured byte `0x03` counts as disabled; any other byte (`0x02` and `0x04` were both
+  measured enabled) is reported as enabled together with its raw value, so the panel never claims a state it
+  cannot prove.
+  (d) *No hive is ever mounted:* per-user entries are read from `Registry::HKEY_USERS\<SID>` for already-loaded
+  hives only, and a profile that is not loaded is counted and reported as *not read* - never loaded from disk,
+  which would be a system change. An operation that names an unloaded hive is refused with that reason.
+  (e) *On Linux only a user's own `~/.config/autostart` is writable:* the package-managed `/etc/xdg/autostart`
+  files are listed read-only (a distribution update would silently undo the change), the home directory is
+  re-derived from the account name ON the device via `getent passwd` (no path ever comes from the browser), the
+  file name passes a blacklist gate again on the device, and the file is rewritten through a redirect rather than
+  a temporary file plus `mv` - the agent runs as root, and a `mv` would have left the user's own file owned by
+  root. Entry names and commands are user text (they carry spaces and Umlaute), so they travel base64 inside the
+  operation blob and are never used as script text. The plugin log records the operation, the entry name, the
+  actor and counts - never a command line, and a listing logs counts only. No switch, no interval, no sweep: the
+  read-only listing can be batched, changing is always one device.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
@@ -299,6 +330,12 @@ Please report security vulnerabilities by opening an issue.
   name becomes a file in `/etc/cron.d`), commands and arguments (control characters stripped, 300/500 characters),
   run-as account, working directory, a closed trigger vocabulary with validated times and weekday numbers, and
   five-field cron schedules validated column by column; at most 20 operations per run.
+- Startup programs: entry names (user text without path separators; a Linux name must be a `.desktop` file name and
+  is re-validated on the device by a blacklist, not an ASCII whitelist, so a localized name works), the owner
+  (a Windows account SID `S-1-5-21-...` or empty for the machine scope; a Linux account name in the `useradd`
+  charset), the operation whitelist (enable/disable), the per-platform entry kind, and the approval subkey from a
+  closed vocabulary (`Run`/`Run32`/`StartupFolder`); at most 20 operations per run, and one unusable operation
+  refuses the whole list.
 - Network settings: interface names, IPv4/IPv6 addresses, prefix lengths, route targets and next hops, SSIDs,
   profile names and WLAN passphrases are validated before anything reaches a device; at most 20 operations per
   run, one profile addition per run, at most 4 DNS servers per interface.
@@ -320,6 +357,7 @@ Please report security vulnerabilities by opening an issue.
 | Asset-management connector | **off**, automatic push interval 0 (= off) |
 | OS updates / upgrades, PC reset, restart, Windows Update repair | manual only, no automation exists |
 | Local accounts, profiles, network settings, scheduled tasks | manual only, per device, no automation exists |
+| Startup programs | manual only, per device, no automation exists; enable/disable only - no delete, no create |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like
