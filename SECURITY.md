@@ -401,6 +401,47 @@ Please report security vulnerabilities by opening an issue.
   share name can be a person's home folder. No schedule, no sweep: reading can be batched, changing is always one
   device.
 
+  **Group policies (v6.4.0, issue #20)** is the first engine that writes to the registry of a device, so its
+  containment is stated as ten rules, each measured on a real Windows 11 26H2 domain member. (a) *Only two roots
+  are writable:* `SOFTWARE\Policies` and `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies`, in HKLM or HKCU.
+  That is not a guess - parsing all 224 ADMX files of the machine (3560 policy definitions, 351 ms) showed 3514 of
+  them live under those two, and the other 46 live under `System\CurrentControlSet\...` (services, EventLog,
+  graphics drivers), `Windows NT\CurrentVersion\Windows`, `wcmsvc`, Internet Explorer and OneDrive. Those are
+  refused **with the reason**, server-side and again inside the device script, because a policy engine must not
+  become a way to write service or driver configuration. (b) *Only a VALUE is ever written or removed.* A key is
+  created when a policy needs one that does not exist yet, and never deleted; no script of this engine contains
+  `Remove-Item -Recurse`, `reg delete`, `reg load`, `LoadKey`, `Set-Acl` or `icacls` outside the three lines that
+  protect the plugin's own transcript folder (asserted). (c) *Undo information is part of the answer:* every `set`
+  and `remove` reports the previous registry kind and value, so a change can be reverted from the result alone.
+  (d) *Consent:* setting or removing a value needs the device name typed and re-checked server-side;
+  `gpupdate /force` writes no value of its own and asks for a plain confirmation. The bulk write needs an explicit
+  acknowledgement that names the number of devices, and pushes ONE definition to every selected online device -
+  never a list, so one wrong line cannot reach a whole fleet at once. (e) *No injection surface:* hive, path, value
+  name, kind and value travel base64 inside the operation blob and are handed to `New-ItemProperty` /
+  `Remove-ItemProperty` as single parameters; `gpresult` is called with separate argv elements and never with
+  `/S`, `/U` or `/P`, so it can only ever read the local device. The search text is a `-match` operand, validated
+  to carry no quoting character. (f) *Slow runs are their own kind.* Measured: the registry listing 1.4 s, the ADMX
+  search 3.1 s, `gpresult /x` 45 s warm and 67-84 s cold, `gpupdate /force` 75 s. Only the first two are cheap
+  enough to be a column; the two slow ones are buttons with their own ten-minute watchdog and are never part of a
+  listing, a poll or a sweep. (g) *`gpresult` has a path-length limit that fails silently:* a 127-character report
+  path works and a 128-character one exits 1 in ~25 ms **without any message** (measured by binary search). The
+  report file name is therefore short, and a folder so deep that the limit would be hit is reported with the
+  reason instead of leaving an admin with an empty answer. The report is written only into the ACL-protected
+  agent folder - without one the run does not start - and is deleted after parsing. (h) *Rights are measured, not
+  assumed:* `IsInRole(Administrator)` (110 ms) is answered as `admin`/`runAs`, the gate sits AT the write
+  (`$invMustWrite`), and a run without rights still receives every structural refusal. `SecurityOperator` is never
+  queried - it THROWS on a machine without that right. (i) *Suggestions are the device's own definitions, not a
+  curated list:* the ADMX/ADML files of that machine supply the key, the value names, the allowed enum values with
+  their localized labels and the boolean enabled/disabled values; when a boolean definition states no values of its
+  own, 1/0 is reported as the documented *convention* and flagged as such. Language folders are discovered, never
+  assumed - the audit machine has `de-DE` and **no** `en-US`. (j) *What cannot be read is reported as unreadable:*
+  the `Microsoft-Windows-GroupPolicy/Operational` log answers "an unauthorized operation was attempted" for a
+  standard account, and that text is passed through instead of being rendered as "policy was never applied". The
+  same honesty applies to the domain-overwrite limit, which is stated in the pane, in the result note and in the
+  bulk confirmation: on a domain member a local value is overwritten at the next refresh. The log records the run
+  kind, the value NAME, the actor and counts - never a value, a path or a search text, because a policy value can
+  be a server address, a path or an account name. No switch, no interval, no sweep: nothing runs automatically.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
@@ -421,6 +462,12 @@ Please report security vulnerabilities by opening an issue.
   validated by a BLACKLIST of control and quoting characters, so a localized name works), NFS client
   specifications (host, wildcard, address, CIDR or `[net/mask]`) and the closed vocabularies for right
   (full/change/read), caching mode and folder enumeration; at most 20 operations and 20 permission entries per run.
+- Group policies: hive (HKLM or HKCU), registry paths (4-400 characters, must start with `SOFTWARE\Policies\` or
+  `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\`, no `..`, no wildcard and no quoting or shell character -
+  re-checked on the device), value names (blacklist of control and quoting characters, ≤ 200), a closed kind
+  vocabulary (`dword`, `string`, `expandstring`, `multistring`) with a value that must fit it (DWORD 0-4294967295
+  decimal or 0x hex, text ≤ 1000, list ≤ 20 entries of ≤ 500), a search text ≤ 120 without quoting characters,
+  and at most 20 operations per run. Only `set` and `remove` exist - there is no operation that deletes a key.
 - Startup programs: entry names (user text without path separators; a Linux name must be a `.desktop` file name and
   is re-validated on the device by a blacklist, not an ASCII whitelist, so a localized name works), the owner
   (a Windows account SID `S-1-5-21-...` or empty for the machine scope; a Linux account name in the `useradd`
@@ -451,6 +498,7 @@ Please report security vulnerabilities by opening an issue.
 | Startup programs | manual only, per device, no automation exists; enable/disable only - no delete, no create |
 | Services | manual only, per device, no automation exists; no delete, and the agent's own service is never changed |
 | Shared folders | manual only, per device, no automation exists; share permissions writable, folder (NTFS) permissions, built-in administrative shares, clustered shares and Samba's `smb.conf` read-only |
+| Group policies | manual only, no automation exists; per device AND in bulk (one definition to many devices, explicit acknowledgement). Only values under the two policy roots are written, never a key; `gpresult` and `gpupdate` are hand-started because they are slow |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like

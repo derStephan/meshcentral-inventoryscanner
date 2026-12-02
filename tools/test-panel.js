@@ -49,6 +49,7 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
+    'gpLocalPane', 'gpGpoPane', 'gpHitsHtml', 'gpKindText',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
@@ -161,6 +162,8 @@ const WIN = {
     staEntries: 5, staDisabled: 2, staRunonce: 1, staUsers: 1, staSkipped: 3, staTime: '2026-11-03T10:00:00Z',
     svcTotal: 303, svcRunning: 127, svcStoppedAuto: 4, svcDisabled: 13, svcFailed: 0, svcTime: '2026-11-03T10:10:00Z',
     shTotal: 5, shOpen: 1, shWide: 0, shBroken: 0, shMaps: 1, shAdmin: false, shRunAs: 'SOCRAMETRICS\\herrmann', shTime: '2026-11-03T10:20:00Z',
+    gpValues: 214, gpTotal: 214, gpMachine: 214, gpResolved: 57, gpUnknown: 157, gpLocalPol: false,
+    gpDomain: 'socrametrics.erfurt', gpAdmin: false, gpRunAs: 'SOCRAMETRICS\\herrmann', gpGpos: 0, gpUpdateExit: '', gpTime: '2026-11-03T10:30:00Z',
     appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
     netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
 };
@@ -169,7 +172,8 @@ const LIN = Object.assign({}, WIN, {
     tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1,
     staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0,
     svcTotal: 2, svcRunning: 1, svcStoppedAuto: 0, svcDisabled: 0, svcFailed: 1,
-    shTotal: 3, shOpen: 2, shWide: 0, shBroken: 1, shMaps: 0, shAdmin: true
+    shTotal: 3, shOpen: 2, shWide: 0, shBroken: 1, shMaps: 0, shAdmin: true,
+    gpValues: null, gpDomain: null, gpAdmin: null
 });
 const details = {
     device: WIN,
@@ -936,6 +940,226 @@ const shLin = {
     pending: null
 };
 
+// the policy state of one Windows device, EXACTLY as the generated listing and the ADMX search answered on
+// the audit machine: 214 values of which 57 are declared by a definition of that device, a domain member
+// whose event log a standard account may not query, an agent without administrator rights, and the two
+// refusals a write attempt really produced.
+const gpWin = {
+    data: {
+        "time": "2026-11-03T10:30:00Z",
+        "listTime": "2026-11-03T10:30:00Z",
+        "platform": "windows",
+        "kind": "list",
+        "total": 214,
+        "machine": 214,
+        "user": 0,
+        "admxFiles": 224,
+        "admxPolicies": 3562,
+        "admxError": "",
+        "admin": false,
+        "runAs": "SOCRAMETRICS\\herrmann",
+        "domain": {
+            "joined": true,
+            "name": "socrametrics.erfurt",
+            "workgroup": ""
+        },
+        "localPol": {
+            "machine": {
+                "exists": false,
+                "size": 0,
+                "time": ""
+            },
+            "user": {
+                "exists": false,
+                "size": 0,
+                "time": ""
+            },
+            "gptini": ""
+        },
+        "lastApply": [],
+        "eventLog": {
+            "enabled": false,
+            "records": 0
+        },
+        "eventError": "the GroupPolicy event log could not be queried: an unauthorized operation was attempted",
+        "values": [
+            {
+                "hive": "hklm",
+                "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat",
+                "name": "DisableInventory",
+                "kind": "DWord",
+                "value": "1",
+                "policy": "AppCompatTurnOffProgramInventory",
+                "admx": "AppCompat.admx",
+                "pclass": "Machine"
+            },
+            {
+                "hive": "hklm",
+                "path": "SOFTWARE\\Policies\\Microsoft\\Dsh",
+                "name": "AllowNewsAndInterests",
+                "kind": "DWord",
+                "value": "0",
+                "policy": "AllowNewsAndInterests",
+                "admx": "NewsAndInterests.admx",
+                "pclass": "Machine"
+            },
+            {
+                "hive": "hklm",
+                "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\SomethingOdd",
+                "name": "MysteryValue",
+                "kind": "String",
+                "value": "C:\\tools\\odd.exe",
+                "policy": "",
+                "admx": "",
+                "pclass": ""
+            },
+            {
+                "hive": "hklm",
+                "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\VeryLong",
+                "name": "LongText",
+                "kind": "MultiString",
+                "value": "one | two | three",
+                "policy": "",
+                "admx": "",
+                "pclass": ""
+            }
+        ],
+        "admxQuery": "onedrive",
+        "admxLang": "de-DE",
+        "admxMatched": 7,
+        "admxTime": "2026-11-03T10:31:00Z",
+        "admxHits": [
+            {
+                "name": "PreventOnedriveFileSync",
+                "display": "Verwendung von OneDrive für die Dateispeicherung verhindern",
+                "admx": "SkyDrive.admx",
+                "pclass": "Machine",
+                "key": "Software\\Policies\\Microsoft\\Windows\\OneDrive",
+                "valueNames": [
+                    "DisableFileSyncNGSC"
+                ],
+                "listOn": "",
+                "listOff": "",
+                "options": [
+                    {
+                        "id": "OneDriveSetting",
+                        "kind": "boolean",
+                        "valueName": "DisableFileSyncNGSC",
+                        "implied": true,
+                        "values": [
+                            {
+                                "label": "enabled",
+                                "value": "1"
+                            },
+                            {
+                                "label": "disabled",
+                                "value": "0"
+                            }
+                        ]
+                    }
+                ]
+            },
+            {
+                "name": "PreventOneDriveFileSyncOnMeteredNetwork",
+                "display": "Synchronisierung über getaktete Verbindungen verhindern",
+                "admx": "SkyDrive.admx",
+                "pclass": "Machine",
+                "key": "Software\\Policies\\Microsoft\\Windows\\OneDrive",
+                "valueNames": [
+                    "DisableMeteredNetworkFileSync"
+                ],
+                "listOn": "",
+                "listOff": "",
+                "options": [
+                    {
+                        "id": "Metered",
+                        "kind": "enum",
+                        "valueName": "DisableMeteredNetworkFileSync",
+                        "implied": false,
+                        "values": [
+                            {
+                                "label": "alle getakteten Verbindungen blockieren",
+                                "value": "0"
+                            },
+                            {
+                                "label": "nur beim Roaming blockieren",
+                                "value": "1"
+                            }
+                        ]
+                    }
+                ]
+            }
+        ],
+        "gpos": [
+            {
+                "name": "Richtlinien der lokalen Gruppe",
+                "path": "LocalGPO",
+                "enabled": "true",
+                "isValid": "true",
+                "filterAllowed": "true",
+                "accessDenied": "false",
+                "somPath": "Local",
+                "appliedOrder": "0",
+                "linkEnabled": "true",
+                "noOverride": "false"
+            },
+            {
+                "name": "{31B2F340-016D-11D2-945F-00C04FB984F9}",
+                "path": "{31B2F340-016D-11D2-945F-00C04FB984F9}socrametrics.erfurt",
+                "enabled": "",
+                "isValid": "false",
+                "filterAllowed": "false",
+                "accessDenied": "false",
+                "somPath": "socrametrics.erfurt",
+                "appliedOrder": "0",
+                "linkEnabled": "true",
+                "noOverride": "false"
+            }
+        ],
+        "cses": [
+            {
+                "id": "{00000000-0000-0000-0000-000000000000}",
+                "name": "",
+                "begin": "2026-12-02T11:30:14",
+                "end": "2026-12-02T11:30:35",
+                "error": "0"
+            }
+        ],
+        "gpoReadTime": "2026-12-02T11:49:25Z",
+        "gpoScope": "computer",
+        "gpoSlowLink": false,
+        "gpoDomain": "socrametrics.erfurt",
+        "gpoExit": 0,
+        "gpoMs": 45219,
+        "gpoOutput": "",
+        "gpoError": "",
+        "gpoTime": "2026-12-02T11:49:25Z",
+        "updateExit": 0,
+        "updateOutput": "Die Aktualisierung der Computerrichtlinie wurde erfolgreich abgeschlossen.",
+        "updateMs": 75364,
+        "rebootPending": false,
+        "updateTime": "2026-11-03T10:35:00Z",
+        "results": [
+            {
+                "op": "set",
+                "target": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive :: DisableFileSyncNGSC",
+                "ok": false,
+                "error": "this agent runs as SOCRAMETRICS\\herrmann without administrator rights - Windows refuses a write to a policy key, so nothing was changed",
+                "note": ""
+            },
+            {
+                "op": "remove",
+                "target": "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Nope :: X",
+                "ok": false,
+                "error": "this value is not there - read the policies again",
+                "note": ""
+            }
+        ],
+        "error": ""
+    },
+    pending: null
+};
+
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -943,12 +1167,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 23 branches in 9 groups', keys.length === 23 && tree.length === 9, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 25 branches in 10 groups', keys.length === 25 && tree.length === 10, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -967,7 +1191,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 
 // ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
 inv.dlApp.modalId = WIN.id;
-inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
 inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
 const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
 try {
@@ -1013,13 +1237,13 @@ try {
     check('the branch says how many profiles could not be read (a hive is never mounted)',
         staHtml.indexOf('3 profile(s) not read') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
     inv.dlSelectBranch('startup');
     check('on Linux a package-managed autostart entry is read-only while the user\u0027s own is changeable',
         paneEl.innerHTML.indexOf('read-only (package)') >= 0 && paneEl.innerHTML.indexOf('data-dlact="staenable"') >= 0
         && paneEl.innerHTML.indexOf('data-sid="alice"') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
     // ---- the services branches (v6.2.0, issue #16) ----
     inv.dlSelectBranch('svcwin');
     const svcHtml = paneEl.innerHTML;
@@ -1044,7 +1268,7 @@ try {
     check('the create/change form names the LocalSystem rule and the missing logon-account option honestly',
         svcHtml.indexOf('LocalSystem') >= 0 && svcHtml.indexOf('never handles one') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
     inv.dlSelectBranch('svcsysd');
     const sysdHtml = paneEl.innerHTML;
     check('the systemd branch shows a failed unit in red and marks a package unit file read-only',
@@ -1055,7 +1279,7 @@ try {
     check('a Linux unit with no file on disk is reported as such instead of showing an empty cell',
         inv.svcSysdPane(LIN, { data: { services: [{ name: 'generated.service', state: 'active', sub: 'running', startMode: 'static', path: '', editable: false, isOwn: false }], results: [] } }).indexOf('no file') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
     check('svcMayChange refuses the agent service and an unreadable configuration, but allows starting the latter',
         inv.svcMayChange({ isOwn: true }, 'stop') === false && inv.svcMayChange({ isOwn: true }, 'start') === false &&
         inv.svcMayChange({ unknownConfig: true }, 'stop') === false && inv.svcMayChange({ unknownConfig: true }, 'start') === true &&
@@ -1065,7 +1289,7 @@ try {
         !/although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Manual', exitCode: 0 }, 'windows')));
     // ---------- the shared folders of one device (v6.3.0, issue #17) ----------
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
     inv.dlSelectBranch("shwin");
     check("the Windows share branch lists every share the listing reported",
         !!paneEl && ["C$", "ADMIN$", "IPC$", "Users"].every(function (x) { return paneEl.innerHTML.indexOf(x) >= 0; }), paneEl && paneEl.innerHTML.substring(0, 60));
@@ -1096,7 +1320,7 @@ try {
         inv.shMayChange({ provider: "samba", editable: false }) === false && inv.shMayChange({ editable: true, special: false }) === true &&
         inv.shMayChange({ editable: false }) === false && inv.shMayChange(null) === false);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
     inv.dlSelectBranch("shnix");
     check("the Linux branch lists both facilities and names smb.conf as the reason Samba is read-only",
         !!paneEl && paneEl.innerHTML.indexOf("team") >= 0 && paneEl.innerHTML.indexOf("/etc/exports.d") >= 0 && /smb\.conf/.test(paneEl.innerHTML), paneEl && paneEl.innerHTML.substring(0, 60));
@@ -1108,10 +1332,73 @@ try {
         paneEl.innerHTML.indexOf("folder missing") >= 0 && paneEl.innerHTML.indexOf("10.0.0.0/24") >= 0);
     check("the guest line of a Samba section is shown as needing no sign-in at all",
         paneEl.innerHTML.indexOf("guest (no sign-in)") >= 0);
+    // ---------- the group policies of one device (v6.4.0, issue #20) ----------
+    inv.dlApp.modalId = WIN.id;
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+    inv.dlSelectBranch('gplocal');
+    check('the policy branch lists every value the listing reported, with its hive, path and registry kind',
+        !!paneEl && ['DisableInventory', 'AllowNewsAndInterests', 'MysteryValue', 'LongText'].every(function (x) { return paneEl.innerHTML.indexOf(x) >= 0; })
+        && paneEl.innerHTML.indexOf('SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat') >= 0
+        && paneEl.innerHTML.indexOf('number') >= 0 && paneEl.innerHTML.indexOf('text list') >= 0,
+        paneEl && paneEl.innerHTML.substring(0, 60));
+    check('a value is joined to the policy definition of THIS device that declares it, and one nobody declares is said to be undefined',
+        paneEl.innerHTML.indexOf('AppCompatTurnOffProgramInventory') >= 0 && paneEl.innerHTML.indexOf('AppCompat.admx') >= 0
+        && paneEl.innerHTML.indexOf('no definition found') >= 0);
+    check('every row offers Edit and Remove, and both carry the hive and the path so the form can be filled',
+        (paneEl.innerHTML.match(/data-dlact="gpedit"/g) || []).length === 4
+        && (paneEl.innerHTML.match(/data-dlact="gpremove"/g) || []).length === 4
+        && /data-dlact="gpedit"[^>]*data-hive="hklm"/.test(paneEl.innerHTML));
+    check('the header counts the values, the definitions of the device and the domain membership',
+        paneEl.innerHTML.indexOf('214 policy value(s)') >= 0 && paneEl.innerHTML.indexOf('3562 policy definition(s)') >= 0
+        && paneEl.innerHTML.indexOf('domain member of socrametrics.erfurt') >= 0);
+    check('an unreadable GroupPolicy event log is reported as unreadable, never as "policy was never applied"',
+        paneEl.innerHTML.indexOf('last policy processing:') >= 0 && paneEl.innerHTML.indexOf('could not be queried') >= 0);
+    check('the pane says what this agent may not do, in the header instead of in one refusal per button',
+        paneEl.innerHTML.indexOf('no administrator rights here') >= 0 && paneEl.innerHTML.indexOf('SOCRAMETRICS') >= 0);
+    check('the definition search answers with the display name in the language of the device and the values an enum allows',
+        paneEl.innerHTML.indexOf('Verwendung von OneDrive') >= 0 && paneEl.innerHTML.indexOf('SkyDrive.admx') >= 0
+        && paneEl.innerHTML.indexOf('alle getakteten Verbindungen blockieren') >= 0
+        && paneEl.innerHTML.indexOf('data-dlact="gpuse"') >= 0);
+    check('a boolean definition whose file states no values of its own is marked as the convention, not as a fact',
+        paneEl.innerHTML.indexOf('(convention)') >= 0);
+    check('the branch says the two writable roots and that a domain policy overwrites a local value',
+        paneEl.innerHTML.indexOf('SOFTWARE\\Policies') >= 0 && paneEl.innerHTML.indexOf('CurrentVersion\\Policies') >= 0
+        && paneEl.innerHTML.indexOf('3514 of the 3560') >= 0
+        && paneEl.innerHTML.indexOf('a domain policy overwrites a local value') >= 0);
+    check('the measured cost of each run stands at its button: the definition search and gpupdate are named as slow',
+        paneEl.innerHTML.indexOf('about three seconds') >= 0 && paneEl.innerHTML.indexOf('about 75 seconds') >= 0);
+    check('a device that was never read says that the listing is fast and changes nothing',
+        inv.gpLocalPane(WIN, { data: null }).indexOf('about two seconds') >= 0
+        && inv.gpLocalPane(WIN, { data: null }).indexOf('changes nothing') >= 0
+        && inv.gpLocalPane(WIN, { data: null }).indexOf('Read the policies now') >= 0);
+    check('the outcome of the last change is reported per operation, including both refusals the device really gave',
+        paneEl.innerHTML.indexOf('without administrator rights') >= 0 && paneEl.innerHTML.indexOf('this value is not there') >= 0
+        && paneEl.innerHTML.indexOf('refused') >= 0);
+    check('the last gpupdate is reported with its exit code, its duration and the device text verbatim',
+        paneEl.innerHTML.indexOf('exit code 0') >= 0 && paneEl.innerHTML.indexOf('75364 ms') >= 0
+        && paneEl.innerHTML.indexOf('Computerrichtlinie') >= 0);
+    check('gpKindText names the registry kinds in words and keeps the raw kind in the tooltip',
+        inv.gpKindText('DWord').indexOf('number') >= 0 && inv.gpKindText('MultiString').indexOf('text list') >= 0
+        && inv.gpKindText('ExpandString').indexOf('expandable') >= 0 && inv.gpKindText('DWord').indexOf('title="DWord"') >= 0
+        && inv.gpKindText('Weird').indexOf('Weird') >= 0 && inv.gpKindText('').length > 0);
+    inv.dlSelectBranch('gpgpo');
+    check('the GPO branch lists the local policy object and marks a domain one that filtering excluded',
+        !!paneEl && paneEl.innerHTML.indexOf('Richtlinien der lokalen Gruppe') >= 0 && paneEl.innerHTML.indexOf('LocalGPO') >= 0
+        && paneEl.innerHTML.indexOf('filtered out') >= 0 && paneEl.innerHTML.indexOf('socrametrics.erfurt') >= 0,
+        paneEl && paneEl.innerHTML.substring(0, 60));
+    check('the client-side extensions are listed with their run time and any error',
+        paneEl.innerHTML.indexOf('Client-side extensions') >= 0 && paneEl.innerHTML.indexOf('2026-12-02T11:30:14') >= 0);
+    check('the GPO branch says that the read is slow, started by hand, and that a domain GPO overwrites the local values',
+        paneEl.innerHTML.indexOf('45 to 84 seconds') >= 0 && paneEl.innerHTML.indexOf('never polled') >= 0
+        && paneEl.innerHTML.indexOf('overwrite') >= 0 && paneEl.innerHTML.indexOf('deleted again') >= 0);
+    check('the RSOP report is written into the protected folder only, and a device without one refuses the run',
+        paneEl.innerHTML.indexOf('protected folder') >= 0);
+
     inv.dlSelectBranch('devlogs');
-    check('the device log branch offers the services and the shared-folders log too',
+    check('the device log branch offers the services, shared-folders and group-policy logs too',
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1 &&
-        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1);
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1 &&
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -1122,9 +1409,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 14 && bt.length === 8, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 17 && bt.length === 10, lost);
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

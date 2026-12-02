@@ -51,6 +51,11 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   create, change, remove, grant, revoke, deny or lift a deny entry. Identities are keyed by **SID**, so a localized
   Windows cannot make you act on the wrong account. Share permissions are writable; the folder's NTFS permissions,
   the built-in administrative shares and Samba's own `smb.conf` are shown but never written.
+* **Group policies** - list the policy values of a Windows device (each one joined to the policy definition of
+  that device which declares it), read which group policy objects it applies, set or remove a local policy value
+  and force a refresh with `gpupdate`. Per device **and** in bulk - one definition to many devices - for the
+  home-office machines you have no domain controller for. The suggestions come from the device's own ADMX files,
+  not from a list maintained here.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
@@ -66,8 +71,8 @@ labour:
 
 | Where | What it is for |
 |---|---|
-| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
-| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
+| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, policy values, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
+| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, group policies, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
 | **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
@@ -226,6 +231,17 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
   but never written; removing a share never touches its folder or a single file, and the result line names exactly
   what to create again to undo it. If the agent on a device has no administrator rights, the panel says so once
   instead of letting every button answer *access denied*.
+* **A policy value is written only under the two group-policy roots, and never as a key.** 3514 of the 3560
+  policy definitions of a real Windows 11 live under `SOFTWARE\Policies` or
+  `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies`; the other 46 (services, drivers, EventLog, shell) are
+  refused **with the reason**, on the server and again on the device, because a policy engine must not become a
+  way to write service configuration. Only a value is ever set or removed - a key is created when a policy needs
+  one, never deleted. Every result names the value that was there before, so a change can be undone, and the
+  panel says plainly that a domain policy overwrites a local value at the next refresh. The suggestions in the
+  form are read from the device's own ADMX definitions, never from a list maintained in this plugin.
+* **Slow device runs are buttons, never background work.** `gpresult` took 45-84 seconds and `gpupdate /force`
+  75 seconds on a measured domain member, so both are started by hand, have their own watchdog and are excluded
+  from the fast listing; the policy listing itself is about 1.4 seconds.
 * **Startup entries are never deleted and no user hive is ever mounted.** The only change offered is the reversible
   enable/disable pair that Windows' own Task Manager uses, an entry that was not in the last listing is refused, and
   the startup entries of a user who is not logged on are reported as *not read* instead of being loaded from disk.

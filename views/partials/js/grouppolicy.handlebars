@@ -1,0 +1,347 @@
+        // ---------- group policies of one device (v6.4.0, issue #20) ----------
+        //
+        // Like every other engine the per-device work lives in the Device list's Manage dialog: two branches
+        // (the policy values of this device, and the group policy objects it applies) and their buttons. No page,
+        // no device drop-down. Windows only - Linux has no group policy, and both branches say so there.
+        //
+        // Three measured facts shape every button below. (1) Reading the registry is cheap (25 ms for 165 values)
+        // so it is what the column and the branch show; `gpresult` costs 45-84 s and `gpupdate /force` 75 s, so
+        // both are buttons of their own with a warning, never part of a listing or a poll. (2) The "templates" are
+        // NOT a curated list somebody wrote: they are the policy definitions of THIS device, read out of
+        // C:\Windows\PolicyDefinitions (3560 of them, 351 ms to index, measured), so a suggestion always carries
+        // the exact key, value name and - for enums - the allowed values with their own labels. (3) A local value
+        // is overwritten by a domain policy at the next refresh, which is why every result says so: an admin
+        // without domain access is exactly the one who needs to know that a change may not stick.
+
+        /** @brief the note every branch of an offline device carries: reading works, acting does not. */
+        function gpOfflineNote(device) {
+            return device.online ? '' : '<div class="hint">this device is offline - everything below is the last stored read.</div>';
+        }
+
+        /** @brief one registry kind as a short word, with the raw kind in the tooltip. */
+        function gpKindText(k) {
+            var s = String(k || '');
+            var t = { DWord: 'number', String: 'text', ExpandString: 'text (expandable)', MultiString: 'text list', Binary: 'binary', Unknown: 'unknown' }[s] || esc(s);
+            return '<span title="' + esc(s) + '">' + t + '</span>';
+        }
+
+        /**
+         * @brief Whether this agent may write at all. Said once in the header instead of letting every button
+         * answer the same localized "access denied" - measured on a machine whose agent runs as a plain domain
+         * account: the listing is perfect, every write is refused.
+         */
+        function gpRightsNote(d) {
+            if (!d) { return ''; }
+            if (d.admin === false) {
+                return ' &middot; <b style="color:#a60" title="this agent runs as ' + esc(d.runAs || 'an ordinary account') + ' - reading works, changing a policy value does not">no administrator rights here</b>';
+            }
+            return '';
+        }
+
+        /** @brief the value cell: a number as a number, a list with its parts, everything capped and escaped. */
+        function gpValueCell(v) {
+            var s = String(v == null ? '' : v);
+            if (s.length > 90) { return '<span title="' + esc(s) + '">' + esc(s.substring(0, 88)) + '&hellip;</span>'; }
+            return esc(s);
+        }
+
+        /**
+         * @brief Branch one: the policy values of this device, joined to the policy definition each one comes from,
+         * plus the definition search that fills the form, and the three runs (read, gpupdate, set/remove).
+         */
+        function gpLocalPane(device, gp) {
+            var d = gp && gp.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Group policies (Windows)</h4>' + gpOfflineNote(device);
+            if (!d) {
+                return h + '<div class="hint">never read - nothing about this device\'s policies is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="gpread" data-id="' + id + '" data-help="gp.read"' + off + '>Read the policies now</button>'
+                    + '<span class="hint">takes about two seconds; it reads the registry and the policy definitions of this device and changes nothing.</span></div></div>';
+            }
+            var vals = d.values || [];
+            var dom = d.domain || {};
+            h += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                + (d.total || 0) + ' policy value(s)' + ((d.total && d.total > vals.length) ? (' - the first ' + vals.length + ' are shown') : '')
+                + ' &middot; ' + (d.machine || 0) + ' machine / ' + (d.user || 0) + ' user'
+                + ' &middot; ' + (d.admxPolicies || 0) + ' policy definition(s) in ' + (d.admxFiles || 0) + ' file(s)'
+                + ' &middot; ' + (dom.joined ? ('domain member of ' + esc(dom.name || '')) : ('workgroup ' + esc(dom.workgroup || '')))
+                + (d.localPol && d.localPol.machine && d.localPol.machine.exists ? (' &middot; a local policy file exists (' + (d.localPol.machine.size || 0) + ' bytes, ' + esc(d.localPol.machine.time || '') + ')') : ' &middot; no local policy file (nothing was set through gpedit.msc)')
+                + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '')
+                + gpRightsNote(d) + '</span>'
+                + '<button class="rowbtn" data-dlact="gpread" data-id="' + id + '" data-help="gp.read"' + off + '>Read again</button>'
+                + '<input class="gp-q filter-input" type="text" style="min-width:200px" placeholder="filter these policy values..." data-help="gp.filter"></div>';
+
+            if (d.eventError) { h += '<div class="hint" title="' + esc(d.eventError) + '">last policy processing: ' + esc(d.eventError) + '</div>'; }
+            else if ((d.lastApply || []).length) {
+                h += '<div class="hint">last policy processing: ' + (d.lastApply || []).map(function (e) {
+                    return esc(e.time) + ' (event ' + e.id + ')';
+                }).join(', ') + '</div>';
+            }
+            if (d.admxError) { h += '<div class="hint" style="color:#a60">' + esc(d.admxError) + '</div>'; }
+
+            if (!vals.length) {
+                h += '<div class="hint">this device has no policy value under the two group-policy roots - it is either unmanaged or its policies live in a domain GPO that has not been applied yet.</div>';
+            } else {
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Value</th><th style="cursor:default">Policy</th>'
+                    + '<th style="cursor:default">Where</th><th style="cursor:default">Actions</th></tr></thead><tbody>';
+                for (var i = 0; i < vals.length; i++) {
+                    var v = vals[i];
+                    var search = ((v.hive || '') + ' ' + (v.path || '') + ' ' + (v.name || '') + ' ' + (v.policy || '') + ' ' + (v.value || '')).toLowerCase();
+                    var canWrite = (v.hive === 'hklm' || v.hive === 'hkcu');
+                    h += '<tr data-gprow="' + esc(search) + '">'
+                        + '<td><b>' + esc(v.name || '') + '</b> = ' + gpValueCell(v.value)
+                        + '<div class="hint">' + gpKindText(v.kind) + '</div></td>'
+                        + '<td style="max-width:260px">' + (v.policy
+                            ? ('<span title="' + esc(v.admx || '') + ' &middot; class ' + esc(v.pclass || '') + '">' + esc(v.policy) + '</span><div class="hint">' + esc(v.admx || '') + '</div>')
+                            : '<span class="hint" title="no policy definition of this device declares that value - it was set by a tool, by an MDM or by hand">no definition found</span>') + '</td>'
+                        + '<td class="hint" style="max-width:280px;overflow-wrap:anywhere">' + esc((v.hive || '').toUpperCase()) + '\\<wbr>' + esc(v.path || '') + '</td>'
+                        + '<td>' + (canWrite
+                            ? ('<span class="mbar" style="margin:0">'
+                                + '<button class="small" data-dlact="gpedit" data-id="' + id + '" data-hive="' + esc(v.hive) + '" data-path="' + esc(v.path) + '" data-name="' + esc(v.name) + '" data-kind="' + esc(v.kind) + '" data-value="' + esc(v.value) + '" data-help="gp.edit"' + off + '>Edit</button>'
+                                + '<button class="small" data-dlact="gpremove" data-id="' + id + '" data-hive="' + esc(v.hive) + '" data-path="' + esc(v.path) + '" data-name="' + esc(v.name) + '" data-help="gp.remove"' + off + '>Remove</button>'
+                                + '</span>')
+                            : '<span class="hint">read-only</span>') + '</td></tr>';
+                }
+                h += '</tbody></table></div>';
+            }
+
+            // the definition search: the device's own ADMX files are the catalog, nothing is curated on the server
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">policy definitions of this device:</span>'
+                + '<input class="gp-sq filter-input" type="text" style="min-width:220px" placeholder="search, e.g. onedrive or telemetry" data-help="gp.searchq">'
+                + '<button class="small" data-dlact="gpsearch" data-id="' + id + '" data-help="gp.search"' + off + '>Search</button>'
+                + '<span class="hint">reads ' + (d.admxPolicies || 0) + ' definitions of this machine (about three seconds) and answers with the exact key, the value names and the allowed values.</span></div>'
+                + gpHitsHtml(d, id);
+
+            // the set form: filled by Edit or by a search hit, or typed by hand
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">set a policy value:</span>'
+                + '<select class="gp-hive filter-select" data-help="gp.hive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
+                + '<input class="gp-path filter-input" type="text" style="min-width:320px" placeholder="SOFTWARE\\Policies\\Microsoft\\Windows\\..." data-help="gp.path">'
+                + '<input class="gp-name filter-input" type="text" style="min-width:170px" placeholder="value name" data-help="gp.name">'
+                + '<select class="gp-type filter-select" data-help="gp.type"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable (REG_EXPAND_SZ)</option><option value="multistring">text list (REG_MULTI_SZ)</option></select>'
+                + '<input class="gp-value filter-input" type="text" style="min-width:150px" placeholder="value" data-help="gp.value">'
+                + '<button class="small" data-dlact="gpset" data-id="' + id + '" data-help="gp.set"' + off + '>Set this value</button></div>';
+
+            h += '<div class="mbar">'
+                + '<button class="small" data-dlact="gpupdate" data-id="' + id + '" data-help="gp.update"' + off + '>Refresh policy now (gpupdate /force)</button>'
+                + '<span class="hint">measured at about 75 seconds on a domain member; it writes no value of its own, it makes the device re-read the policy it already has.</span></div>';
+
+            h += '<div class="hint">'
+                + 'Only the two group-policy roots are writable (<code>SOFTWARE\\Policies</code> and <code>SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies</code>, in HKLM or HKCU) - 3514 of the 3560 definitions of a real Windows 11 live there, and the other 46 (services, drivers, shell) are refused with the reason, because a policy engine must not become a way to write service configuration. '
+                + 'Only a VALUE is ever written or removed, never a key. '
+                + (dom.joined ? '<b>This device is a domain member:</b> a domain policy overwrites a local value at the next refresh, so a value set here may not stick.' : 'This device is in a workgroup, so a value set here stays until it is changed again.')
+                + '</div>';
+
+            var res = d.results || [];
+            if (res.length) {
+                h += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:160px">'
+                    + res.map(function (r) {
+                        return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                            + ' ' + esc(r.op || '') + ' <b style="overflow-wrap:anywhere">' + esc(r.target || '') + '</b>'
+                            + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                            + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                    }).join('') + '</div>';
+            }
+            if (d.updateTime) {
+                h += '<div class="hint" style="margin-top:6px">last gpupdate: ' + esc(fmtLocal(d.updateTime)) + ' - exit code ' + esc(String(d.updateExit))
+                    + ' in ' + esc(String(d.updateMs || 0)) + ' ms' + (d.rebootPending ? ', <b>a reboot is pending</b>' : '')
+                    + (d.updateOutput ? '<div class="hint" title="reported verbatim: gpupdate answers in the language of the device">' + esc(d.updateOutput) + '</div>' : '') + '</div>';
+            }
+            if (gp && gp.pending) {
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.pending.since)) + ' - press Refresh when the device answered.</div>';
+            }
+            return h + '</div>';
+        }
+
+        /**
+         * @brief Branch two: the group policy objects this device applies, from `gpresult /x`. A slow read of its
+         * own (45-84 s measured on a domain member), so it is a button and never automatic - and it needs rights
+         * the agent may not have, which the answer then says instead of showing an empty list.
+         */
+        function gpGpoPane(device, gp) {
+            var d = gp && gp.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Applied group policy objects</h4>' + gpOfflineNote(device);
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpgpo" data-id="' + id + '" data-help="gp.gpo"' + off + '>Read the applied GPOs now</button>'
+                + '<span class="hint">runs <code>gpresult /x</code> on the device: measured at 45 to 84 seconds on a domain member, so it is started by hand and never polled. The report is written into the agent\'s own protected folder, parsed and deleted again.</span></div>';
+            if (!d || !d.gpoTime) {
+                return h + '<div class="hint">not read yet.</div></div>';
+            }
+            h += '<div class="hint">read ' + esc(fmtLocal(d.gpoTime)) + ' &middot; report of ' + esc(d.gpoReadTime || '') + ' &middot; scope ' + esc(d.gpoScope || '')
+                + ' &middot; exit ' + esc(String(d.gpoExit)) + (d.gpoSlowLink ? ' &middot; <b>slow link detected</b>' : '')
+                + (d.gpoDomain ? ' &middot; domain ' + esc(d.gpoDomain) : '') + gpRightsNote(d) + '</div>';
+            if (d.gpoError) { h += '<div class="hint" style="color:#a33">' + esc(d.gpoError) + '</div>'; }
+            if (d.gpoOutput) { h += '<div class="hint" title="gpresult answers in the language of the device, so its text is shown verbatim and never interpreted">' + esc(d.gpoOutput) + '</div>'; }
+            var g = d.gpos || [];
+            if (!g.length) {
+                h += '<div class="hint">no group policy object was reported.</div>';
+            } else {
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Group policy object</th><th style="cursor:default">Linked to</th>'
+                    + '<th style="cursor:default">State</th></tr></thead><tbody>';
+                for (var i = 0; i < g.length; i++) {
+                    var o = g[i];
+                    var local = (o.path === 'LocalGPO');
+                    h += '<tr><td><b>' + esc(o.name || '') + '</b>'
+                        + (local ? ' <span class="hint">local</span>' : '')
+                        + '<div class="hint" style="overflow-wrap:anywhere">' + esc(o.path || '') + '</div></td>'
+                        + '<td class="hint">' + esc(o.somPath || '') + (o.appliedOrder ? (' &middot; applied #' + esc(o.appliedOrder)) : '') + (o.noOverride === 'true' ? ' &middot; <span title="a child container cannot block this link">no override</span>' : '') + '</td>'
+                        + '<td>' + (o.accessDenied === 'true' ? '<b style="color:#a33">access denied</b>'
+                            : (o.filterAllowed === 'false' ? '<span class="hint" title="security filtering or a WMI filter excluded this device">filtered out</span>'
+                                : (o.isValid === 'false' ? '<span class="hint" title="the report marks it as not valid for this scope">not valid here</span>'
+                                    : (o.enabled === 'false' || o.linkEnabled === 'false') ? '<span class="hint">disabled</span>' : '<b style="color:#1d7a3a">applied</b>'))) + '</td></tr>';
+                }
+                h += '</tbody></table></div>';
+            }
+            var c = d.cses || [];
+            if (c.length) {
+                h += '<h4 style="margin-top:10px">Client-side extensions that ran</h4><div class="mlist" style="max-height:150px">'
+                    + c.map(function (x) {
+                        return '<div class="hint"><span title="' + esc(x.id || '') + '">' + esc(x.name || x.id || '') + '</span>'
+                            + (x.begin ? ' &middot; ' + esc(x.begin) + ' &rarr; ' + esc(x.end || '') : '')
+                            + (x.error && x.error !== '0' ? ' &middot; <b style="color:#a33">error ' + esc(x.error) + '</b>' : '') + '</div>';
+                    }).join('') + '</div>';
+            }
+            h += '<div class="hint">A GPO named here is applied by the domain, and its settings <b>overwrite</b> the local values of the other branch at every refresh. The local GPO is the one this plugin can change.</div>';
+            return h + '</div>';
+        }
+
+        /** @brief the filter box of the value table: client-side, no request per keystroke. */
+        function gpFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('tr[data-gprow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                rows[i].style.display = (!needle || String(rows[i].getAttribute('data-gprow')).indexOf(needle) >= 0) ? '' : 'none';
+            }
+        }
+
+        /**
+         * @brief The hits of the last definition search, rendered from the STORED answer like everything else
+         * in this dialog - no DOM poking and no global. Each hit carries a button that fills the set form with
+         * the exact key and value name the device's own definition declares.
+         */
+        function gpHitsHtml(d, id) {
+            var hits = (d && d.admxHits) || [];
+            if (!hits.length) { return ''; }
+            // the registry kind a definition implies: a boolean or an enum is a number, multiText and list are a
+            // text list, text is text. The admin can still pick another kind in the form.
+            function kindOf(opt) {
+                var k = String((opt && opt.kind) || '').toLowerCase();
+                if (k === 'multitext' || k === 'list') { return 'multistring'; }
+                if (k === 'text' || k === 'longtext') { return 'string'; }
+                return 'dword';
+            }
+            var html = '<div class="hint" style="margin-top:6px">' + (d.admxMatched || hits.length) + ' definition(s) match &quot;' + esc(d.admxQuery || '')
+                + '&quot; in ' + (d.admxFiles || 0) + ' file(s) of this device' + (d.admxLang ? (' &middot; labels in ' + esc(d.admxLang)) : '')
+                + ((d.admxMatched || 0) > hits.length ? (' &middot; the first ' + hits.length + ' are listed') : '') + '</div>';
+            html += '<div class="mlist" style="max-height:220px">';
+            for (var i = 0; i < hits.length; i++) {
+                var x = hits[i];
+                var vn = x.valueNames || [];
+                var hive = (x.pclass === 'User') ? 'hkcu' : 'hklm';
+                var opts = [], byName = {};
+                for (var k = 0; k < (x.options || []).length; k++) {
+                    var o = x.options[k];
+                    if (o.valueName) { byName[o.valueName] = o; }
+                    var vals = (o.values || []).map(function (v) { return esc(v.label || '') + ' = ' + esc(v.value || ''); });
+                    opts.push('<span class="hint">' + esc(o.kind || '') + (o.valueName ? (' <b>' + esc(o.valueName) + '</b>') : '')
+                        + (vals.length ? (': ' + vals.join(', ')) : '')
+                        + (o.implied ? ' <span title="the definition states no values of its own - 1 and 0 are the documented convention for a boolean policy">(convention)</span>' : '') + '</span>');
+                }
+                html += '<div style="border-bottom:1px solid #eee;padding:2px 0">'
+                    + '<b>' + esc(x.name || '') + '</b> <span class="hint">' + esc(x.admx || '') + ' &middot; ' + esc(x.pclass || '') + '</span>'
+                    + '<div>' + esc(x.display || '') + '</div>'
+                    + '<div class="hint" style="overflow-wrap:anywhere">' + esc(hive.toUpperCase() + '\\' + (x.key || '')) + '</div>'
+                    + (opts.length ? ('<div>' + opts.join(' &middot; ') + '</div>') : '')
+                    + (vn.length ? ('<div class="mbar" style="margin:2px 0 0 0">' + vn.map(function (v) {
+                        return '<button class="small" data-dlact="gpuse" data-id="' + esc(id) + '" data-hive="' + hive
+                            + '" data-key="' + esc(x.key || '') + '" data-name="' + esc(v)
+                            + '" data-kind="' + kindOf(byName[v]) + '" data-help="gp.use">use ' + esc(v) + '</button>';
+                    }).join('') + '</div>') : '<div class="hint">this definition names no registry value of its own</div>')
+                    + '</div>';
+            }
+            return html + '</div>';
+        }
+
+        /** @brief every button of the two policy branches, against the nine routes of this engine. */
+        function gpAct(act, id, b) {
+            var scope = dlScopeOf(b);
+            var inp = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value.trim() : ''; };
+            var sel = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value : ''; };
+            var after = function (msg, err) {
+                if (err) { dlSay(msg, true); return; }
+                dlSay(msg, false);
+                if (dlApp.byId[id]) { dlApp.byId[id].gpPending = { since: Date.now(), kind: 'run' }; }
+                dlLoadDlg(id, true);
+            };
+            var go = function (action, body, msg) {
+                body.nodeId = id;
+                post(action, body).then(function (r) {
+                    if (r.error) { after('<b>' + esc(msg) + '</b> ' + esc(r.error), true); return; }
+                    after(esc(msg), false);
+                }).catch(function (e) { after('Request failed: ' + esc(e.message || e), true); });
+            };
+
+            if (act === 'gpread') { go('gp_list', {}, 'Reading the policies of this device...'); return; }
+            if (act === 'gpgpo') {
+                if (!window.confirm('Read the applied group policy objects?\n\nThis runs gpresult on the device and takes 45 to 84 seconds on a domain member (measured). Nothing is changed.')) { return; }
+                go('gp_gpo', {}, 'Reading the applied GPOs - this takes up to a minute and a half...');
+                return;
+            }
+            if (act === 'gpupdate') {
+                if (!window.confirm('Force this device to re-read its policy now (gpupdate /force)?\n\nMeasured at about 75 seconds. It writes no value of its own, but it applies whatever policy the domain and the local machine define - including a local value you set here. A domain policy overwrites a local value.')) { return; }
+                go('gp_update', {}, 'Refreshing the policy of this device (about 75 seconds)...');
+                return;
+            }
+            if (act === 'gpsearch') {
+                var q = inp('gp-sq');
+                if (!q) { dlSay('Type a search term first - a policy name, a display name, a value name or a part of a key.', true); return; }
+                go('gp_admx', { query: q }, 'Searching the policy definitions of this device...');
+                return;
+            }
+            if (act === 'gpedit' || act === 'gpuse') {
+                var hive = b.getAttribute('data-hive') || 'hklm';
+                var p = b.getAttribute('data-path') || b.getAttribute('data-key') || '';
+                var nm = b.getAttribute('data-name') || '';
+                var kd = (b.getAttribute('data-kind') || 'DWord').toLowerCase();
+                if (kd === 'multistring') { kd = 'multistring'; } else if (kd === 'string') { kd = 'string'; } else if (kd === 'expandstring') { kd = 'expandstring'; } else { kd = 'dword'; }
+                var e1 = scope.querySelector('.gp-hive'); if (e1) { e1.value = hive; }
+                var e2 = scope.querySelector('.gp-path'); if (e2) { e2.value = p; }
+                var e3 = scope.querySelector('.gp-name'); if (e3) { e3.value = nm; }
+                var e4 = scope.querySelector('.gp-type'); if (e4) { e4.value = kd; }
+                var e5 = scope.querySelector('.gp-value'); if (e5 && act === 'gpedit') { e5.value = b.getAttribute('data-value') || ''; }
+                dlSay('The form holds <b>' + esc(hive.toUpperCase() + '\\' + p + ' :: ' + nm) + '</b> - set the value and press Set this value.', false);
+                return;
+            }
+            if (act === 'gpset') {
+                var op = { op: 'set', hive: sel('gp-hive') || 'hklm', path: inp('gp-path'), name: inp('gp-name'), type: sel('gp-type') || 'dword', value: inp('gp-value') };
+                if (!op.path || !op.name) { dlSay('A policy value needs a path and a name.', true); return; }
+                if (op.value === '') { dlSay('The value is empty - use Remove to delete a value.', true); return; }
+                var t = window.prompt('Type the device name to confirm: set ' + op.name + ' under ' + op.hive.toUpperCase() + '\\' + op.path);
+                if (t == null || t === '') { return; }
+                post('gp_apply', { nodeId: id, ops: JSON.stringify([op]), confirm: t }).then(function (r) {
+                    if (r.error) { dlSay('<b>set ' + esc(op.name) + '</b> ' + esc(r.error), true); return; }
+                    dlSay('The value is being written - read the policies again in a moment.', false);
+                    if (dlApp.byId[id]) { dlApp.byId[id].gpPending = { since: Date.now(), kind: 'apply' }; }
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { dlSay('Request failed: ' + esc(e.message || e), true); });
+                return;
+            }
+            if (act === 'gpremove') {
+                var rm = { op: 'remove', hive: b.getAttribute('data-hive') || 'hklm', path: b.getAttribute('data-path') || '', name: b.getAttribute('data-name') || '' };
+                if (!rm.path || !rm.name) { dlSay('This row carries no path or no name - read the policies again.', true); return; }
+                var t2 = window.prompt('Type the device name to confirm: remove ' + rm.name + ' from ' + rm.hive.toUpperCase() + '\\' + rm.path + '\n\nThe value itself is deleted; the key stays. The result names what it was, so it can be set again.');
+                if (t2 == null || t2 === '') { return; }
+                post('gp_apply', { nodeId: id, ops: JSON.stringify([rm]), confirm: t2 }).then(function (r) {
+                    if (r.error) { dlSay('<b>remove ' + esc(rm.name) + '</b> ' + esc(r.error), true); return; }
+                    dlSay('The value is being removed - read the policies again in a moment.', false);
+                    if (dlApp.byId[id]) { dlApp.byId[id].gpPending = { since: Date.now(), kind: 'apply' }; }
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { dlSay('Request failed: ' + esc(e.message || e), true); });
+                return;
+            }
+            dlSay('Unknown group-policy action: ' + esc(act), true);
+        }

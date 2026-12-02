@@ -44,6 +44,11 @@
   "asTokenHint",
   "asUsername",
   "bkDry",
+  "bkGpHive",
+  "bkGpName",
+  "bkGpPath",
+  "bkGpType",
+  "bkGpValue",
   "bkMsg",
   "bkOsRef",
   "bkPane",
@@ -68,6 +73,7 @@
   "dlDlgMsg",
   "dlEventsTotal",
   "dlFilter",
+  "dlGpTotal",
   "dlMsg",
   "dlNetTotal",
   "dlOsRefInfo",
@@ -468,6 +474,10 @@
    "len": 171
   },
   {
+   "head": "' + (d.gpDomain === null ? '' : (d.gpDomain ? ('domain ' + esc(d.gpDomain)) : 'w",
+   "len": 267
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -586,6 +596,14 @@
   {
    "head": "One password for the chosen administrator account on every selected ONLINE devic",
    "len": 295
+  },
+  {
+   "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
+   "len": 481
+  },
+  {
+   "head": "One gpupdate /force per device, started in parallel. Measured at about 75 second",
+   "len": 260
   },
   {
    "head": "Reads the error and warning events of the last 14 days plus each device\\'s own l",
@@ -762,6 +780,70 @@
   {
    "head": "this device is offline - everything below is the last stored read.",
    "len": 66
+  },
+  {
+   "head": "this device is offline - everything below is the last stored read.",
+   "len": 66
+  },
+  {
+   "head": "never read - nothing about this device\\'s policies is stored yet.",
+   "len": 65
+  },
+  {
+   "head": "last policy processing: ' + esc(d.eventError) + '",
+   "len": 49
+  },
+  {
+   "head": "last policy processing: ' + (d.lastApply || []).map(function (e) { return esc(e.",
+   "len": 130
+  },
+  {
+   "head": "this device has no policy value under the two group-policy roots - it is either ",
+   "len": 157
+  },
+  {
+   "head": "' + gpKindText(v.kind) + '",
+   "len": 26
+  },
+  {
+   "head": "' + 'Only the two group-policy roots are writable ( SOFTWARE\\\\Policies and SOFTW",
+   "len": 665
+  },
+  {
+   "head": "last gpupdate: ' + esc(fmtLocal(d.updateTime)) + ' - exit code ' + esc(String(d.",
+   "len": 242
+  },
+  {
+   "head": "a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.p",
+   "len": 140
+  },
+  {
+   "head": "read ' + esc(fmtLocal(d.gpoTime)) + ' &middot; report of ' + esc(d.gpoReadTime |",
+   "len": 316
+  },
+  {
+   "head": "no group policy object was reported.",
+   "len": 36
+  },
+  {
+   "head": "' + esc(x.name || x.id || '') + ' ' + (x.begin ? ' &middot; ' + esc(x.begin) + '",
+   "len": 196
+  },
+  {
+   "head": "A GPO named here is applied by the domain, and its settings overwrite the local ",
+   "len": 173
+  },
+  {
+   "head": "' + (d.admxMatched || hits.length) + ' definition(s) match &quot;' + esc(d.admxQ",
+   "len": 325
+  },
+  {
+   "head": "' + esc(hive.toUpperCase() + '\\\\' + (x.key || '')) + '",
+   "len": 54
+  },
+  {
+   "head": "this definition names no registry value of its own",
+   "len": 50
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

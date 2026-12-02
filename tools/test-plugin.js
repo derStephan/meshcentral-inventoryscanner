@@ -6900,6 +6900,407 @@ steps.push(function (next) {
     }), user);
 });
 
+// ---- v6.4.0 (issue #20): group policies - a read-only listing joined to the device's own policy definitions,
+//      two slow runs of their own, writable VALUES under two roots, and both per device and in bulk ----
+steps.push(function (next) {
+    // (a) validation: what an operation may say
+    check('v6.4.0 gp path: only the two group-policy roots are writable, in HKLM or HKCU, and the measured 46 definitions outside them are refused',
+        obj.gpCleanPath('SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive') === 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' &&
+        obj.gpCleanPath('software\\policies\\microsoft\\windows\\onedrive') === 'software\\policies\\microsoft\\windows\\onedrive' &&
+        obj.gpCleanPath('SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer') === 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' &&
+        obj.gpCleanPath('SOFTWARE/Microsoft/Windows/CurrentVersion/Policies/Explorer') === 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' &&
+        obj.gpCleanPath('SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive\\') === 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive' &&
+        obj.gpCleanPath('System\\CurrentControlSet\\Services\\EventLog') === null &&
+        obj.gpCleanPath('SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Windows') === null &&
+        obj.gpCleanPath('SOFTWARE\\Microsoft\\wcmsvc\\wifinetworkmanager\\config') === null &&
+        obj.gpCleanPath('SOFTWARE\\Microsoft') === null &&
+        obj.gpCleanPath('SOFTWARE\\Policies\\..\\..\\System32') === null &&
+        obj.gpCleanPath('SOFTWARE\\Policies\\a"b') === null && obj.gpCleanPath('SOFTWARE\\Policies\\a$b') === null &&
+        obj.gpCleanPath('') === null && obj.gpCleanPath(new Array(500).join('x')) === null);
+    check('v6.4.0 gp value name: user text validated by a BLACKLIST (a localized or dotted name must work), never a path',
+        obj.gpValidName('DisableFileSyncNGSC') === true && obj.gpValidName('NoDriveTypeAutoRun') === true &&
+        obj.gpValidName('Richtlinien-Wert') === true && obj.gpValidName('a b') === true &&
+        obj.gpValidName('a"b') === false && obj.gpValidName("a'b") === false && obj.gpValidName('a`b') === false &&
+        obj.gpValidName('a$b') === false && obj.gpValidName('a;b') === false && obj.gpValidName('a|b') === false &&
+        obj.gpValidName('a<b') === false && obj.gpValidName('a(b') === false && obj.gpValidName('..') === false &&
+        obj.gpValidName('') === false && obj.gpValidName(new Array(300).join('x')) === false);
+    check('v6.4.0 gp value: a DWORD is decimal or 0x and fits 32 bits, text is capped, a list is capped twice',
+        JSON.stringify(obj.gpCleanValue('dword', '1')) === '{"type":"dword","value":1}' &&
+        obj.gpCleanValue('dword', '0xFF').value === 255 && obj.gpCleanValue('dword', '4294967295').value === 4294967295 &&
+        obj.gpCleanValue('dword', '4294967296') === null && obj.gpCleanValue('dword', '-1') === null &&
+        obj.gpCleanValue('dword', 'abc') === null && obj.gpCleanValue('dword', '') === null &&
+        obj.gpCleanValue('string', 'C:\\tools\\x.exe').value === 'C:\\tools\\x.exe' &&
+        obj.gpCleanValue('string', new Array(1100).join('x')) === null &&
+        obj.gpCleanValue('multistring', ['a', 'b']).value.length === 2 &&
+        obj.gpCleanValue('multistring', 'a\nb\nc').value.length === 3 &&
+        obj.gpCleanValue('multistring', []) === null && obj.gpCleanValue('binary', '00') === null &&
+        obj.gpCleanValue('', '1') === null);
+    check('v6.4.0 gp ops: the whitelist is set and remove - a KEY is never deleted, and no third operation exists',
+        obj.GP_OPS.length === 2 && obj.GP_OPS.indexOf('set') >= 0 && obj.GP_OPS.indexOf('remove') >= 0 &&
+        obj.gpSanitizeOp({ op: 'deletekey', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y' }) === null &&
+        obj.gpSanitizeOp({ op: 'set', hive: 'hkcr', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: 1 }) === null &&
+        obj.gpSanitizeOp({ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: 1 }).type === 'dword' &&
+        obj.gpSanitizeOp({ op: 'remove', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y' }).op === 'remove' &&
+        obj.gpSanitizeOp({ op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: 1 }).type === undefined);
+    check('v6.4.0 gp ops: one unusable operation refuses the WHOLE list, an empty list is refused and the list is capped',
+        obj.gpSanitizeOps([{ op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\A', name: 'X' }, { op: 'set', hive: 'hklm', path: 'System\\CurrentControlSet\\Services', name: 'X', type: 'dword', value: 1 }]) === null &&
+        obj.gpSanitizeOps([]) === null && obj.gpSanitizeOps('not json') === null &&
+        obj.gpSanitizeOps(new Array(obj.GP_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\A', name: 'X' }; })) === null &&
+        (obj.gpSanitizeOps([{ op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\A', name: 'X' }]) || []).length === 1);
+    check('v6.4.0 gp query: a search text is free but never carries a quoting character, because it becomes a -match operand',
+        obj.gpCleanQuery('onedrive') === 'onedrive' && obj.gpCleanQuery('Windows Update') === 'Windows Update' &&
+        obj.gpCleanQuery('  telemetry  ') === 'telemetry' && obj.gpCleanQuery('a"b') === null &&
+        obj.gpCleanQuery("a'b") === null && obj.gpCleanQuery('a$b') === null && obj.gpCleanQuery('a`b') === null &&
+        obj.gpCleanQuery('') === null && obj.gpCleanQuery(new Array(200).join('x')) === null);
+    check('v6.4.0 gp confirmations: writing a value needs the typed device name, forcing a refresh does not',
+        obj.gpNeedsConfirm('apply') === true && obj.gpNeedsConfirm('update') === false);
+    check('v6.4.0 gp timeouts: the fast runs get three minutes, the two measured-slow ones ten (gpresult 45-84 s, gpupdate 75 s)',
+        obj.GP_TIMEOUT_MS === 3 * 60 * 1000 && obj.GP_SLOW_TIMEOUT_MS === 10 * 60 * 1000 &&
+        obj.gpTimeoutMs('list') === obj.GP_TIMEOUT_MS && obj.gpTimeoutMs('admx') === obj.GP_TIMEOUT_MS &&
+        obj.gpTimeoutMs('apply') === obj.GP_TIMEOUT_MS && obj.gpTimeoutMs('gpo') === obj.GP_SLOW_TIMEOUT_MS &&
+        obj.gpTimeoutMs('update') === obj.GP_SLOW_TIMEOUT_MS);
+
+    // (b) the generated device scripts
+    // the safe-folder helper sets an ACL on the plugin's OWN transcript folder (v5.9.0) - that is not a policy
+    // key and not a hive mount, so the read-only rules are checked on the scripts without those helper lines
+    var gpHelpers = obj.psTranscriptLines('invscanner-grouppolicy.log');
+    function gpBody(src) {
+        return src.split(String.fromCharCode(10)).filter(function (l) { return gpHelpers.indexOf(l) < 0; }).join(String.fromCharCode(10));
+    }
+    var gList = obj.gpBuildListScript();
+    check('v6.4.0 gp list: READ-ONLY - no registry write, no gpupdate, no gpresult, no hive is mounted and nothing is rebooted',
+        ['Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'Remove-Item', 'New-Item ', 'reg add', 'reg delete',
+            'reg load', 'LoadKey', 'gpupdate', 'gpresult', 'Restart-Computer', 'shutdown', 'Set-Acl', 'icacls']
+            .every(function (t) { return gpBody(gList).indexOf(t) < 0; }) && gList.indexOf(obj.GP_MARKER) >= 0 &&
+        /ToBase64String/.test(gList));
+    check('v6.4.0 gp list: reads both hives under both roots, the local policy files, the domain state and the event log',
+        gList.indexOf('HKLM:\\SOFTWARE\\Policies') >= 0 && gList.indexOf('HKCU:\\SOFTWARE\\Policies') >= 0 &&
+        gList.indexOf('CurrentVersion\\Policies') >= 0 && gList.indexOf('Registry.pol') >= 0 &&
+        gList.indexOf('gpt.ini') >= 0 && gList.indexOf('Win32_ComputerSystem') >= 0 &&
+        gList.indexOf('Microsoft-Windows-GroupPolicy/Operational') >= 0 && gList.indexOf('GetValueKind') >= 0 &&
+        gList.indexOf(String(obj.GP_MAX_VALUES)) >= 0);
+    check('v6.4.0 gp list: every policy value is joined to the definition of THIS device, parsed with one try PER POLICY',
+        gList.indexOf('PolicyDefinitions') >= 0 && gList.indexOf('$invMap') >= 0 && gList.indexOf('$invMap[') >= 0 &&
+        gList.indexOf('foreach ($invAp in $invAps) {') >= 0 && gList.indexOf('$invOut.admxPolicies') >= 0 &&
+        gList.indexOf('GetAttribute(\'valueName\')') >= 0 && gList.indexOf('if ($invAp.elements -ne $null)') >= 0 &&
+        gList.indexOf('if ($invAe -ne $null)') >= 0);
+    check('v6.4.0 gp list: an event log that cannot be queried is reported as such, and an empty one is not reported as "never applied"',
+        gList.indexOf('could not be queried') >= 0 && gList.indexOf('holds no processing event') >= 0 &&
+        gList.indexOf('not proof that policy was never applied') >= 0 && gList.indexOf('Get-WinEvent -ListLog') >= 0);
+    check('v6.4.0 gp list: whether this agent may write is measured and answered, not left to eight access-denied lines',
+        gList.indexOf('$invIsAdmin') >= 0 && gList.indexOf('BuiltInRole]::Administrator') >= 0 &&
+        gList.indexOf('$invOut.admin = $invIsAdmin') >= 0 && gList.indexOf('$invOut.runAs = $invSelf') >= 0 &&
+        gList.indexOf('SecurityOperator') < 0);
+
+    var gAdmx = obj.gpBuildAdmxScript('onedrive');
+    check('v6.4.0 gp admx: the search text travels base64 and is nowhere in the script text',
+        gAdmx.indexOf('FromBase64String') >= 0 && gAdmx.indexOf('onedrive') < 0 &&
+        gAdmx.indexOf('policyDefinitionResources.resources.stringTable.string') >= 0);
+    check('v6.4.0 gp admx: display names come from the .adml of a language folder that EXISTS on the device - no en-US is assumed',
+        gAdmx.indexOf('(Get-UICulture).Name') >= 0 && gAdmx.indexOf('(Get-Culture).Name') >= 0 &&
+        gAdmx.indexOf('Get-ChildItem -LiteralPath $invAdmxDir -Directory') >= 0 &&
+        gAdmx.indexOf('.adml') >= 0 && gAdmx.indexOf('$invLabel') >= 0 &&
+        gAdmx.indexOf("'en-US'") < 0);
+    check('v6.4.0 gp admx: a boolean definition reports the values it declares, and says when 1/0 is only the convention',
+        gAdmx.indexOf("local-name()='enabledValue'") >= 0 && gAdmx.indexOf("local-name()='disabledValue'") >= 0 &&
+        gAdmx.indexOf('$invAimpl') >= 0 && gAdmx.indexOf("local-name()='item'") >= 0 &&
+        gAdmx.indexOf(String(obj.GP_MAX_ADMX_HITS)) >= 0 && gAdmx.indexOf(String(obj.GP_MAX_ADMX_FILES)) >= 0);
+
+    var gGpo = obj.gpBuildGpoScript();
+    check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
+        gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
+        gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&
+        gGpo.indexOf('Remove-Item -LiteralPath $invF') >= 0);
+    check('v6.4.0 gp rsop: the 127-character limit of gpresult is checked instead of failing silently (measured: 127 works, 128 does not)',
+        gGpo.indexOf('$invF.Length -gt 127') >= 0 && gGpo.indexOf('at most 127 characters') >= 0 &&
+        gGpo.indexOf('/scope:computer') >= 0 && gGpo.indexOf('/f') >= 0);
+    check('v6.4.0 gp rsop: gpresult is called with separate argv elements and never against a remote system or another user',
+        gGpo.indexOf('& gpresult.exe /x $invF /f /scope:computer 2>&1') >= 0 && gGpo.indexOf('/S ') < 0 &&
+        gGpo.indexOf('/U ') < 0 && gGpo.indexOf('/P ') < 0 && gGpo.indexOf('-ArgumentList') < 0);
+    check('v6.4.0 gp rsop: the report is parsed by LOCAL element names, so a language of the device cannot break it, and its own text is never interpreted',
+        gGpo.indexOf("local-name()='ComputerResults'") >= 0 && gGpo.indexOf("local-name()='GPO'") >= 0 &&
+        gGpo.indexOf("local-name()='FilterAllowed'") >= 0 && gGpo.indexOf("local-name()='AccessDenied'") >= 0 &&
+        gGpo.indexOf("local-name()='ExtensionStatus'") >= 0 && gGpo.indexOf('$invOut.output') >= 0 &&
+        gGpo.indexOf('Start-Transcript') >= 0 && markerBeforeStop(gGpo, obj.GP_MARKER));
+
+    var gApply = obj.gpBuildApplyScript(obj.gpSanitizeOps([
+        { op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: 1 },
+        { op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\InvProbe', name: 'TextMitÜmlaut', type: 'multistring', value: ['eins', 'zwei'] },
+        { op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat', name: 'DisableInventory' }
+    ]));
+    check('v6.4.0 gp apply: writes only values, with the kind the operation declares, and never deletes a key',
+        gApply.indexOf('New-ItemProperty -LiteralPath $invFull') >= 0 && gApply.indexOf('-PropertyType') >= 0 &&
+        gApply.indexOf('Remove-ItemProperty -LiteralPath $invFull') >= 0 && gApply.indexOf('-Force') >= 0 &&
+        gApply.indexOf('Remove-Item -LiteralPath $invFull') < 0 && gApply.indexOf('Remove-Item -Recurse') < 0 &&
+        gpBody(gApply).indexOf('Set-Acl') < 0 && gpBody(gApply).indexOf('icacls') < 0 && gApply.indexOf('reg add') < 0 &&
+        !/Restart-Computer|shutdown|Stop-Computer/.test(gApply));
+    check('v6.4.0 gp apply: the two roots are re-checked ON THE DEVICE, so a stale or forged request cannot reach another key',
+        gApply.indexOf("$invRoots = @('software\\policies\\', 'software\\microsoft\\windows\\currentversion\\policies\\')") >= 0 &&
+        gApply.indexOf('$invInRoot') >= 0 && gApply.indexOf('not under a group-policy root') >= 0 &&
+        gApply.indexOf('not a hive this plugin writes') >= 0);
+    check('v6.4.0 gp apply: the rights check sits AT the write, so a run without rights still gets every structural refusal',
+        gApply.indexOf('$invMustWrite') >= 0 && gApply.indexOf('if ($invIsAdmin) { return }') >= 0 &&
+        gApply.indexOf('without administrator rights') >= 0 &&
+        (gApply.match(/& \$invMustWrite/g) || []).length === 2);
+    check('v6.4.0 gp apply: every result names the PREVIOUS kind and value, and that a domain policy overwrites a local one',
+        gApply.indexOf('GetValueKind') >= 0 && gApply.indexOf('was: ') >= 0 && gApply.indexOf('not set before') >= 0 &&
+        gApply.indexOf('to restore it, set ') >= 0 && gApply.indexOf('a domain policy overwrites a local value') >= 0);
+    check('v6.4.0 gp apply: paths, names and values travel base64 in the op blob and are absent from the script text',
+        gApply.indexOf('DisableFileSyncNGSC') < 0 && gApply.indexOf('OneDrive') < 0 && gApply.indexOf('DisableInventory') < 0 &&
+        gApply.indexOf('InvProbe') < 0 && gApply.indexOf('FromBase64String') >= 0 &&
+        gApply.indexOf('Start-Transcript') < gApply.indexOf('foreach ($invOp in $invR.ops)') &&
+        markerBeforeStop(gApply, obj.GP_MARKER));
+
+    var gUpd = obj.gpBuildUpdateScript();
+    check('v6.4.0 gp update: runs gpupdate /force and reports the exit code, the duration and the device text VERBATIM',
+        gUpd.indexOf('& gpupdate.exe /force 2>&1') >= 0 && gUpd.indexOf('$invOut.exit = $LASTEXITCODE') >= 0 &&
+        gUpd.indexOf('$invOut.ms =') >= 0 && gUpd.indexOf('$invOut.output') >= 0 &&
+        gUpd.indexOf('-match') < 0 && gUpd.indexOf('-like') < 0);
+    check('v6.4.0 gp update: a pending reboot comes from the two registry keys, never from a localized sentence, and it writes no value',
+        gUpd.indexOf('WindowsUpdate\\Auto Update\\RebootRequired') >= 0 && gUpd.indexOf('Component Based Servicing') >= 0 &&
+        gUpd.indexOf('RebootPending') >= 0 && gUpd.indexOf('$invOut.rebootPending') >= 0 &&
+        gUpd.indexOf('Set-ItemProperty') < 0 && gUpd.indexOf('New-ItemProperty') < 0 &&
+        !/Restart-Computer|shutdown|Stop-Computer/.test(gUpd));
+
+    var gdir = workdir.tmpDir('invscanner-gp-ps-' + Date.now()); fs.mkdirSync(gdir, { recursive: true });
+    var gps = [gList, gAdmx, gGpo, gApply, gUpd].map(function (src, i) {
+        var f = path.join(gdir, 'gp' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (gps[0] == null) { console.log('SKIP gp scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v6.4.0 gp scripts: the PowerShell parser reports no error for all five scripts',
+            gps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            gps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    check('v6.4.0 gp scripts: every script keeps one statement per line, so the cmd transport can never split one',
+        [gList, gAdmx, gGpo, gApply, gUpd].every(function (src) {
+            return src.split(String.fromCharCode(10)).every(function (l) { return l.indexOf(String.fromCharCode(13)) < 0; });
+        }));
+
+    // (c) handlers, gates, storage - the answer below is the one the real listing gave on the audit machine
+    var dpG = workdir.tmpDir('invscanner-gp-' + Date.now()); fs.mkdirSync(dpG, { recursive: true });
+    var gNodes = [
+        { _id: 'node//g1', meshid: 'mesh//grp1', rname: 'win-host', name: 'GpWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//g2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'GpLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//g3', meshid: 'mesh//grp1', rname: 'off-host', name: 'GpOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//g4', meshid: 'mesh//grp1', rname: 'win-host2', name: 'GpWin2', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbG = { GetAllType: function (t, cb) { cb(null, t === 'node' ? gNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, gNodes.filter(function (x) { return x._id === id; })); } };
+    var sentG = [];
+    var agentsG = { 'node//g1': { send: function (m) { sentG.push(JSON.parse(m)); } }, 'node//g4': { send: function (m) { sentG.push(JSON.parse(m)); } } };
+    var oG = factory({ parent: { db: dbG, datapath: dpG, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsG }, DispatchEvent: function () { } } });
+    var gpAnswer = {
+        values: [
+            { hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat', name: 'DisableInventory', kind: 'DWord', value: '1', policy: 'AppCompatTurnOffProgramInventory', admx: 'AppCompat.admx', pclass: 'Machine' },
+            { hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Dsh', name: 'AllowNewsAndInterests', kind: 'DWord', value: '0', policy: '', admx: '', pclass: '' }
+        ],
+        total: 214, machine: 214, user: 0, admxFiles: 224, admxPolicies: 3562, admxError: '',
+        localPol: { machine: { exists: false, size: 0, time: '' }, user: { exists: false, size: 0, time: '' } },
+        domain: { joined: true, name: 'socrametrics.erfurt', workgroup: '' },
+        lastApply: [{ time: '2026-12-02 11:30', id: 1501, level: 4 }],
+        eventLog: { enabled: true, records: 12 }, eventError: '',
+        admin: false, runAs: 'DOMÄNE\\agent', results: []
+    };
+    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g2' } }, mockRes(function (lin) {
+        check('v6.4.0 gp_list: a Linux device is refused with the reason - group policy is a Windows facility',
+            !!lin.error && /Windows facility/.test(lin.error) && sentG.length === 0, lin);
+        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g3' } }, mockRes(function (off) {
+            check('v6.4.0 gp_list: an offline device is refused - nothing is queued', !!off.error && /offline/i.test(off.error), off);
+            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g1' } }, mockRes(function (d1) {
+                check('v6.4.0 gp_list: dispatches the read-only listing on an invscanner-gp- session (runcommands type 1)',
+                    d1.started === true && sentG.length === 1 && sentG[0].type === 1 &&
+                    String(sentG[0].sessionid).indexOf('invscanner-gp-') === 0 && String(sentG[0].responseid).indexOf('invscanner-gp-') === 0,
+                    sentG[0] && sentG[0].type);
+                var pay = oG.GP_MARKER + Buffer.from(JSON.stringify(gpAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentG[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//g1');
+                var rec = oG.gpResults['g1'] || {};
+                check('v6.4.0 gp answer: consumed, stored per node, the session released and the state file written',
+                    consumed === true && (rec.values || []).length === 2 && rec.total === 214 && rec.listTime !== '' &&
+                    oG.gpPending['node//g1'] == null && fs.existsSync(oG.gpResultsPath), rec.total);
+                check('v6.4.0 gp answer: the joined policy definition, the registry kind and the localized account survive the base64 transport',
+                    rec.values[0].policy === 'AppCompatTurnOffProgramInventory' && rec.values[0].admx === 'AppCompat.admx' &&
+                    rec.values[0].pclass === 'Machine' && rec.values[0].kind === 'DWord' && rec.values[1].policy === '' &&
+                    rec.runAs === 'DOMÄNE\\agent' && rec.admin === false, rec.values[0].policy);
+                check('v6.4.0 gp answer: the ADMX index size, the domain state, the local policy files and the event-log facts are kept',
+                    rec.admxPolicies === 3562 && rec.admxFiles === 224 && rec.domain.joined === true &&
+                    rec.domain.name === 'socrametrics.erfurt' && rec.localPol.machine.exists === false &&
+                    (rec.lastApply || []).length === 1 && rec.eventLog.records === 12, rec.admxPolicies);
+                check('v6.4.0 gp answer: the state file is persisted and reloadable',
+                    (function () {
+                        oG.gpSaveResults();
+                        var o2 = factory({ parent: { db: dbG, datapath: dpG, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.gpLoadResults();
+                        return !!(o2.gpResults['g1'] && (o2.gpResults['g1'].values || []).length === 2 && o2.gpResults['g1'].admxPolicies === 3562);
+                    })());
+                oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_status' } }, mockRes(function (st) {
+                    var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//g1'; })[0] || {};
+                    check('v6.4.0 gp_status: only Windows devices, and it counts values, how many a definition declares, GPOs and the rights',
+                        (st.devices || []).length === 3 && !!w1.last && w1.last.values === 2 && w1.last.total === 214 &&
+                        w1.last.machine === 214 && w1.last.resolved === 1 && w1.last.admxPolicies === 3562 &&
+                        w1.last.domain === true && w1.last.domainName === 'socrametrics.erfurt' &&
+                        w1.last.admin === false && w1.last.ops === 0, w1.last);
+                    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_get', nodeId: 'node//g1' } }, mockRes(function (g) {
+                        check('v6.4.0 gp_get: answers the STORED state without touching the device',
+                            !!(g.data && (g.data.values || []).length === 2) && g.pending === null && sentG.length === 1, sentG.length);
+                        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', ops: JSON.stringify([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: 1 }]) } }, mockRes(function (noc) {
+                            check('v6.4.0 gp_apply: setting a value needs the device name typed, and a wrong one is refused',
+                                !!noc.error && /device name/.test(noc.error) && sentG.length === 1, noc);
+                            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'Falsch', ops: JSON.stringify([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: 1 }]) } }, mockRes(function (wr) {
+                                check('v6.4.0 gp_apply: the typed name is re-checked against the device name on the server',
+                                    !!wr.error && /does not match/.test(wr.error) && sentG.length === 1, wr);
+                                oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'GpWin', ops: JSON.stringify([{ op: 'set', hive: 'hklm', path: 'System\\CurrentControlSet\\Services\\EventLog', name: 'X', type: 'dword', value: 1 }]) } }, mockRes(function (root) {
+                                    check('v6.4.0 gp_apply: a path outside the two policy roots is refused before anything is sent',
+                                        !!root.error && /unusable/i.test(root.error) && sentG.length === 1, root);
+                                    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'GpWin', ops: JSON.stringify([{ op: 'deletekey', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y' }]) } }, mockRes(function (dk) {
+                                        check('v6.4.0 gp_apply: deleting a KEY is not an operation this plugin offers at all',
+                                            !!dk.error && /unusable/i.test(dk.error) && sentG.length === 1, dk);
+                                        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'GpWin', ops: JSON.stringify([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: 1 }]) } }, mockRes(function (ok1) {
+                                            check('v6.4.0 gp_apply: with the typed name it is dispatched on type 1 with the op list base64-embedded',
+                                                ok1.started === true && sentG.length === 2 && sentG[1].type === 1 &&
+                                                String(sentG[1].cmds).indexOf('DisableFileSyncNGSC') < 0 && String(sentG[1].cmds).indexOf('OneDrive') < 0, sentG.length);
+                                            var sid1 = (sentG[1] || {}).sessionid;
+                                            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'GpWin', ops: JSON.stringify([{ op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat', name: 'DisableInventory' }]) } }, mockRes(function (busy) {
+                                                check('v6.4.0 gp exclusion: a second run on the SAME device is refused while one is in flight',
+                                                    !!busy.error && /Another task is running/.test(busy.error) && sentG.length === 2, busy);
+                                                oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid1, result: oG.GP_MARKER + Buffer.from(JSON.stringify({ results: [{ op: 'set', target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive :: DisableFileSyncNGSC', ok: false, error: 'this agent runs as DOMÄNE\\agent without administrator rights - Windows refuses a write to a policy key, so nothing was changed', note: '' }], admin: false, runAs: 'DOMÄNE\\agent' }), 'utf8').toString('base64') }, '', 'node//g1');
+                                                var rec2 = oG.gpResults['g1'] || {};
+                                                check('v6.4.0 gp answer: an APPLY run keeps the listing, so nobody is told to read the device again',
+                                                    (rec2.values || []).length === 2 && (rec2.results || []).length === 1 &&
+                                                    rec2.results[0].ok === false && rec2.total === 214 &&
+                                                    rec2.listTime === rec.listTime, (rec2.values || []).length);
+                                                sentG.length = 0;
+                                                oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_admx', nodeId: 'node//g1', query: 'onedrive' } }, mockRes(function (sa) {
+                                                    check('v6.4.0 gp_admx: the definition search is dispatched as its own run kind, with the query base64-embedded',
+                                                        sa.started === true && sentG.length === 1 && sentG[0].type === 1 &&
+                                                        String(sentG[0].cmds).indexOf('onedrive') < 0 && oG.gpPending['node//g1'].kind === 'admx', sentG.length);
+                                                    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_admx', nodeId: 'node//g1', query: 'a"b' } }, mockRes(function (bq) {
+                                                        check('v6.4.0 gp_admx: a search text with a quoting character is refused before it reaches a device',
+                                                            !!bq.error && /unusable/i.test(bq.error), bq);
+                                                        oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentG[0] || {}).sessionid, result: oG.GP_MARKER + Buffer.from(JSON.stringify({ query: 'onedrive', lang: 'de-DE', files: 224, policies: 3562, matched: 7, hits: [{ name: 'PreventOnedriveFileSync', display: 'Verwendung von OneDrive für die Dateispeicherung verhindern', admx: 'SkyDrive.admx', pclass: 'Machine', key: 'Software\\Policies\\Microsoft\\Windows\\OneDrive', valueNames: ['DisableFileSyncNGSC'], options: [{ id: 'x', kind: 'boolean', valueName: 'DisableFileSyncNGSC', implied: true, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }], results: [] }), 'utf8').toString('base64') }, '', 'node//g1');
+                                                        var rec3 = oG.gpResults['g1'] || {};
+                                                        check('v6.4.0 gp answer: a search keeps the listing and stores its hits with the localized display name and the allowed values',
+                                                            (rec3.values || []).length === 2 && (rec3.admxHits || []).length === 1 &&
+                                                            rec3.admxQuery === 'onedrive' && rec3.admxMatched === 7 && rec3.admxLang === 'de-DE' &&
+                                                            rec3.admxHits[0].display.indexOf('OneDrive') >= 0 &&
+                                                            rec3.admxHits[0].options[0].values.length === 2 &&
+                                                            rec3.admxHits[0].options[0].implied === true, rec3.admxQuery);
+                                                        sentG.length = 0;
+                                                        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_gpo', nodeId: 'node//g1' } }, mockRes(function (rg) {
+                                                            check('v6.4.0 gp_gpo: the RSOP read is its own run kind and is announced as slow',
+                                                                rg.started === true && rg.slow === true && sentG.length === 1 &&
+                                                                oG.gpPending['node//g1'].kind === 'gpo' && sentG[0].type === 1, sentG.length);
+                                                            oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentG[0] || {}).sessionid, result: oG.GP_MARKER + Buffer.from(JSON.stringify({ gpos: [{ name: 'Richtlinien der lokalen Gruppe', path: 'LocalGPO', enabled: 'true', isValid: 'true', filterAllowed: 'true', accessDenied: 'false', somPath: 'Local', appliedOrder: '0', linkEnabled: 'true', noOverride: 'false' }], cses: [{ id: '{00000000-0000-0000-0000-000000000000}', name: '', begin: '2026-12-02T11:30:14', end: '2026-12-02T11:30:35', error: '0' }], readTime: '2026-12-02T11:49:25Z', scope: 'computer', slowLink: false, domain: 'socrametrics.erfurt', exit: 0, ms: 45219, output: '', error: '', results: [] }), 'utf8').toString('base64') }, '', 'node//g1');
+                                                            var rec4 = oG.gpResults['g1'] || {};
+                                                            check('v6.4.0 gp answer: an RSOP run keeps the listing AND the search hits, and stores the GPO list with its localized name',
+                                                                (rec4.values || []).length === 2 && (rec4.admxHits || []).length === 1 &&
+                                                                (rec4.gpos || []).length === 1 && rec4.gpos[0].name.indexOf('lokalen Gruppe') >= 0 &&
+                                                                rec4.gpos[0].path === 'LocalGPO' && (rec4.cses || []).length === 1 &&
+                                                                rec4.gpoScope === 'computer' && rec4.gpoMs === 45219, rec4.gpoScope);
+                                                            sentG.length = 0;
+                                                            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_update', nodeId: 'node//g1' } }, mockRes(function (ru) {
+                                                                check('v6.4.0 gp_update: forcing a refresh needs no typed name (it writes no value of its own) and is announced as slow',
+                                                                    ru.started === true && ru.slow === true && sentG.length === 1 &&
+                                                                    oG.gpPending['node//g1'].kind === 'update', sentG.length);
+                                                                oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentG[0] || {}).sessionid, result: oG.GP_MARKER + Buffer.from(JSON.stringify({ exit: 0, output: 'Die Aktualisierung der Computerrichtlinie wurde erfolgreich abgeschlossen.', ms: 75364, rebootPending: false, results: [] }), 'utf8').toString('base64') }, '', 'node//g1');
+                                                                var rec5 = oG.gpResults['g1'] || {};
+                                                                check('v6.4.0 gp answer: a refresh keeps everything measured before and stores the device text verbatim',
+                                                                    (rec5.values || []).length === 2 && (rec5.gpos || []).length === 1 &&
+                                                                    rec5.updateExit === 0 && rec5.updateMs === 75364 &&
+                                                                    rec5.updateOutput.indexOf('Computerrichtlinie') >= 0 && rec5.rebootPending === false, rec5.updateExit);
+                                                                oG.gpPending['node//g1'] = { nodeid: 'node//g1', kind: 'update', since: Date.now() };
+                                                                oG.gpTimeout(oG.gpPending['node//g1']);
+                                                                var rec6 = oG.gpResults['g1'] || {};
+                                                                check('v6.4.0 gp timeout: a run that never answers is closed as timeout and does NOT erase what was measured before',
+                                                                    rec6.error === 'timeout' && (rec6.values || []).length === 2 &&
+                                                                    (rec6.gpos || []).length === 1 && oG.gpPending['node//g1'] == null, rec6.error);
+                                                                sentG.length = 0;
+                                                                oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_bulk_apply', nodeIds: 'node//g1,node//g4', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: '1' } }, mockRes(function (ba) {
+                                                                    check('v6.4.0 gp_bulk_apply: a fleet write without the explicit acknowledgement is refused',
+                                                                        !!ba.error && /acknowledgement/.test(ba.error) && sentG.length === 0, ba);
+                                                                    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_bulk_apply', nodeIds: 'node//g1,node//g4,node//g2,node//g3', riskAck: 'true', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive', name: 'DisableFileSyncNGSC', type: 'dword', value: '1' } }, mockRes(function (bb) {
+                                                                        check('v6.4.0 gp_bulk_apply: ONE definition goes to every selected online Windows device, and Linux plus offline devices are reported as skipped, never queued',
+                                                                            bb.started === 2 && (bb.devices || []).length === 2 && (bb.skipped || []).length === 2 &&
+                                                                            bb.background === true && sentG.length === 2 &&
+                                                                            bb.skipped.every(function (x) { return /not a Windows device|offline/.test(x.reason); }), bb);
+                                                                        sentG.length = 0;
+                                                                        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_bulk_apply', nodeIds: 'node//g1', riskAck: 'true', hive: 'hklm', path: 'System\\CurrentControlSet\\Services', name: 'X', type: 'dword', value: '1' } }, mockRes(function (bc) {
+                                                                            check('v6.4.0 gp_bulk_apply: a definition outside the policy roots is refused for the WHOLE fleet, not per device',
+                                                                                !!bc.error && /unusable/i.test(bc.error) && sentG.length === 0, bc);
+                                                                            sentG.length = 0;
+                                                                            // the two bulk writes above left their sessions pending - release them, then make ONE device busy
+                                                                            delete oG.gpPending['node//g1'];
+                                                                            oG.gpPending['node//g4'] = { nodeid: 'node//g4', since: Date.now(), kind: 'list' };
+                                                                            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_bulk_update', nodeIds: 'node//g1,node//g4' } }, mockRes(function (bu) {
+                                                                                check('v6.4.0 gp_bulk_update: one gpupdate per online device, a busy device is skipped and the run is announced as slow',
+                                                                                    bu.started === 1 && (bu.skipped || []).length === 1 && bu.slow === true &&
+                                                                                    bu.skipped[0].reason === 'busy with another task' && sentG.length === 1, bu);
+                                                                                delete oG.gpPending['node//g4'];
+                                                                                oG.gpTimeout(oG.gpPending['node//g1']);
+                                                                                oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g1' } }, mockRes(function (p1) {
+                                                                                    oG.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//g1' } }, mockRes(function (p2) {
+                                                                                        check('v6.4.0 gp exclusion: while a policy run is in flight, the share engine refuses the same device',
+                                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                                        oG.gpTimeout(oG.gpPending['node//g1']);
+                                                                                        oG.shPending['node//g1'] = { nodeid: 'node//g1', since: Date.now() };
+                                                                                        oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g1' } }, mockRes(function (p3) {
+                                                                                            check('v6.4.0 gp exclusion: and the other way round - a device with a share run refuses a policy run',
+                                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                            delete oG.shPending['node//g1'];
+                                                                                            var srcAll = pluginSrc();
+                                                                                            check('v6.4.0 gp exclusion: every other engine checks gpPending (one runcommands session per agent)',
+                                                                                                (srcAll.match(/gpPending/g) || []).length >= 15 &&
+                                                                                                srcAll.indexOf('obj.gpPending[nodeid] != null) continue;') >= 0 &&
+                                                                                                srcAll.indexOf('obj.gpPending && obj.gpPending[job.nodeid] != null') >= 0,
+                                                                                                (srcAll.match(/gpPending/g) || []).length);
+                                                                                            check('v6.4.0 gp policy: nothing runs automatically - no sweep, no schedule, no pump and no interval setting',
+                                                                                                srcAll.indexOf('gpSweepOnce') < 0 && srcAll.indexOf('schedulePolicies') < 0 &&
+                                                                                                srcAll.indexOf('gpPump') < 0 && srcAll.indexOf('gpStartBatch') < 0 &&
+                                                                                                srcAll.indexOf('obj.gpTargetNodes') < 0 && srcAll.indexOf('policyCollectIntervalHours') < 0);
+                                                                                            check('v6.4.0 gp policy: no script of this engine ever deletes a registry KEY or writes outside the two roots',
+                                                                                                [gList, gAdmx, gGpo, gApply, gUpd].every(function (src) {
+                                                                                                    return src.indexOf('Remove-Item -Recurse') < 0 && src.indexOf('reg delete') < 0 &&
+                                                                                                        src.indexOf('LoadKey') < 0 && src.indexOf('reg load') < 0;
+                                                                                                }) && gApply.indexOf('$invRoots') >= 0);
+                                                                                            var logTxt = '';
+                                                                                            try { logTxt = fs.readFileSync(oG.gpLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                                                            check('v6.4.0 gp log: names the run kind, the value NAME and the actor, but never a value, a path or a search text',
+                                                                                                logTxt.indexOf('list dispatched by admin') >= 0 &&
+                                                                                                logTxt.indexOf('apply dispatched by admin (device name confirmed): set hklm\\DisableFileSyncNGSC') >= 0 &&
+                                                                                                logTxt.indexOf('bulk apply dispatched by admin') >= 0 &&
+                                                                                                logTxt.indexOf('policy definition search dispatched by admin') >= 0 &&
+                                                                                                logTxt.indexOf('onedrive') < 0 && logTxt.indexOf('SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive') < 0 &&
+                                                                                                logTxt.indexOf('DOMÄNE') < 0, logTxt.substring(0, 240));
+                                                                                            oG.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'policies' } }, mockRes(function (lg) {
+                                                                                                check('v6.4.0 get_log: type policies tails group-policies.log and names the file',
+                                                                                                    !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('group-policies.log') >= 0, lg && lg.file);
+                                                                                                next();
+                                                                                            }), user);
+                                                                                        }), user);
+                                                                                    }), user);
+                                                                                }), user);
+                                                                            }), user);
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

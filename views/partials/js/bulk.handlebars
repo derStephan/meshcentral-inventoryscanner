@@ -52,8 +52,19 @@
                 },
                 {
                     key: 'services', label: 'Services', items: [
-                        { key: 'svclist', label: 'Read services', help: 'bk.svclist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'svclist', label: 'Read services', help: 'bk.svclist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'shares', label: 'Shared folders', items: [
                         { key: 'shlist', label: 'Read shared folders', help: 'bk.shlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    key: 'policy', label: 'Group policy', items: [
+                        { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
+                        { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
+                        { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' }
                     ]
                 },
                 {
@@ -151,6 +162,16 @@
                     + '<input id="bkPw1" type="password" class="filter-input" style="min-width:170px" placeholder="new password (8-120)" autocomplete="new-password">'
                     + '<input id="bkPw2" type="password" class="filter-input" style="min-width:140px" placeholder="repeat" autocomplete="new-password"></div>'
                     + '<div class="hint">One password for the chosen administrator account on every selected ONLINE device, one run per device. The password is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again. Offline and unsupported devices are reported as skipped, never queued.</div>';
+            } else if (key === 'gpset') {
+                extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
+                    + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
+                    + '<input id="bkGpPath" type="text" class="filter-input" style="min-width:330px" placeholder="SOFTWARE\\Policies\\Microsoft\\Windows\\..." data-help="bk.gppath">'
+                    + '<input id="bkGpName" type="text" class="filter-input" style="min-width:170px" placeholder="value name" data-help="bk.gpname">'
+                    + '<select id="bkGpType" class="filter-select" data-help="bk.gptype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable (REG_EXPAND_SZ)</option><option value="multistring">text list (REG_MULTI_SZ)</option></select>'
+                    + '<input id="bkGpValue" type="text" class="filter-input" style="min-width:150px" placeholder="value" data-help="bk.gpvalue"></div>'
+                    + '<div class="hint">The path must be under <code>SOFTWARE\\Policies</code> or <code>SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies</code> - 3514 of the 3560 policy definitions of a real Windows 11 live there, and the other 46 (services, drivers, shell) are refused with the reason. The exact key and value name of any policy can be read off the device itself in its Manage dialog (Group policy &gt; Policy values &gt; search the definitions). Offline, non-Windows and busy devices are reported as skipped, never queued.</div>';
+            } else if (key === 'gpforce') {
+                extra = '<div class="hint">One <code>gpupdate /force</code> per device, started in parallel. Measured at about 75 seconds per device on a domain member - the page keeps polling while runs are in flight. It writes no value of its own, but it applies the policy the domain and the local machine define.</div>';
             } else if (key === 'syslogs') {
                 extra = '<div class="hint">Reads the error and warning events of the last 14 days plus each device\'s own log files. Searching the stored events of the whole fleet is under Devices &gt; Logs &amp; events.</div>';
             } else if (key === 'asset') {
@@ -192,7 +213,10 @@
                 case 'tsklist': return 'Runs the READ-ONLY listing of scheduled tasks (Windows) or cron jobs and systemd timers (Linux). Creating or changing a task is per device in the Manage dialog.';
                 case 'stalist': return 'Runs the READ-ONLY listing of what starts automatically: the Windows Run keys, the Startup folders and their enabled/disabled state, or the XDG autostart entries on Linux. Enabling or disabling one entry is per device in the Manage dialog.';
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
-                case 'shlist': return 'Runs the READ-ONLY listing of the shares this device offers: the folder behind each share, who the share permissions let in (identities are keyed by SID, so a localized Windows reads them correctly), the permissions of the folder itself, whether the folder is still there and who has files open. On Linux it lists the Samba sections and the NFS exports. Nothing is changed, and the devices you tick are the devices it reads.';
+                case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
+            case 'gpset': return 'Writes ONE policy value to every selected online Windows device, one run per device - the same shape as setting one administrator password on many devices. Only a VALUE under the two group-policy roots is ever written, never a key and never anything outside those roots; the device re-checks the root itself. The result per device names the value that was there before, so the change can be undone. A domain policy overwrites a local value at the next refresh, so on a domain member the change may not stick.';
+            case 'gpforce': return 'Runs gpupdate /force on every selected online Windows device, one run per device, so each device re-reads the policy it already has. Measured at about 75 seconds per device on a domain member; the runs happen in parallel, one per agent. It writes no value of its own, but it DOES apply whatever the domain and the local machine define - including a local value you set here. Offline, non-Windows and busy devices are reported as skipped, never queued.';
+            case 'shlist': return 'Runs the READ-ONLY listing of the shares this device offers: the folder behind each share, who the share permissions let in (identities are keyed by SID, so a localized Windows reads them correctly), the permissions of the folder itself, whether the folder is still there and who has files open. On Linux it lists the Samba sections and the NFS exports. Nothing is changed, and the devices you tick are the devices it reads.';
                 case 'licenses': return 'Reads the license keys with the configured rules - read-only, as SYSTEM, only while the master switch under Software &gt; License keys is on. The keys stay on this server and are never logged.';
                 case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
                 case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
@@ -260,6 +284,35 @@
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
+            if (key === 'gpset') {
+                var gh = ($('bkGpHive') || {}).value || 'hklm';
+                var gpa = (($('bkGpPath') || {}).value || '').trim();
+                var gpn = (($('bkGpName') || {}).value || '').trim();
+                var gt = ($('bkGpType') || {}).value || 'dword';
+                var gv = (($('bkGpValue') || {}).value || '').trim();
+                if (!gpa || !gpn) { showMsg('bkMsg', 'A policy value needs a path and a name.', false); return; }
+                if (gv === '') { showMsg('bkMsg', 'The value is empty - this option sets a value, it does not delete one.', false); return; }
+                // a fleet write gets an explicit acknowledgement that names the number of devices, because one
+                // wrong value would otherwise land on all of them at once
+                if (!window.confirm('Write ' + gpn + ' under ' + gh.toUpperCase() + '\\' + gpa + ' to ' + ids.length + ' selected online device(s)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'One run per device. The result names the previous value on each device, so the change can be undone. On a domain member a domain policy overwrites a local value at the next refresh.')) { return; }
+                post('gp_bulk_apply', { nodeIds: csv, hive: gh, path: gpa, name: gpn, type: gt, value: gv, riskAck: 'true' }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    showMsg('bkMsg', 'Policy write started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'gpforce') {
+                if (!window.confirm('Force ' + ids.length + ' selected online device(s) to re-read their policy now (gpupdate /force)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'About 75 seconds per device, all runs in parallel. Nothing is written by this plugin, but each device applies the policy the domain and the local machine define.')) { return; }
+                post('gp_bulk_update', { nodeIds: csv }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var sk2 = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    showMsg('bkMsg', 'gpupdate started on ' + d.started + ' device(s).' + (sk2 ? ' Skipped: ' + sk2 : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
             if (key === 'asset') {
                 // the only operation that sends data OFF this server -> explicit consent every time
                 if (!window.confirm('Push the inventory of ' + ids.length + ' selected device(s) (' + label + ') to the external asset-management system? This leaves the server.')) { return; }
@@ -267,7 +320,7 @@
                 return;
             }
             if (key === 'syslogs' && !window.confirm('Read the error/warning events of ' + ids.length + ' selected device(s)? This is read-only on every device.')) { return; }
-            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
+            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', gplist: 'gp_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
             if (!route) { showMsg('bkMsg', 'This option has no batch run.', false); return; }
             Promise.all(ids.map(function (id) { return post(route, { nodeId: id }); })).then(function (rs) {
                 var errs = rs.filter(function (r) { return r && r.error; });
