@@ -74,6 +74,7 @@
   "dlPane",
   "dlRefreshBtn",
   "dlRunInfo",
+  "dlShTotal",
   "dlStaTotal",
   "dlSvcTotal",
   "dlTree",
@@ -463,6 +464,10 @@
    "len": 110
   },
   {
+   "head": "' + (d.shWide || 0) + ' to all accounts' + (d.shMaps ? (' &middot; ' + d.shMaps ",
+   "len": 171
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -705,6 +710,58 @@
   {
    "head": "a ' + esc(svc.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(svc",
    "len": 142
+  },
+  {
+   "head": "+ ' + (ps.length - 8) + ' more",
+   "len": 30
+  },
+  {
+   "head": "+ ' + (ps.length - 5) + ' more (the folder, not the share)",
+   "len": 58
+  },
+  {
+   "head": "never read - nothing about this device\\'s shares is stored yet.",
+   "len": 63
+  },
+  {
+   "head": "this device shares nothing' + (isLinux ? ' (no Samba section and no NFS export w",
+   "len": 143
+  },
+  {
+   "head": "' + (s.path ? esc(s.path) : ' no folder ') + '",
+   "len": 46
+  },
+  {
+   "head": "' + esc(s.description) + '",
+   "len": 26
+  },
+  {
+   "head": "' + esc((s.openWho || []).join(', ')) + '",
+   "len": 41
+  },
+  {
+   "head": "' + (isLinux ? 'Exports are written as ONE FILE PER SHARE into /etc/exports.d/in",
+   "len": 946
+  },
+  {
+   "head": "no persisted network drive in any loaded profile' + (d.skippedUsers ? (' (' + d.",
+   "len": 241
+  },
+  {
+   "head": "read-only: these belong to the user, and a password for one is never asked for, ",
+   "len": 95
+  },
+  {
+   "head": "' + (d.unresolved || 0) + ' permission entry(ies) are shown by their SID: it is ",
+   "len": 398
+  },
+  {
+   "head": "a ' + esc(sh.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sh.p",
+   "len": 140
+  },
+  {
+   "head": "this device is offline - everything below is the last stored read.",
+   "len": 66
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

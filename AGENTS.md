@@ -161,6 +161,7 @@ Consequences an agent must respect:
 | `lib/tasksched.js` | scheduled tasks & cron jobs on a device (issue #13, v5.10.0): READ-ONLY listing (`tsk_list`/`tsk_get`) of the Windows Task Scheduler (`Get-ScheduledTask` + `Get-ScheduledTaskInfo`; state, first action, trigger kinds from the locale-independent CIM class name, principal, last/next run, last result, missed runs, `\Microsoft\` flagged as protected, own tasks sorted first, `total` reported so the 200-task cap is visible) and of Linux cron (`/etc/cron.d`, `/etc/crontab`, both user-crontab spool layouts) plus the systemd timers; mutations (`tsk_apply`) as a DATA-ONLY op list validated by `tskSanitizeOp`/`tskSanitizeOps` (enable/disable/delete/run/create/change - the ONE engine where a caller-supplied command is deliberately accepted, capped at 300/500 characters, stripped of control characters, and used as a cmdlet parameter or cron-file value, never as script text). Windows: `Register/Set/Unregister/Enable/Disable/Start-ScheduledTask`, triggers built from a closed vocabulary (`New-ScheduledTaskTrigger`), run-as SYSTEM or a named account with an **S4U logon - no password is ever asked for, stored or sent** (asserted). Linux: writes ONLY `/etc/cron.d/<name>` (root:root 0644, existing name refused, `%` escaped, name re-validated on the device), disable/enable by renaming to `.disabled` (cron ignores dotted names), delete by removing that file; `/etc/crontab`, user crontabs and systemd timers stay read-only and `run` is refused with a reason. **Operating-system tasks under `\Microsoft\` are refused for every mutation - server-side from the stored listing (`tskProtectedTarget`) AND again in the device script.** Create/change/delete/run need the typed device name (re-checked server-side). Sessions `invscanner-tsk-`, marker `@@INVTSK@@`, `tskPending` in every pump and dispatch, state `scheduled-tasks.json`, log `scheduled-tasks.log` (operation, task name, actor, confirmation - NEVER the command line, which can carry a token). Client transcript `invscanner-tasksched.log` via `psTranscriptLines`. No switch, no interval, no sweep. |
 | `lib/startup.js` | startup programs of a device (issue #15, v6.1.0): READ-ONLY listing (`sta_list`/`sta_get`) of everything that starts on its own - Windows machine Run key, its 32-bit `WOW6432Node` twin, both RunOnce keys, the all-users Startup folder and the same four places of every LOADED user hive (`Registry::HKEY_USERS\<SID>`, a hive is NEVER mounted), each with the enabled/disabled state Windows keeps in `Explorer\StartupApproved\{Run,Run32,StartupFolder}`; Linux the XDG autostart `.desktop` files (a user's own `~/.config/autostart` editable, `/etc/xdg/autostart` read-only because it belongs to a package). Mutations (`sta_apply`) are the REVERSIBLE PAIR ONLY - enable and disable, as a DATA-ONLY op list validated by `staSanitizeOp`/`staSanitizeOps`: Windows writes the same 12-byte StartupApproved value Task Manager writes (byte 0 = 2 enabled / 3 disabled + a FILETIME), into the SAME subkey the listing found it in (`appr`, so a 32-bit entry is never written into `Run`); Linux sets or removes `Hidden=true`, rewriting the file through a redirect so a root run cannot take the file's ownership from the user. NO delete (a vendor entry could not be restored) and NO create (that is a scheduled task with an at-logon trigger). The device re-checks that the entry exists, refuses a RunOnce entry and an unloaded hive; the server refuses an entry the stored listing does not contain, and a wrong bitness claim too. **Measured state bytes on a real Windows 11 build 26300: `0x02` enabled, `0x03` disabled, `0x04` ALSO enabled** (the HKLM `SecurityHealth` entry carries it while its process runs) - so only `0x03` counts as disabled and any other byte is reported together with its raw value. No typed device name (nothing is destroyed), no switch, no interval, no sweep. Sessions `invscanner-sta-`, marker `@@INVSTA@@`, `staPending` in every pump and dispatch, state `startup-programs.json`, log `startup-programs.log` (operation, entry name, actor and counts - never a command line), client transcript `invscanner-startup.log` via `psTranscriptLines`. |
 | `lib/services.js` | services of a device (issue #16, v6.2.0): READ-ONLY listing (`svc_list`/`svc_get`) of every service - Windows `Win32_Service` (name, display name, state, start mode incl. the delayed-automatic flag, account, binary path, description, pid, exit code, dependent count) and Linux the systemd service units (`systemctl list-units` joined with `list-unit-files`: runtime state, enablement, description, and whether the unit file is the administrator's own). Mutations (`svc_apply`) as a DATA-ONLY op list validated by `svcSanitizeOp`/`svcSanitizeOps`: start, stop, restart, enable, disable, change, create - **no delete**, because a service registration this plugin removed could not be restored (account, dependencies and recovery actions are not all recoverable from a listing). Windows writes through `Set-Service`/`Start-Service`/`Stop-Service`/`Restart-Service`/`New-Service` and `sc.exe` for the delayed-automatic flag and the binary path (measured: `sc.exe` REJECTS option and value in one argv, so every argument is its own argv element - which also makes injection impossible); Linux writes a unit file ONLY into `/etc/systemd/system` (a package unit is refused, a distribution update would undo the edit) plus `systemctl daemon-reload`. **THREE refusals, each checked server-side AND again on the device:** the service that runs the agent (stopping it would cut the only way back - detected by walking the script's own process ancestry and comparing process ids and normalized binary paths), a service whose configuration Windows will not show (`StartMode = Unknown`, measured on four services), and a `create` for a name that already exists. Kernel drivers (`Win32_SystemDriver`, the Boot/System start types) are deliberately NOT listed. No credential is ever handled: a new service runs as LocalSystem, and changing the logon account is not offered because it needs a password. Stop/restart/disable/change/create need the typed device name (re-checked server-side); start and enable need a plain confirmation. Sessions `invscanner-svc-`, marker `@@INVSVC@@`, `svcPending` in every pump and dispatch, state `services.json`, log `services.log` (operation, service name, actor, confirmation - never a binary path or a description), client transcript `invscanner-services.log`. No switch, no interval, no sweep. |
+| `lib/shares.js` | shared folders of a device (issue #17, v6.3.0): READ-ONLY listing (`sh_list`/`sh_get`) of what a device shares - Windows `Get-SmbShare` (with `Win32_Share` as the fallback) and its `SecurityDescriptor` parsed by `RawSecurityDescriptor`, the folder's own NTFS ACL via `Get-Acl`, whether the folder still exists, `Get-SmbOpenFile` for who has files open, and the persisted network drives of every LOADED hive (`Registry::HKEY_USERS\<sid>\Network`, a hive is never mounted); Linux the Samba sections from `testparm -s` (the RUNNING configuration, so a registry backend is read correctly too) and the NFS exports from `exportfs -v` with `/var/lib/nfs/etab` as the fallback, each marked with the file that defines it. Mutations (`sh_apply`) as a DATA-ONLY op list validated by `shSanitizeOp`/`shSanitizeOps`: create, change, delete, grant, revoke, block, unblock - **share permissions only**: no script this engine builds contains `Set-Acl`, `icacls`, `setfacl` or a recursive `chmod`/`chown` (asserted), so the folder's own permissions stay read-only. **Identity is ALWAYS the SID** the listing reported; nothing in the module ever turns a name into a SID (measured: 42 s and then a failure on a German domain member, while SID→name answers in 0-8 ms), and the name lookup is bounded by a well-known SID table (every entry measured), a 10 s budget (`SH_NAME_BUDGET_MS`) and two never-asked SID families (`shSidNeverTranslate`: app containers with a SID history - measured at 42 s - and integrity labels). Windows writes through the seven `*-SmbShare*` cmdlets with hashtable splatting and mandatory `-Force`; Linux writes ONLY `/etc/exports.d/invscanner-<name>.exports` (root:root 0644, name re-validated on the device) plus `exportfs -r`, never `/etc/exports`. **Refusals, each checked server-side AND again on the device:** the built-in administrative shares (`C$`, `ADMIN$`, `IPC$`), a clustered share, a Samba share (its `smb.conf` is never rewritten), an NFS export another file defines, a `create` for an existing name, a missing folder, and an identity with no entry in that share. Delete IS offered (a share is name+path+description+permissions, all captured by one read, so the result names what to create again; folder and data are never touched). Create/change/delete/grant need the typed device name (re-checked server-side); revoke/block/unblock need a plain confirmation. Whether the agent may write at all is MEASURED (`IsInRole(Administrator)`, 110 ms; `id -u` on Linux) and reported as `admin`/`runAs`, and the gate sits AT the write (`$invMustWrite` / `inv_must_write`) so a run without rights still gets every structural refusal. Sessions `invscanner-sh-`, marker `@@INVSHR@@`, `shPending` in every pump and dispatch, state `shared-folders.json`, log `shared-folders.log` (operation, share name, actor, confirmation - never a folder path, an account name or a SID), client transcript `invscanner-shares.log`, watchdog `SH_TIMEOUT_MS` for a listing and `shApplyTimeoutMs(ops)` for a run. No switch, no interval, no sweep. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -277,6 +278,17 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     will not show is never changed, kernel drivers are not listed at all, and no logon password is ever
     handled. Everything that can take a machine out of service needs the device name typed. No schedule, no
     sweep, nothing runs automatically.
+ 18. **Shared folders per device** (two branches of the Manage dialog, its read-only fleet run under Bulk
+    operations; v6.3.0, issue #17): list what a device shares - Windows SMB shares with their share permissions,
+    the folder's own NTFS permissions beside them, whether the folder still exists, who has files open and which
+    network drives the logged-on users persisted; Linux the Samba sections and the NFS exports - and create,
+    change, remove, grant, revoke, deny or lift a deny entry. The scope is exactly the issue's answer: **share
+    permissions are writable, NTFS permissions are read-only**. An identity is always the SID the device reported
+    (never a name resolved on the server, which measured 42 s and then failed on a localized domain member), the
+    built-in administrative shares, clustered shares and Samba's `smb.conf` are listed but never written, a
+    removal never touches the folder or its files and reports what to create again, and whether the agent has
+    administrator rights at all is measured and said once instead of answered as eight access-denied lines. No
+    schedule, no sweep, nothing runs automatically.
 
 ## Verified API facts (do not guess)
 
@@ -413,7 +425,7 @@ POST body `action=`:
     failed packages additionally get one `FAILED` line per package in `winget-update.log`, and upgraded
      packages that match (exactly or as substring) an ignore entry raise a `WARNING` line there |
 | `wg_programs` | â€” | the PACKAGES view (v3.0.0): aggregates `wgResults` per package id -> `{packages:[{id,name,ready,ok,failed,skipped,devices:[{node,label,state,from,to,time,dry}]}],note}` (â‰¤400 packages, â‰¤200 devices each, sorted by ready+failed). `label` = admin given name first, then host name, then id; results of deleted devices are dropped; `not-installed` counts into `skipped` |
-| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup\|services | whitelisted log tail (last 300 lines) |
+| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup\|services\|shares | whitelisted log tail (last 300 lines) |
 | `sw_files` | â€” | installer library `{files:[{id,name,ext,size,sha256,time,by}], parts:[{uploadId,bytes}], limits:{chunkBytes,maxBytes,exts}, note}` |
 | `sw_upload` | `uploadId` (hex 8..40), `name`, `index`, `data` (base64url â‰¤ `chunkBytes` raw), `last` | chunked upload into `software/parts/<id>.part`; `{ok,next}`, order-error `{error,next,have}` or `{done,file}` (hash computed, committed as immutable `<newid>.<ext>`) |
 | `sw_delete_file` | `fileId` | removes an unused library entry + its file; refused (error) while a NOT-done task references it |
@@ -466,6 +478,10 @@ POST body `action=`:
 | `svc_list` | `nodeId` | (v6.2.0) dispatches the READ-ONLY listing on one Windows/Linux device (`invscanner-svc-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. Stored in `services.json` with its own `listTime`, so an apply run never wipes it |
 | `svc_get` | `nodeId` | (v6.2.0) the STORED listing of one device (`{data:{time,listTime,platform,services,total,ownService,results,error}, pending}`); no device traffic - this is what the two Manage-dialog branches render |
 | `svc_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for stop/restart/disable/change/create) | (v6.2.0) runs a validated DATA-ONLY op list on ONE device: start/stop/restart/enable/disable/change/create (≤ 20 ops, one unusable op refuses the whole list). `confirm` is re-checked against the device name; an op must name a service the stored listing reported (a `create` must NOT); the agent's own service and a service whose configuration is unreadable are refused before dispatch and again on the device; a service name never becomes script text (it travels base64 and is passed as one argv element). There is no delete. Offline/unsupported/busy devices answer an error, they are never queued |
+| `sh_status` | — | (v6.3.0, issue #17) every Windows/Linux device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,shares,total,open,wide,broken,hidden,readOnly,admin,runAs,maps,ops,error}|null,pending}], running}` - `open` counts the shares that grant modify or full access to Everyone/Anonymous/Guests (the identities that need no sign-in), `wide` the shares open to every authenticated account, `broken` the shares whose folder is gone, `readOnly` the ones this plugin will never change, and `admin:false` means this agent cannot change anything on that device |
+| `sh_list` | `nodeId` | (v6.3.0) dispatches the READ-ONLY listing on one Windows/Linux device (`invscanner-sh-` session, type 1 / type 3); refused offline, on other platforms and while any engine holds the device. Stored in `shared-folders.json` with its own `listTime`, so an apply run never wipes it |
+| `sh_get` | `nodeId` | (v6.3.0) the STORED listing of one device (`{data:{time,listTime,platform,source,shares,total,maps,users,skippedUsers,openError,admin,runAs,unresolved,namesFromTableOnly,samba?,nfsd?,results,error}, pending}`); no device traffic - this is what the two Manage-dialog branches render |
+| `sh_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for create/change/delete/grant) | (v6.3.0) runs a validated DATA-ONLY op list on ONE device: create/change/delete/grant/revoke/block/unblock (≤ 20 ops, ≤ 20 permission entries on a create, one unusable op refuses the whole list). `confirm` is re-checked against the device name; an op must name a share the stored listing reported (a `create` must NOT) and a built-in administrative, clustered, Samba or foreign-defined share is refused before dispatch and again on the device; identities travel as the SID the listing reported, never as a name resolved on the server; no folder (NTFS) permission is ever written. Offline/unsupported/busy devices answer an error, they are never queued |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -570,22 +586,22 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 1. **Devices > Device list is INFORMATION.** One row per device with the stored facts (findings, licenses,
    accounts, events, network, tasks, startup entries, services, update state, OS state) and exactly ONE button:
    *Manage*. No checkboxes, no per-row action buttons, no bulk bar, no logs at the bottom of the page. The columns
-   are sortable, the filter is client-side, and six column headers carry a fleet total (`dlUsersTotal`,
-   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`, `dlSvcTotal`) summed over ALL devices - never over
-   the filtered view.
+   are sortable, the filter is client-side, and seven column headers carry a fleet total (`dlUsersTotal`,
+   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`, `dlSvcTotal`, `dlShTotal`) summed over ALL devices -
+   never over the filtered view.
 2. **The Manage dialog is the per-device workplace.** `dlOpenManage(id)` opens `#invModal` and renders a TREE
-   (`dlTree()`: 8 groups, 21 branches) on the left and ONE branch pane on the right - "one branch open at a
-   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The seven stored
-   answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`, `sta_get`, `svc_get`) are fetched
-   in ONE `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status poll cannot
-   refetch.
+   (`dlTree()`: 9 groups, 23 branches) on the left and ONE branch pane on the right - "one branch open at a
+   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The eight stored
+   answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`, `sta_get`, `svc_get`, `sh_get`) are
+   fetched in ONE `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status
+   poll cannot refetch.
    A branch that does not apply to the device is STILL LISTED (marked `n/a`) and its pane explains why -
    hiding it would read like a bug. Branch renderers live with their engine: `netIfPane`/`netRoutesPane`/
    `netWlanPane` (js/netsettings), `tskWinPane`/`tskCronPane`/`tskTimersPane` (js/tasksched), `staPane`
-   (js/startup), `svcWinPane`/`svcSysdPane` (js/services), the rest in
+   (js/startup), `svcWinPane`/`svcSysdPane` (js/services), `shWinPane`/`shNixPane` (js/shares), the rest in
    js/devicelist (`dlBrOverview`, `dlBrFindings`, `dlBrSoftware`, `dlBrWinget`, `dlBrOs`, `dlBrWu`,
    `dlBrRestart`, `dlBrReset`, `dlBrUsers`, `dlBrLicense`, `dlBrEvents`, `dlBrDevLogs`).
-   The *Logs of this device* branch tails ALL fourteen plugin logs (`DL_DEVLOGS`) and filters them to the lines
+   The *Logs of this device* branch tails ALL fifteen plugin logs (`DL_DEVLOGS`) and filters them to the lines
    of this device client-side - every log line starts with the node id.
 3. **Devices > Bulk operations is the fleet workplace.** `bkTree()` lists every option that can run on several
    devices, in the SAME group order as the dialog tree, one option open at a time. Each pane shows the
@@ -613,7 +629,7 @@ in the shell (`#globalMsgs`) so an action started in one register can report int
 restructure needed them): check.js fails when the composed panel script CALLS a function that is not defined
 anywhere in it (a rename across partials leaves a caller behind, and nothing else notices), and test-views
 fails when an element the script binds a listener to does not exist in the rendered page (one missing id and
-the whole panel dies at load). test-views additionally names all 57 per-device actions and all 13 bulk
+the whole panel dies at load). test-views additionally names all 69 per-device actions and all 14 bulk
 operations and demands every one of them is still reachable.
 
 - **View composition (v5.3.0, counts and shell content updated in v6.0.0):** the panel is no longer one
@@ -849,6 +865,8 @@ operations and demands every one of them is still reachable.
 <plugins/inventoryscanner>/startup-programs.log  startup audit log, rotated at ~5 MB (never a command line)
 <plugins/inventoryscanner>/services.json         last service listing/run per device (v6.2.0)
 <plugins/inventoryscanner>/services.log          service audit log, rotated at ~5 MB (never a binary path)
+<plugins/inventoryscanner>/shared-folders.json   last share listing/run per device (v6.3.0)
+<plugins/inventoryscanner>/shared-folders.log    share audit log, rotated at ~5 MB (never a folder path or a SID)
 <datapath>/../meshcentral-files/tmp/invsw-*.ext   staging for the agent wget (MeshCentral's own temp area;
                                   swept after task close and >24 h; NOT under the plugin folder, because
                                   agentdownload.ashx serves exclusively from <filespath>/tmp)
@@ -965,6 +983,13 @@ two platforms have nothing in common but the idea: a *Services* column whose red
 should run but do not, one create-or-change form per branch, and the read-only listing as a bulk option. Its one
 `select` chooses a START TYPE of the service in the open dialog - again a property of that device, not a device
 selection.
+The shared-folders engine (v6.3.0, issue #17) follows the same shape with TWO branches (Windows file shares,
+Samba & NFS): a *Shares* column whose red number counts the shares that are open to Everyone/Anonymous/Guests and
+those whose folder is gone, one create-or-change form per branch with a permission list you fill before creating,
+and the read-only listing as a bulk option. Its three `select`s choose a permission RIGHT, a caching mode and a
+directory-listing mode of the share in the open dialog - properties of that device, not a device selection. It is
+the only engine whose column also reports a fact about the agent itself (`no admin rights`), because a device whose
+agent runs as an ordinary user can be read but never changed, and saying so beats eight identical refusals.
 
 ## Winget auto-update engine (verified contracts)
 
@@ -1582,7 +1607,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 1064 behavioral assertions at v6.2.0 (112 steps; 1064 PASS + 9 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 1130 behavioral assertions at v6.3.0 (113 steps; 1130 PASS + 10 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -1630,7 +1655,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   family: `show_cpe` is a **GET** action (posting it answers an error, not a list - call `obj.showCustomCpe` directly),
   and the license rules travel in a **plain base64** blob INSIDE the script while `wgTransport` gzips the whole script,
   so reading the rule values back needs two decode steps, not one.
-- `tools/test-panel.js`: 101 assertions at v6.2.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 21 branches for a Windows AND a Linux device from mock answers shaped like the real ones, asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all thirteen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), that the service branch marks the agent's own service and an unreadable configuration instead of offering buttons for them, that a service which is automatic but not running is flagged, that the benign 1077 exit code is not shown as noise, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
+- `tools/test-panel.js`: 123 assertions at v6.3.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 23 branches for a Windows AND a Linux device from mock answers shaped like the real ones (the share mocks are the measured answer of the audit machine, German names included), asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all fifteen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), that the service branch marks the agent's own service and an unreadable configuration instead of offering buttons for them, that a service which is automatic but not running is flagged, that the benign 1077 exit code is not shown as noise, that the share branch gives buttons ONLY to the one editable share while the built-in ones carry their reason, that Everyone with full control is the red number, that every permission row shows its SID, that an agent without administrator rights is named in the branch header, that a Samba section is read-only while an export of ours is not, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
 - `tools/test-views.js`: compiles all three views and renders them with mock data **and empty data**;
  without
   handlebars it SKIPs locally but FAILS when the `CI` environment variable is set (v4.3.0). Since v5.3.0 it
@@ -3033,4 +3058,104 @@ v6.2.0 (this release): issue #16 - manage the services of a device, in the Manag
   four route contracts, the log whitelist, the file list, feature 17, the panel-structure counts, the
   device-selection note and this history). No settings key was added: the engine has nothing to configure.
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.1.0 -> 6.2.0.
-
+v6.3.0 (this release): issue #17 - manage the shared folders of a device, in the Manage dialog.
+- **New module `lib/shares.js`, no new page.** Reading is one read-only script per device: Windows `Get-SmbShare`
+  (with `Win32_Share` as the fallback) plus its `SecurityDescriptor` parsed by `RawSecurityDescriptor`, the folder's
+  own NTFS ACL via `Get-Acl`, whether the folder still exists, `Get-SmbOpenFile` for who has files open, and the
+  persisted network drives of every LOADED hive (`Registry::HKEY_USERS\<sid>\Network` - a hive is never mounted);
+  Linux the Samba sections from `testparm -s` (the RUNNING configuration, so a registry backend is read correctly
+  too) and the NFS exports from `exportfs -v` with `/var/lib/nfs/etab` as the fallback. Changing is a DATA-ONLY op
+  list: create, change, delete, grant, revoke, block, unblock. Routes `sh_status`/`sh_list`/`sh_get`/`sh_apply`,
+  sessions `invscanner-sh-`, marker `@@INVSHR@@`, state `shared-folders.json`, log `shared-folders.log`, `get_log`
+  type `shares`, and `shPending` joined the one-runcommands-session-per-agent rule in the fourteen other engines.
+- **The scope is exactly the answer the issue got: share permissions are writable, NTFS permissions are
+  read-only.** The folder ACL is read and shown beside the share ACL - what an account can really reach is the
+  tighter of the two, so showing only one of them would be misleading - but no script this engine builds contains
+  `Set-Acl`, `icacls`, `setfacl` or a recursive `chmod`/`chown` (asserted). Delete IS offered here, unlike
+  services: a share is its name, folder, description and permission entries, all captured by one read, so the run
+  reports exactly what to create again to undo it, and neither the folder nor a file in it is touched.
+- **Identity is always the SID, and that rule was measured, not assumed.** On one German domain member the
+  name->SID direction took 42 s for `Everyone` and then FAILED, and 21 s for `BUILTIN\Administrators`, while
+  SID->name answers in 0-8 ms; `Get-SmbShareAccess` answers `BUILTIN\Administrators` for one share and the
+  localized `Jeder` for another on the SAME machine, so a name-keyed button could act on the wrong account.
+  Nothing in the module ever resolves a name to a SID (asserted over the whole `lib/` tree): a mutation carries
+  the SID the listing reported, and a name an admin types goes to the cmdlet as one value.
+- **Executing the generated listing on a real Windows 11 (build 26300) found four defects no server-side test
+  could see.** (1) EVERY share reported zero permissions: the loop variable `$invState` (the share state) silently
+  overwrote the name-lookup cache of the same name, so the lookup threw on a string and the inner `catch`
+  swallowed it - the v6.1.0 variable-collision pitfall, in this engine's own code. The cache is `$invCache` now,
+  and the listing answers 5 shares with their ACEs, masks and localized names in 1.2 s. (2) With the lookups
+  actually running, the same listing took 44 s: one `S-1-15-3-65536-...` app-container SID cost 42 s and then
+  threw, so `shSidNeverTranslate` now skips the two SID families that are never accounts (app containers with a
+  SID history, integrity labels) and the well-known table is consulted for the rest - back to 1.2 s. (3) Five
+  entries of that table were wrong (`S-1-5-2` is NETWORK, not Anonymous; `S-1-5-3` is BATCH, not Creator server;
+  `S-1-5-9` are the Enterprise Domain Controllers; `S-1-5-10` is SELF; creator SIDs live under `S-1-3`), found by
+  translating 46 SIDs one by one and timing each. (4) `S-1-5-2` was in the "open to everyone" list, which would
+  have flagged every ordinary file server as exposed: an authenticated network logon is a WIDE grant, not an open
+  one, and the two lists now generate the PowerShell rules so script and server cannot disagree.
+- **The whole refusal chain was then executed on that machine**, which is safe by construction because this
+  account is not an administrator: nine operations across six `*-SmbShare*` cmdlets, all bound with `-WhatIf`,
+  answered `wroteNothing=true` and `changedShares=[]`. The structural refusals (built-in share, clustered share,
+  existing name, missing folder, unknown share, identity with no entry) all fired, and only the operations that
+  really would have written answered with the honest rights message - because the rights check sits AT the write
+  (`$invMustWrite` on Windows, `inv_must_write` on Linux) instead of in front of the guards. The listing reports
+  `admin`/`runAs` (measured: `IsInRole(Administrator)` costs 110 ms, and `SecurityOperator` THROWS on a machine
+  without that right, so it is never asked), and the panel says it in the column and in the branch header instead
+  of letting eight buttons answer "access denied".
+- **Three Linux defects fixed before shipping.** (1) The NFS loop piped into `while read`, i.e. into a subshell,
+  so every export it collected was thrown away when the loop ended - the v5.8.0 syslog lesson, repeated here; it
+  reads a here-doc now (`done <<INVNFS`). (2) Neither Linux provider reported whether its directory still exists,
+  so the panel's "folder missing" rule marked EVERY Samba share and export as broken; both now report
+  `pathExists`. (3) `shValidClient` refused `[10.0.0.0/255.255.255.0]`, the dotted-mask form `/etc/exports`
+  documents; it accepts a prefix length or a dotted mask now. Samba stays read-only on purpose - both `net conf`
+  and a text edit rewrite the administrator's `smb.conf` and drop its comments - and an NFS export is written only
+  as `/etc/exports.d/invscanner-<name>.exports` (root:root 0644, name re-validated on the device, `exportfs -r`
+  after a change), never into `/etc/exports` itself.
+- **Consent and secrets:** create, change, delete and grant need the device name typed (re-checked server-side),
+  because they put a folder on the network, take one off it or widen an access; revoke, block and unblock narrow
+  access and ask for a plain confirmation. An NFS export has no deny entry, so `block`/`unblock` are refused on
+  Linux instead of being silently dropped. No credential is ever handled - a mapped drive is READ from the loaded
+  hives and its saved account name is shown, but no password is asked for, stored or sent. The log names the
+  operation, the share, the actor and the confirmation: never a folder path, an account name, a SID or a
+  description, because a share name can be a person's home folder.
+- UI, in the device list only: a sortable *Shares* column whose red number counts the shares open to
+  Everyone/Anonymous/Guests and those whose folder is gone, with a fleet total and a `no admin rights` hint; a new
+  *Shared folders* group in the Manage dialog with two branches (Windows file shares, Samba & NFS - 9 groups / 23
+  branches now, eight stored answers in one `Promise.all`); a client-side filter; the create-or-change form with
+  its permission list (Edit copies the stored values into it, the local-users pattern); a "Read shared folders"
+  option in Bulk operations; and the log in the device's log branch (fifteen logs now). 22 new help keys.
+- Tests: +1 step / +66 assertions (1130 PASS + 10 SKIP / 113 steps): the validation matrix (share names per
+  platform incl. the trailing-`$` rule, absolute local paths and the UNC refusal, identity blacklist vs SID form,
+  NFS client forms incl. the dotted mask, the closed right/caching/enumeration vocabularies, create-needs-a-
+  permission, change-cannot-move-a-share, the Linux client rules, the whole-list refusal and the cap, the
+  confirmation classes), the measured SID facts (`S-1-5-2` is not an open identity, the corrected table entries,
+  the never-translated families, the derived timeout), the read-only Windows list script (no mutating cmdlet, no
+  ACL write, no registry write, no reboot, no hive mount, SID->name only, the budget, the derived exposure rules,
+  the admin/runAs report), the apply script (all seven cmdlets with `-Force`, the four gated write sites, every
+  device-side refusal, the delete undo note, no folder removal, base64 blob with names and SIDs absent from the
+  script text, transcript before the work, marker before Stop-Transcript, no ACL write outside the plugin's own
+  transcript folder), both Linux scripts (read-only listing over testparm/exportfs with here-docs and no temp
+  file, `pathExists` for both providers, writes only inside /etc/exports.d, the Samba and foreign-export
+  refusals, the root gate at the write, no reboot), the PowerShell parser over both Windows scripts, the dispatch
+  gates (macOS, offline, busy), an answer stored with the localized names, the masks, the exposure flags, the
+  missing folder, the mapped drive and the admin flag intact, the state-file round trip, `sh_status` counts
+  (open/wide/broken/readOnly/maps/admin), `sh_get` without device traffic, the six apply refusals (built-in,
+  unlisted, existing name, no confirm, wrong confirm, Samba), an apply that keeps the listing, the Linux
+  dispatch on type 3, the timeout, the log's secrecy, the mutual exclusion in both directions, the `shPending`
+  wiring in every other engine and the no-automation policy guard. +11 render assertions in tools/test-views.js
+  (157 PASS) and +22 in tools/test-panel.js (123 PASS). Panel inventory regenerated (235 ids, 137 help texts,
+  5 links, 12 panels). A completeness audit against v6.2.0 shows nothing lost and everything added: 79 -> 83
+  POST routes, 198 -> 220 help keys, 56 -> 68 dialog actions (test-views checks 69, counting the exclude/include
+  ternary as two), 13 -> 14 bulk options, 14 -> 15 device logs, 234 -> 235 static ids.
+- **A testing trap worth remembering:** the new step declared a helper variable AFTER its first use, so `var`
+  hoisting made it `undefined` and `.indexOf` threw - inside the callback chain of the PREVIOUS step, which was
+  still open. The exception unwound into that step's route `try/catch`, which answered a second time and replayed
+  its own assertions with mutated state: seven services failures, a "responded 2x" and a runner watchdog, none of
+  them pointing at the real cause. A step's synchronous part runs inside the previous step's last callback, so a
+  throw there is reported as somebody else's failure - the temporary stack print in the catching handler is what
+  found it.
+- Docs: README (feature bullet, the two panel rows, the SID/NTFS privacy bullet), SECURITY.md (the ten-rule
+  threat model with every measurement, the input-validation list, the defaults table), AGENTS.md (module row,
+  four route contracts, the log whitelist, the file list, feature 18, the panel-structure counts, the
+  device-selection note and this history). No settings key was added: the engine has nothing to configure.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.2.0 -> 6.3.0.

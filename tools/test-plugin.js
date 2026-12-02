@@ -6436,6 +6436,420 @@ steps.push(function (next) {
 
 
 
+// ---- v6.3.0 (issue #17): shared folders - a read-only listing, the writable share permissions, and the
+//      deliberately read-only half of everything else (NTFS, Samba, mapped drives, built-in shares) ----
+steps.push(function (next) {
+    // (a) validation: what an operation may say
+    check('v6.3.0 sh name: a Windows share name is free text, a trailing $ hides it, and the characters Windows refuses are refused here',
+        obj.shValidName('Team-Freigabe', 'windows') === true && obj.shValidName('Daten$', 'windows') === true &&
+        obj.shValidName('C$', 'windows') === true && obj.shValidName('a$b', 'windows') === false &&
+        obj.shValidName('a\\b', 'windows') === false && obj.shValidName('a/b', 'windows') === false &&
+        obj.shValidName('a"b', 'windows') === false && obj.shValidName("a'b", 'windows') === false &&
+        obj.shValidName('a;b', 'windows') === false && obj.shValidName('&b', 'windows') === false &&
+        obj.shValidName('', 'windows') === false && obj.shValidName('.', 'windows') === false &&
+        obj.shValidName('..', 'windows') === false && obj.shValidName(new Array(200).join('x'), 'windows') === false);
+    check('v6.3.0 sh name: a Linux name is also the file name in /etc/exports.d, so it is lowercase, short and dotted names are out',
+        obj.shValidName('invdata', 'linux') === true && obj.shValidName('inv_data', 'linux') === true &&
+        obj.shValidName('Inv_Daten', 'linux') === false && obj.shValidName('.hidden', 'linux') === false &&
+        obj.shValidName('../x', 'linux') === false && obj.shValidName('a/b', 'linux') === false &&
+        obj.shValidName(new Array(50).join('x'), 'linux') === false);
+    check('v6.3.0 sh path: an absolute LOCAL folder only - never a UNC path (that is a DFS namespace) and never a relative one',
+        obj.shCleanPath('D:\\data', 'windows') === 'D:\\data' && obj.shCleanPath('D:/data', 'windows') === 'D:/data' &&
+        obj.shCleanPath('\\\\srv\\data', 'windows') === null && obj.shCleanPath('data', 'windows') === null &&
+        obj.shCleanPath('C:\\a"b', 'windows') === null && obj.shCleanPath('C:\\a`b', 'windows') === null &&
+        obj.shCleanPath(new Array(600).join('x'), 'windows') === null);
+    check('v6.3.0 sh path: a Linux export path is absolute, without .. and without a character /etc/exports reads as syntax',
+        obj.shCleanPath('/srv/data', 'linux') === '/srv/data' && obj.shCleanPath('/srv/a-b_c.d+e', 'linux') === '/srv/a-b_c.d+e' &&
+        obj.shCleanPath('/', 'linux') === null && obj.shCleanPath('srv/data', 'linux') === null &&
+        obj.shCleanPath('/srv/../etc', 'linux') === null && obj.shCleanPath('/srv/$(rm -rf /)', 'linux') === null &&
+        obj.shCleanPath('/srv/a*b', 'linux') === null);
+    check('v6.3.0 sh text: control characters collapse to spaces and the length is capped, but the text itself stays free',
+        obj.shCleanText('Daten' + String.fromCharCode(10) + 'freigabe', 300) === 'Daten freigabe' &&
+        obj.shCleanText('  x  ', 300) === 'x' && obj.shCleanText('', 300) === null &&
+        obj.shCleanText(new Array(400).join('x'), 300) === null && obj.shCleanText(null, 300) === null);
+    check('v6.3.0 sh identity: an account name is a BLACKLIST (a localized name must work) or a SID; a quoting character is refused',
+        obj.shValidWho('Jeder') === true && obj.shValidWho('VORDEFINIERT\\Benutzer') === true &&
+        obj.shValidWho('DOMÄNE\\Finanzen') === true && obj.shValidWho('S-1-5-21-688740154-2570047750-877614647-1118') === true &&
+        obj.shValidWho('a;b') === false && obj.shValidWho('a|b') === false && obj.shValidWho('a&b') === false &&
+        obj.shValidWho('a"b') === false && obj.shValidWho("a'b") === false && obj.shValidWho('a`b') === false &&
+        obj.shValidWho('a$b') === false && obj.shValidWho('a<b') === false && obj.shValidWho('a(b') === false &&
+        obj.shValidWho('..\\x') === false && obj.shValidWho('') === false && obj.shValidWho(new Array(300).join('x')) === false);
+    check('v6.3.0 sh SID: only a revision-prefixed SID form is accepted as an identity, nothing that could be a name or a path',
+        obj.shValidSid('S-1-1-0') === true && obj.shValidSid('s-1-5-32-544') === true &&
+        obj.shValidSid('S-2-1-0') === false && obj.shValidSid('S-1-5-32-544-;rm -rf /') === false &&
+        obj.shValidSid('Jeder') === false && obj.shValidSid('') === false);
+    check('v6.3.0 sh client: an NFS export names a host, a wildcard, an address, a CIDR net or a [net/mask] pair - nothing shell-like',
+        obj.shValidClient('10.0.0.0/24') === true && obj.shValidClient('10.0.0.7') === true &&
+        obj.shValidClient('nas1.internal') === true && obj.shValidClient('*.internal') === true &&
+        obj.shValidClient('[10.0.0.0/255.255.255.0]') === true && obj.shValidClient('*') === true &&
+        obj.shValidClient('10.0.0.0/24;rm -rf /') === false && obj.shValidClient('$(id)') === false &&
+        obj.shValidClient('a b') === false && obj.shValidClient('') === false);
+    check('v6.3.0 sh ops: the whitelist is create/change/delete/grant/revoke/block/unblock, the right and caching vocabularies are closed',
+        obj.SH_OPS.length === 7 && obj.SH_OPS.indexOf('delete') >= 0 &&
+        obj.shSanitizeOp({ op: 'nonsense', name: 'X' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'grant', name: 'X', who: 'Jeder', right: 'read' }, 'windows') != null &&
+        obj.shSanitizeOp({ op: 'grant', name: 'X', who: 'Jeder', right: 'everything' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\d', perms: [{ who: 'Jeder', right: 'read' }], caching: 'branchcache' }, 'windows') != null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\d', perms: [{ who: 'Jeder', right: 'read' }], caching: 'aggressive' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\d', perms: [{ who: 'Jeder', right: 'read' }], folderEnum: 'accessbased' }, 'windows') != null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\d', perms: [{ who: 'Jeder', right: 'read' }], folderEnum: 'hidden' }, 'windows') === null);
+    check('v6.3.0 sh create: a new Windows share needs a folder AND at least one permission (Windows refuses it without one)',
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\data' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', perms: [{ who: 'Jeder', right: 'read' }] }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\data', perms: [] }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\data', perms: [{ who: 'a;b', right: 'read' }] }, 'windows') === null &&
+        (obj.shSanitizeOp({ op: 'create', name: 'X', path: 'D:\\data', perms: [{ who: 'Jeder', right: 'read' }] }, 'windows') || {}).path === 'D:\\data');
+    check('v6.3.0 sh change: it changes description, caching or listing - and never the folder a share points at (Set-SmbShare cannot)',
+        obj.shSanitizeOp({ op: 'change', name: 'X' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'change', name: 'X', path: 'D:\\other' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'change', name: 'X', description: 'neu' }, 'windows') != null &&
+        obj.shSanitizeOp({ op: 'change', name: 'X', caching: 'none' }, 'windows') != null &&
+        obj.shSanitizeOp({ op: 'change', name: 'X', folderEnum: 'unrestricted' }, 'windows') != null);
+    check('v6.3.0 sh permission ops: a revoke or a block takes the identity a listing reported - its SID wins over its name',
+        (obj.shSanitizeOp({ op: 'revoke', name: 'X', who: 'Jeder', sid: 'S-1-1-0' }, 'windows') || {}).sid === 'S-1-1-0' &&
+        (obj.shSanitizeOp({ op: 'block', name: 'X', sid: 's-1-5-21-1-2-3' }, 'windows') || {}).who === 'S-1-5-21-1-2-3' &&
+        obj.shSanitizeOp({ op: 'revoke', name: 'X' }, 'windows') === null &&
+        obj.shSanitizeOp({ op: 'unblock', name: 'X', who: '' }, 'windows') === null);
+    check('v6.3.0 sh linux: an export names CLIENTS, it has no deny entry, and a grant is ro or rw',
+        obj.shSanitizeOp({ op: 'block', name: 'invdata', who: '10.0.0.0/24' }, 'linux') === null &&
+        obj.shSanitizeOp({ op: 'unblock', name: 'invdata', who: '10.0.0.0/24' }, 'linux') === null &&
+        obj.shSanitizeOp({ op: 'grant', name: 'invdata', who: 'Jeder' }, 'linux') === null &&
+        (obj.shSanitizeOp({ op: 'grant', name: 'invdata', who: '10.0.0.0/24', right: 'change' }, 'linux') || {}).right === 'rw' &&
+        (obj.shSanitizeOp({ op: 'revoke', name: 'invdata', who: '10.0.0.0/24' }, 'linux') || {}).client === '10.0.0.0/24');
+    check('v6.3.0 sh ops: one unusable op refuses the WHOLE list, an empty list is refused and the list is capped',
+        obj.shSanitizeOps([{ op: 'revoke', name: 'A', who: 'Jeder' }, { op: 'nonsense', name: 'B' }], 'windows') === null &&
+        obj.shSanitizeOps([], 'windows') === null &&
+        obj.shSanitizeOps(new Array(obj.SH_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'delete', name: 'A' }; }), 'windows') === null &&
+        (obj.shSanitizeOps([{ op: 'delete', name: 'A' }], 'windows') || []).length === 1);
+    check('v6.3.0 sh confirmations: putting a folder on the network, taking one off it or widening an access needs the typed name, narrowing does not',
+        ['create', 'delete', 'change', 'grant'].every(function (o) { return obj.shNeedsConfirm(o) === true; }) &&
+        ['revoke', 'block', 'unblock'].every(function (o) { return obj.shNeedsConfirm(o) === false; }));
+    check('v6.3.0 sh exposure: Everyone, Anonymous and Guests are the identities that need no sign-in - measured S-1-5-2 is NETWORK, not Anonymous',
+        obj.SH_OPEN_SIDS.indexOf('S-1-1-0') >= 0 && obj.SH_OPEN_SIDS.indexOf('S-1-5-7') >= 0 &&
+        obj.SH_OPEN_SIDS.indexOf('S-1-5-32-546') >= 0 && obj.SH_OPEN_SIDS.indexOf('S-1-5-2') < 0 &&
+        obj.SH_WIDE_SIDS.indexOf('S-1-5-2') >= 0 && obj.SH_WIDE_SIDS.indexOf('S-1-5-11') >= 0 &&
+        obj.SH_KNOWN_SIDS['S-1-5-2'] === 'Network logon' && obj.SH_KNOWN_SIDS['S-1-5-7'] === 'Anonymous logon' &&
+        obj.SH_KNOWN_SIDS['S-1-5-3'] === 'Batch logon');
+    check('v6.3.0 sh SIDs never asked: an app container with a SID history costs 42 s and is not an account, an integrity label neither',
+        obj.shSidNeverTranslate('S-1-15-3-65536-4045685566-1323397456-4055816110') === true &&
+        obj.shSidNeverTranslate('S-1-16-8192') === true &&
+        obj.shSidNeverTranslate('S-1-1-0') === false && obj.shSidNeverTranslate('S-1-5-32-544') === false &&
+        obj.shSidNeverTranslate('S-1-5-21-688740154-2570047750-877614647-1118') === false);
+    check('v6.3.0 sh timeouts: a listing gets five minutes and an apply scales with its op list, because one dead SID costs a minute',
+        obj.SH_TIMEOUT_MS === 5 * 60 * 1000 && obj.shApplyTimeoutMs(1) >= 300000 &&
+        obj.shApplyTimeoutMs(20) === 20 * obj.SH_LOOKUP_WORST_MS + 60000 &&
+        obj.shApplyTimeoutMs(20) > obj.shApplyTimeoutMs(1));
+
+    // (b) the generated device scripts
+    var hList = obj.shBuildWinListScript();
+    var hApply = obj.shBuildWinApplyScript(obj.shSanitizeOps([
+        { op: 'create', name: 'InvProbe', path: 'D:\\probe', description: 'a probe', perms: [{ who: 'S-1-5-21-1-2-3', sid: 'S-1-5-21-1-2-3', right: 'change' }], caching: 'none', folderEnum: 'accessbased' },
+        { op: 'grant', name: 'Users', sid: 'S-1-1-0', who: 'S-1-1-0', right: 'read' },
+        { op: 'revoke', name: 'Users', sid: 'S-1-5-32-545', who: 'S-1-5-32-545' },
+        { op: 'block', name: 'Users', sid: 'S-1-5-21-9-9-9', who: 'S-1-5-21-9-9-9' },
+        { op: 'unblock', name: 'Users', sid: 'S-1-5-21-9-9-9', who: 'S-1-5-21-9-9-9' },
+        { op: 'change', name: 'Users', description: 'neu', caching: 'manual' },
+        { op: 'delete', name: 'InvProbe' }
+    ], 'windows'));
+    // the safe-folder helper sets an ACL on the plugin's OWN transcript folder (v5.9.0) - that is not a share
+    // folder, so the folder-permission rule is checked on the scripts without those two helper blocks
+    var hHelpers = obj.psTranscriptLines('invscanner-shares.log').concat(obj.psSafeDirLines());
+    function withoutHelpers(src) {
+        return src.split(String.fromCharCode(10)).filter(function (l) { return hHelpers.indexOf(l) < 0; }).join(String.fromCharCode(10));
+    }
+    var hApplyBody = withoutHelpers(hApply);
+
+    check('v6.3.0 sh win list: READ-ONLY - no share cmdlet, no ACL write, no registry write, no reboot and no hive is ever mounted',
+        ['New-SmbShare', 'Set-SmbShare', 'Remove-SmbShare', 'Grant-SmbShareAccess', 'Revoke-SmbShareAccess',
+            'Block-SmbShareAccess', 'Unblock-SmbShareAccess', 'Set-Acl', 'icacls', 'Set-ItemProperty', 'Remove-Item',
+            'New-Item ', 'reg add', 'reg delete', 'reg load', 'LoadKey', 'net share', 'Restart-Computer', 'shutdown']
+            .every(function (t) { return hList.indexOf(t) < 0; }) && hList.indexOf(obj.SH_MARKER) >= 0);
+    check('v6.3.0 sh win list: reads the shares (with Win32_Share as the fallback), the open files, the folder ACL and the loaded hives only',
+        hList.indexOf('Get-SmbShare') >= 0 && hList.indexOf('Get-CimInstance Win32_Share') >= 0 &&
+        hList.indexOf('Get-SmbOpenFile') >= 0 &&
+        hList.indexOf('Get-Acl -LiteralPath') >= 0 && hList.indexOf("Registry::HKEY_USERS") >= 0 &&
+        hList.indexOf('SecurityDescriptor') >= 0 && hList.indexOf('RawSecurityDescriptor') >= 0 &&
+        hList.indexOf(String(obj.SH_MAX_SHARES)) >= 0 && /ToBase64String/.test(hList));
+    check('v6.3.0 sh win list: an identity is its SID - the name is only a label, and NO name is ever turned into a SID (measured: 42 s and then a failure)',
+        hList.indexOf('Translate([Security.Principal.NTAccount])') >= 0 &&
+        hList.indexOf('Translate([Security.Principal.SecurityIdentifier])') < 0 &&
+        pluginSrc().indexOf('Translate([Security.Principal.SecurityIdentifier])') < 0 &&
+        hList.indexOf('sid = $s;') >= 0 && hList.indexOf(String(obj.SH_NAME_BUDGET_MS)) >= 0);
+    check('v6.3.0 sh win list: the two exposure rules are GENERATED from the same lists this file validates, so they cannot disagree',
+        hList.indexOf("$invOpenSid = { param($s) if ($s -eq 'S-1-1-0')") >= 0 &&
+        hList.indexOf("if ($s -eq 'S-1-5-2') { return $true }") >= 0 &&
+        hList.indexOf("$invWideSid = { param($s) if ($s -eq 'S-1-5-11')") >= 0 &&
+        hList.indexOf("-501$") >= 0 && hList.indexOf("-513$") >= 0 && hList.indexOf("-514$") < 0);
+    check('v6.3.0 sh win list: an agent without administrator rights says so once, in the answer, instead of leaving eight refusals to explain it',
+        hList.indexOf('$invIsAdmin') >= 0 && hList.indexOf('WindowsPrincipal') >= 0 &&
+        hList.indexOf('BuiltInRole]::Administrator') >= 0 && hList.indexOf('$invOut.admin = $invIsAdmin') >= 0 &&
+        hList.indexOf('$invOut.runAs = $invSelf') >= 0 && hList.indexOf('$invOut.openError') >= 0);
+    check('v6.3.0 sh win apply: all seven operations write through the SMB cmdlets, every one of them with -Force, and none of them touches the folder ACL',
+        hApply.indexOf('New-SmbShare @invArgs') >= 0 && hApply.indexOf('Set-SmbShare @invArgs') >= 0 &&
+        hApply.indexOf('Remove-SmbShare -Name $invTg -Force') >= 0 &&
+        hApply.indexOf('Grant-SmbShareAccess') >= 0 && hApply.indexOf('Revoke-SmbShareAccess') >= 0 &&
+        hApply.indexOf('Block-SmbShareAccess') >= 0 && hApply.indexOf('Unblock-SmbShareAccess') >= 0 &&
+        hApply.indexOf('-Force') >= 0 && hApplyBody.indexOf('Set-Acl') < 0 && hApplyBody.indexOf('icacls') < 0 &&
+        !/Restart-Computer|shutdown|Stop-Computer/.test(hApply));
+    check('v6.3.0 sh win apply: the rights check sits AT the write, so a run without them still gets every structural refusal the device would give',
+        hApply.indexOf('$invMustWrite') >= 0 && hApply.indexOf('if ($invIsAdmin) { return }') >= 0 &&
+        hApply.indexOf('without administrator rights') >= 0 &&
+        (hApply.match(/& \$invMustWrite/g) || []).length === 4);   // create, change, delete, permissions
+    check('v6.3.0 sh win apply: a built-in administrative share, a clustered share, a missing folder and an unknown share are refused on the device too',
+        hApply.indexOf('is a built-in administrative share') >= 0 && hApply.indexOf('this is a clustered share') >= 0 &&
+        hApply.indexOf('no such folder on this device') >= 0 && hApply.indexOf('no such share on this device') >= 0 &&
+        hApply.indexOf('has no entry in the permissions of this share') >= 0);
+    check('v6.3.0 sh win apply: a delete is reversible because the answer names what to create again - the folder and its data are never touched',
+        hApply.indexOf('the folder and its data are untouched - to undo, create it again with') >= 0 &&
+        hApply.indexOf('Remove-Item') < 0 && hApply.indexOf('rd /s') < 0 && hApply.indexOf('del ') < 0);
+    check('v6.3.0 sh win apply: a share cannot be pointed at another folder, and the folder keeps its own permissions',
+        hApply.indexOf('a share cannot point at another folder') >= 0 &&
+        hApply.indexOf('the folder keeps its own permissions') >= 0 &&
+        hApply.indexOf('the tighter of the two') >= 0);
+    check('v6.3.0 sh win apply: names and paths travel base64 in the op blob, the transcript starts BEFORE the work and the answer precedes Stop-Transcript',
+        hApply.indexOf('InvProbe') < 0 && hApply.indexOf('D:\\probe') < 0 && hApply.indexOf('S-1-5-21-1-2-3') < 0 &&
+        hApply.indexOf('FromBase64String') >= 0 && hApply.indexOf('Start-Transcript') >= 0 &&
+        hApply.indexOf('Start-Transcript') < hApply.indexOf('foreach ($invOp in $invR.ops)') &&
+        markerBeforeStop(hApply, obj.SH_MARKER));
+    check('v6.3.0 sh win apply: every SmbShare cmdlet here supports -WhatIf, so the whole run can be probed without changing a byte',
+        ['New-SmbShare', 'Set-SmbShare', 'Remove-SmbShare', 'Grant-SmbShareAccess', 'Revoke-SmbShareAccess',
+            'Block-SmbShareAccess', 'Unblock-SmbShareAccess'].every(function (c) { return hApply.indexOf(c) >= 0; }) &&
+        hApply.indexOf('-WhatIf') < 0);
+
+    var hLin = obj.shBuildLinuxListScript();
+    var hLinApply = obj.shBuildLinuxApplyScript(obj.shSanitizeOps([
+        { op: 'create', name: 'invdata', path: '/srv/data', client: '10.0.0.0/24', right: 'rw' },
+        { op: 'grant', name: 'invdata', who: '10.0.0.7', client: '10.0.0.7', right: 'read' },
+        { op: 'revoke', name: 'invdata', who: '10.0.0.7', client: '10.0.0.7' },
+        { op: 'delete', name: 'invdata' }
+    ], 'linux'));
+    check('v6.3.0 sh linux list: READ-ONLY over testparm and exportfs (with etab as the fallback), here-docs instead of pipes, no temp file',
+        hLin.indexOf('testparm -s') >= 0 && hLin.indexOf('exportfs -v') >= 0 && hLin.indexOf('/var/lib/nfs/etab') >= 0 &&
+        hLin.indexOf('| while read') < 0 && hLin.indexOf('<<INVSMB') >= 0 && hLin.indexOf('<<INVNFS') >= 0 &&
+        hLin.indexOf('while read -r inv_x; do') >= 0 && hLin.indexOf('/tmp/') < 0 &&
+        hLin.indexOf('mktemp') < 0 && hLin.indexOf('exportfs -r') < 0 && hLin.indexOf('rm -rf') < 0 &&
+        hLin.indexOf('rm -f') < 0 && hLin.indexOf('sed -i') < 0 && hLin.indexOf(obj.SH_MARKER) >= 0);
+    check('v6.3.0 sh linux list: every share says whether its directory still exists, so a Linux export is not reported as broken by default',
+        hLin.indexOf('inv_pe=false; if [ -d "$inv_path" ]; then inv_pe=true; fi') >= 0 &&
+        hLin.indexOf('inv_pe=false; if [ -d "$inv_p" ]; then inv_pe=true; fi') >= 0 &&
+        (hLin.match(/pathExists/g) || []).length === 2 && hLin.indexOf('inv_admin=false') >= 0);
+    check('v6.3.0 sh linux apply: writes ONLY /etc/exports.d/invscanner-<name>.exports, reloads the daemon and re-validates the name on the device',
+        hLinApply.indexOf('/etc/exports.d') >= 0 && hLinApply.indexOf('exportfs -r') >= 0 &&
+        hLinApply.indexOf('*[!A-Za-z0-9_-]*') >= 0 && hLinApply.indexOf('chmod 0644') >= 0 &&
+        hLinApply.indexOf('chown root:root') >= 0 && hLinApply.indexOf('> /etc/exports ') < 0 &&
+        hLinApply.indexOf('>> /etc/exports') < 0 && !/reboot|shutdown/.test(hLinApply));
+    check('v6.3.0 sh linux apply: a Samba share is refused with its reason and an export another file defines is never removed',
+        hLinApply.indexOf('smb.conf') >= 0 && hLinApply.indexOf('inv_ismine') >= 0 &&
+        hLinApply.indexOf('this export is not defined by a file of this plugin') >= 0 &&
+        hLinApply.indexOf('this plugin already exports under that name') >= 0);
+    check('v6.3.0 sh linux apply: the root check sits at the WRITE, exactly like the Windows rights check',
+        hLinApply.indexOf('inv_must_write()') >= 0 && hLinApply.indexOf('&& inv_must_write;') >= 0 &&
+        (hLinApply.match(/inv_must_write/g) || []).length >= 6 && hLinApply.indexOf('without root rights') >= 0);
+
+    var hdir = workdir.tmpDir('invscanner-sh-ps-' + Date.now()); fs.mkdirSync(hdir, { recursive: true });
+    var hps = [hList, hApply].map(function (src, i) {
+        var f = path.join(hdir, 'sh' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (hps[0] == null) { console.log('SKIP sh scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v6.3.0 sh scripts: the PowerShell parser reports no error for the list and the apply script',
+            hps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            hps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    var hsh = path.join(hdir, 'sh.sh'); fs.writeFileSync(hsh, hLin);
+    var hsh2 = path.join(hdir, 'sh-apply.sh'); fs.writeFileSync(hsh2, hLinApply);
+    try {
+        require('child_process').execFileSync('sh', ['-n', hsh], { stdio: 'ignore' });
+        require('child_process').execFileSync('sh', ['-n', hsh2], { stdio: 'ignore' });
+        check('v6.3.0 sh scripts: both Linux scripts pass sh -n', true);
+    } catch (e) {
+        if (e && e.code === 'ENOENT') { console.log('SKIP sh scripts: sh -n (no POSIX shell on this machine)'); }
+        else { check('v6.3.0 sh scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+    }
+
+    // (c) handlers, gates, storage - the answer below is the one the real listing gave on the audit machine
+    var dpH = workdir.tmpDir('invscanner-sh-' + Date.now()); fs.mkdirSync(dpH, { recursive: true });
+    var hNodes = [
+        { _id: 'node//h1', meshid: 'mesh//grp1', rname: 'win-host', name: 'ShWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//h2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'ShLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//h3', meshid: 'mesh//grp1', rname: 'off-host', name: 'ShOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//h4', meshid: 'mesh//grp1', rname: 'mac-host', name: 'ShMac', osdesc: 'Apple macOS 15.1' }
+    ];
+    var dbH = { GetAllType: function (t, cb) { cb(null, t === 'node' ? hNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, hNodes.filter(function (x) { return x._id === id; })); } };
+    var sentH = [];
+    var agentsH = { 'node//h1': { send: function (m) { sentH.push(JSON.parse(m)); } }, 'node//h2': { send: function (m) { sentH.push(JSON.parse(m)); } } };
+    var oH = factory({ parent: { db: dbH, datapath: dpH, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsH }, DispatchEvent: function () { } } });
+    var shAnswer = {
+        shares: [
+            { name: 'C$', path: 'C:\\', description: 'Standardfreigabe', kind: 'disk', state: 'online', special: true, clustered: false, hidden: true, caching: 'manual', folderEnum: 'unrestricted', currentUsers: 0, temporary: false, provider: 'smb', perms: [{ sid: 'S-1-5-32-544', name: 'VORDEFINIERT\\Administratoren', allow: true, right: 'full', mask: '0x10000000', inherited: false, open: false, wide: false }], permError: '', ntfs: [], ntfsOwner: '', ntfsError: '', pathExists: true, openCount: 0, openWho: [], exposed: false, wide: false, editable: false },
+            { name: 'Users', path: 'C:\\Users', description: '', kind: 'disk', state: 'online', special: false, clustered: false, hidden: false, caching: 'manual', folderEnum: 'accessbased', currentUsers: 1, temporary: false, provider: 'smb', perms: [{ sid: 'S-1-5-32-544', name: 'VORDEFINIERT\\Administratoren', allow: true, right: 'full', mask: '0x001f01ff', inherited: false, open: false, wide: false }, { sid: 'S-1-1-0', name: 'Jeder', allow: true, right: 'full', mask: '0x001f01ff', inherited: false, open: true, wide: false }], permError: '', ntfs: [{ sid: 'S-1-5-32-545', name: 'VORDEFINIERT\\Benutzer', allow: true, right: 'read', mask: '0x001200a9', inherited: true, open: false, wide: true }], ntfsOwner: 'NT AUTHORITY\\SYSTEM', ntfsError: '', pathExists: true, openCount: 2, openWho: ['DOMÄNE\\alice'], exposed: true, wide: false, editable: true },
+            { name: 'Alt', path: 'D:\\verschwunden', description: '', kind: 'disk', state: 'online', special: false, clustered: false, hidden: false, caching: 'manual', folderEnum: 'unrestricted', currentUsers: 0, temporary: false, provider: 'smb', perms: [{ sid: 'S-1-5-11', name: 'NT-AUTORITÄT\\Authentifizierte Benutzer', allow: true, right: 'change', mask: '0x001301bf', inherited: false, open: false, wide: true }], permError: '', ntfs: [], ntfsOwner: '', ntfsError: 'the folder of this share does not exist (a missing drive or a renamed folder)', pathExists: false, openCount: 0, openWho: [], exposed: false, wide: true, editable: true }
+        ],
+        total: 3, users: 1, skippedUsers: 0, source: 'smb', openError: 'Zugriff verweigert ', error: '',
+        maps: [{ drive: 'Z', remote: '\\\\nas1\\daten', user: 'DOMÄNE\\alice', account: '' }],
+        admin: false, runAs: 'DOMÄNE\\agent', unresolved: 1, namesFromTableOnly: false, results: []
+    };
+    oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h4' } }, mockRes(function (mac) {
+        check('v6.3.0 sh_list: macOS (and anything not Windows/Linux) is refused', !!mac.error && /Windows and Linux/.test(mac.error), mac);
+        oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h3' } }, mockRes(function (off) {
+            check('v6.3.0 sh_list: an offline device is refused - nothing is queued', !!off.error && /offline/i.test(off.error), off);
+            oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h1' } }, mockRes(function (d1) {
+                check('v6.3.0 sh_list: dispatches the read-only listing on an invscanner-sh- session (Windows runcommands type 1)',
+                    d1.started === true && sentH.length === 1 && sentH[0].type === 1 &&
+                    String(sentH[0].sessionid).indexOf('invscanner-sh-') === 0 && String(sentH[0].responseid).indexOf('invscanner-sh-') === 0,
+                    sentH[0] && sentH[0].type);
+                var pay = oH.SH_MARKER + Buffer.from(JSON.stringify(shAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+                var consumed = oH.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentH[0].sessionid, result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//h1');
+                var rec = oH.shResults['h1'] || {};
+                check('v6.3.0 sh answer: consumed, stored per node, the session released and the state file written',
+                    consumed === true && (rec.shares || []).length === 3 && rec.total === 3 && rec.listTime !== '' &&
+                    oH.shPending['node//h1'] == null && fs.existsSync(oH.shResultsPath), rec.total);
+                check('v6.3.0 sh answer: the SID, the localized name, the raw mask and the exposure flags survive the base64 transport',
+                    rec.shares[1].perms[1].sid === 'S-1-1-0' && rec.shares[1].perms[1].name === 'Jeder' &&
+                    rec.shares[1].perms[1].mask === '0x001f01ff' && rec.shares[1].exposed === true &&
+                    rec.shares[2].wide === true && rec.shares[0].special === true && rec.shares[0].editable === false,
+                    rec.shares[1].perms[1].name);
+                check('v6.3.0 sh answer: the folder permissions stay their own list, the missing folder keeps its reason, the mapped drive is stored',
+                    (rec.shares[1].ntfs || []).length === 1 && rec.shares[1].ntfs[0].inherited === true &&
+                    rec.shares[2].pathExists === false && rec.shares[2].ntfsError.indexOf('does not exist') >= 0 &&
+                    (rec.maps || []).length === 1 && rec.maps[0].remote === '\\\\nas1\\daten' && rec.users === 1, rec.maps);
+                check('v6.3.0 sh answer: whether this agent may write, and what the name lookups cost, are part of the answer',
+                    rec.admin === false && rec.runAs === 'DOMÄNE\\agent' && rec.unresolved === 1 &&
+                    rec.namesFromTableOnly === false && rec.openError.indexOf('Zugriff') >= 0, rec.admin);
+                check('v6.3.0 sh answer: the state file is persisted and reloadable',
+                    (function () {
+                        oH.shSaveResults();
+                        var o2 = factory({ parent: { db: dbH, datapath: dpH, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+                        o2.shLoadResults();
+                        return !!(o2.shResults['h1'] && (o2.shResults['h1'].shares || []).length === 3 && o2.shResults['h1'].admin === false);
+                    })());
+                oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_status' } }, mockRes(function (st) {
+                    var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//h1'; })[0] || {};
+                    check('v6.3.0 sh_status: only Windows/Linux devices, and it counts the shares that are open, wide, broken or read-only',
+                        (st.devices || []).length === 3 && !!w1.last && w1.last.shares === 3 && w1.last.total === 3 &&
+                        w1.last.open === 1 && w1.last.wide === 1 && w1.last.broken === 1 && w1.last.readOnly === 1 &&
+                        w1.last.maps === 1 && w1.last.admin === false && w1.last.runAs === 'DOMÄNE\\agent', w1.last);
+                    oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_get', nodeId: 'node//h1' } }, mockRes(function (g) {
+                        check('v6.3.0 sh_get: answers the STORED listing without touching the device',
+                            !!(g.data && (g.data.shares || []).length === 3) && g.pending === null && sentH.length === 1, sentH.length);
+                        oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'delete', name: 'C$' }]) } }, mockRes(function (prot) {
+                            check('v6.3.0 sh_apply: a built-in administrative share is refused BEFORE it is sent, from the stored listing',
+                                !!prot.error && /built-in administrative shares/.test(prot.error) && sentH.length === 1, prot);
+                            oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'delete', name: 'Gibtsnicht' }]) } }, mockRes(function (unk) {
+                                check('v6.3.0 sh_apply: an operation that names a share the listing never reported is refused',
+                                    !!unk.error && /not a share this listing reported/.test(unk.error) && sentH.length === 1, unk);
+                                oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'create', name: 'Users', path: 'D:\\x', perms: [{ who: 'S-1-1-0', right: 'read' }] }]) } }, mockRes(function (dup) {
+                                    check('v6.3.0 sh_apply: a create for a name that exists is refused instead of overwriting the share',
+                                        !!dup.error && /already exists/.test(dup.error) && sentH.length === 1, dup);
+                                    oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', ops: JSON.stringify([{ op: 'delete', name: 'Alt' }]) } }, mockRes(function (noc) {
+                                        check('v6.3.0 sh_apply: a delete needs the device name typed, and a wrong one is refused',
+                                            !!noc.error && /device name/.test(noc.error) && sentH.length === 1, noc);
+                                        oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'Falsch', ops: JSON.stringify([{ op: 'delete', name: 'Alt' }]) } }, mockRes(function (wr) {
+                                            check('v6.3.0 sh_apply: the typed name is re-checked against the device name on the server',
+                                                !!wr.error && /does not match/.test(wr.error) && sentH.length === 1, wr);
+                                            oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'delete', name: 'Alt' }]) } }, mockRes(function (ok1) {
+                                                check('v6.3.0 sh_apply: with the typed name it is dispatched on type 1 with the op list base64-embedded',
+                                                    ok1.started === true && sentH.length === 2 && sentH[1].type === 1 &&
+                                                    String(sentH[1].cmds).indexOf('Alt') < 0 && String(sentH[1].cmds).indexOf('D:\\') < 0, sentH.length);
+                                                var sid1 = (sentH[1] || {}).sessionid;
+                                                oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'delete', name: 'Alt' }]) } }, mockRes(function (busy) {
+                                                    check('v6.3.0 sh exclusion: a second run on the SAME device is refused while one is in flight',
+                                                        !!busy.error && /Another task is running/.test(busy.error) && sentH.length === 2, busy);
+                                                    oH.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid1, result: oH.SH_MARKER + Buffer.from(JSON.stringify({ shares: [], total: 0, results: [{ op: 'delete', target: 'Alt', ok: true, error: '', note: 'removed, the folder and its data are untouched - to undo, create it again with D:\\verschwunden | |S-1-5-11=change' }], error: '' }), 'utf8').toString('base64') }, '', 'node//h1');
+                                                    var rec2 = oH.shResults['h1'] || {};
+                                                    check('v6.3.0 sh answer: an APPLY run keeps the last listing, and the undo note of a delete is stored verbatim',
+                                                        (rec2.shares || []).length === 3 && (rec2.results || []).length === 1 &&
+                                                        rec2.results[0].ok === true && rec2.results[0].note.indexOf('D:\\verschwunden') >= 0 &&
+                                                        rec2.listTime === rec.listTime, (rec2.shares || []).length);
+                                                    sentH.length = 0;
+                                                    oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h2' } }, mockRes(function (l2) {
+                                                        check('v6.3.0 sh_list: a Linux device is dispatched on runcommands type 3',
+                                                            l2.started === true && sentH.length === 1 && sentH[0].type === 3 &&
+                                                            String(sentH[0].cmds).indexOf('base64') >= 0, sentH[0] && sentH[0].type);
+                                                        oH.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: (sentH[0] || {}).sessionid, result: oH.SH_MARKER + Buffer.from(JSON.stringify({
+                                                            shares: [
+                                                                { name: 'team', path: '/srv/team', description: 'Team', provider: 'samba', kind: 'disk', state: 'running', editable: false, pathExists: true, exposed: true, readonly: 'no', guest: 'yes', perms: [{ sid: '', name: 'guest (no sign-in)', allow: true, right: 'full', open: true }] },
+                                                                { name: 'invdata', path: '/srv/data', provider: 'nfs', kind: 'disk', state: 'running', editable: true, pathExists: true, exposed: false, clients: '10.0.0.0/24(ro,sync)', perms: [] }
+                                                            ], total: 2, results: [], error: '', smba: 'running', nfspd: 'running', admin: true
+                                                        }), 'utf8').toString('base64') }, '', 'node//h2');
+                                                        var recL = oH.shResults['h2'] || {};
+                                                        check('v6.3.0 sh answer: a Linux listing keeps the provider, the read-only Samba flag and the daemon states',
+                                                            (recL.shares || []).length === 2 && recL.shares[0].provider === 'samba' &&
+                                                            recL.shares[0].editable === false && recL.shares[0].guest === 'yes' &&
+                                                            recL.shares[1].provider === 'nfs' && recL.shares[1].editable === true &&
+                                                            recL.shares[1].clients === '10.0.0.0/24(ro,sync)' && recL.samba === 'running' && recL.nfsd === 'running' &&
+                                                            recL.admin === true, recL.samba);
+                                                        sentH.length = 0;
+                                                        oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h2', confirm: 'ShLin', ops: JSON.stringify([{ op: 'delete', name: 'team' }]) } }, mockRes(function (smb) {
+                                                            check('v6.3.0 sh_apply: a Samba share is refused server-side, because its definition lives in a file this plugin does not rewrite',
+                                                                !!smb.error && /Samba share/.test(smb.error) && sentH.length === 0, smb);
+                                                            oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h2', confirm: 'ShLin', ops: JSON.stringify([{ op: 'delete', name: 'invdata' }]) } }, mockRes(function (nfs) {
+                                                                check('v6.3.0 sh_apply: an export of ours IS dispatched, on type 3, with the name base64-embedded',
+                                                                    nfs.started === true && sentH.length === 1 && sentH[0].type === 3 &&
+                                                                    String(sentH[0].cmds).indexOf('invdata') < 0, sentH.length);
+                                                                oH.shTimeout(oH.shPending['node//h2']);
+                                                                check('v6.3.0 sh timeout: a run that never answers is closed as timeout and the session is released',
+                                                                    ((oH.shResults['h2'] || {}).error === 'timeout') && oH.shPending['node//h2'] == null,
+                                                                    (oH.shResults['h2'] || {}).error);
+                                                                var logTxt = '';
+                                                                try { logTxt = fs.readFileSync(oH.shLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+                                                                check('v6.3.0 sh log: names the operation, the share and the actor, but never a folder path, a SID or a permission',
+                                                                    logTxt.indexOf('delete Alt') >= 0 && logTxt.indexOf('apply dispatched by admin') >= 0 &&
+                                                                    logTxt.indexOf('list dispatched by admin') >= 0 &&
+                                                                    logTxt.indexOf('D:\\verschwunden') < 0 && logTxt.indexOf('S-1-1-0') < 0 &&
+                                                                    logTxt.indexOf('/srv/data') < 0 && logTxt.indexOf('Jeder') < 0,
+                                                                    logTxt.substring(0, 240));
+                                                                oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h1' } }, mockRes(function (p1) {
+                                                                    oH.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//h1' } }, mockRes(function (p2) {
+                                                                        check('v6.3.0 sh exclusion: while a share run is in flight, the service engine refuses the same device',
+                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                        oH.shTimeout(oH.shPending['node//h1']);
+                                                                        oH.svcPending['node//h1'] = { nodeid: 'node//h1', since: Date.now() };
+                                                                        oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h1' } }, mockRes(function (p3) {
+                                                                            check('v6.3.0 sh exclusion: and the other way round - a device with a service run refuses a share run',
+                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                            delete oH.svcPending['node//h1'];
+                                                                            var srcAll = pluginSrc();
+                                                                            check('v6.3.0 sh exclusion: every other engine checks shPending (one runcommands session per agent)',
+                                                                                (srcAll.match(/shPending/g) || []).length >= 14 &&
+                                                                                srcAll.indexOf('obj.shPending[nodeid] != null) continue;') >= 0 &&
+                                                                                srcAll.indexOf('obj.shPending && obj.shPending[job.nodeid] != null') >= 0,
+                                                                                (srcAll.match(/shPending/g) || []).length);
+                                                                            check('v6.3.0 sh policy: nothing runs automatically - no sweep, no schedule, no pump and no fleet mutation',
+                                                                                srcAll.indexOf('shSweepOnce') < 0 && srcAll.indexOf('scheduleShares') < 0 &&
+                                                                                srcAll.indexOf('shPump') < 0 && srcAll.indexOf('shStartBatch') < 0 &&
+                                                                                srcAll.indexOf('obj.shTargetNodes') < 0);
+                                                                            check('v6.3.0 sh policy: no script this engine builds ever writes the permissions of a FOLDER (the read-only half of the issue)',
+                                                                                [withoutHelpers(hList), hApplyBody, hLin, hLinApply].every(function (src) {
+                                                                                    return ['Set-Acl', 'icacls', 'setfacl', 'chmod -R', 'chown -R', 'chmod 0777'].every(function (t) { return src.indexOf(t) < 0; });
+                                                                                }) && srcAll.indexOf('obj.shValidNtfsOp') < 0);
+                                                                            oH.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'shares' } }, mockRes(function (lg) {
+                                                                                check('v6.3.0 get_log: type shares tails shared-folders.log and names the file',
+                                                                                    !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('shared-folders.log') >= 0, lg && lg.file);
+                                                                                next();
+                                                                            }), user);
+                                                                        }), user);
+                                                                    }), user);
+                                                                }), user);
+                                                            }), user);
+                                                        }), user);
+                                                    }), user);
+                                                }), user);
+                                            }), user);
+                                        }), user);
+                                    }), user);
+                                }), user);
+                            }), user);
+                        }), user);
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

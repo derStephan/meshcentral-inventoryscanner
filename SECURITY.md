@@ -352,6 +352,55 @@ Please report security vulnerabilities by opening an issue.
   or a description, which can carry a share name or a token. No schedule, no sweep: reading can be batched,
   changing is always one device.
 
+  **Shared folders (v6.3.0, issue #17)** is the engine whose scope was fixed by measurement, because a share
+  permission is the one place where a wrong identity silently exposes data to a whole network. (a) *Share
+  permissions are writable, folder permissions are not:* the NTFS ACL of the folder behind a share is read and
+  shown beside the share ACL - the two only make sense together, since what an account can really reach is the
+  tighter of the two - but no script this engine builds contains `Set-Acl`, `icacls`, `setfacl` or a recursive
+  `chmod`/`chown` (asserted). A wrong entry in a folder ACL locks users out of their own data and survives the
+  share, so it stays read-only. (b) *An identity is always the SID.* The listing parses
+  `MSFT_SmbShare.SecurityDescriptor` with `RawSecurityDescriptor` and reports the SID plus a label; a mutation
+  carries the SID the listing reported. Nothing in this module ever asks Windows for the SID *of a name* -
+  measured on a German domain member, that direction took 42 s for `Everyone` and then FAILED, while the SID→name
+  direction answers in 0-8 ms. Measured on the same machine: `Get-SmbShareAccess` answers `BUILTIN\Administrators`
+  for one share and the localized `Jeder` for another, so a name-keyed button could act on the wrong account.
+  (c) *Name lookups are bounded.* A well-known SID table (every entry measured by translating the SID itself -
+  the first draft had five of them wrong) answers first for the SIDs that are not accounts; the device is asked
+  only for the rest and only inside a 10 s budget, and two SID families are never asked at all: an app container
+  with a SID history (`S-1-15-3-65536-…`, measured at **42 s** and then an exception) and the integrity labels
+  (`S-1-16-…`). Whatever stays unnamed is shown as its SID and counted, so a listing never hangs and never
+  invents a name. (d) *Built-in and clustered shares are refused twice* - server-side from the stored listing and
+  again on the device: `C$`, `ADMIN$` and `IPC$` are recreated by Windows on every boot and removing them would
+  cut remote administration, and a clustered share belongs to the failover cluster, not to this node.
+  (e) *Delete is offered here, unlike services,* because a share IS its name, folder, description and permission
+  entries - all captured by one read - so the run reports exactly what to create again to undo it, and neither the
+  folder nor a single file in it is touched (no `Remove-Item`, `rd` or `del` in any script). (f) *Consent:*
+  create, change, delete and grant need the device name typed and re-checked server-side, because they put a
+  folder on the network, take one off it or widen an access; revoke, block and unblock narrow access and ask for a
+  plain confirmation. (g) *No injection surface:* share names, folder paths, descriptions, SIDs and NFS client
+  specifications travel base64 inside the operation blob and reach the cmdlets as hashtable-splat parameters
+  (`New-SmbShare @invArgs`), never as script text; a name validator rejects the characters Windows itself rejects
+  and a `$` only as the last character. (h) *Whose rights the agent has is stated, not guessed.* The listing
+  measures `WindowsPrincipal.IsInRole(Administrator)` (110 ms) and reports `admin`/`runAs`; the panel says it in
+  the column and in the branch header, and the apply script checks it **at the write** (`$invMustWrite`) rather
+  than up front, so a run without rights still receives every structural refusal the device would give it and only
+  the statement that really would have written answers with the honest reason. Measured on a machine whose agent
+  runs as a plain domain account: the listing is complete, and every one of nine operations across six cmdlets is
+  refused with `wroteNothing` true. (i) *Linux:* an NFS export is written ONLY as
+  `/etc/exports.d/invscanner-<name>.exports` (one file per export this plugin created, root:root 0644, the name
+  re-validated on the device), `/etc/exports` itself is never touched, an export another file defines is listed
+  read-only and refused, and `exportfs -r` follows a change. A **Samba share is read-only by design**: its
+  definition lives in the administrator's own `smb.conf`, and both `net conf` and a text edit rewrite that file,
+  dropping its comments. An NFS export has no deny entry, so `block`/`unblock` are refused on Linux instead of
+  being silently dropped, and the root check sits at the write like on Windows. (j) *What cannot be read is
+  reported as not read:* `Get-SmbOpenFile`/`Get-SmbSession` answer *access denied* for a non-admin agent (they
+  work as SYSTEM), so the pane says "open files not readable" instead of showing an empty table that looks like
+  "nobody is using this share"; a mapped network drive is read from the LOADED hives only
+  (`Registry::HKEY_USERS\<sid>\Network`) and a hive is never mounted. The log records the operation, the share
+  name, the actor and the confirmation - never a folder path, an account name, a SID or a description, because a
+  share name can be a person's home folder. No schedule, no sweep: reading can be batched, changing is always one
+  device.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
@@ -365,6 +414,13 @@ Please report security vulnerabilities by opening an issue.
   `^[A-Za-z0-9@:_.-]+\.service$` re-validated on the device), display names (300), descriptions (1000), binary
   paths (500, must be absolute - a quoted Windows path is accepted because that is how services are registered),
   dependencies (validated service names, ≤ 8) and a closed start-type vocabulary; at most 20 operations per run.
+- Shared folders: share names (Windows free text without path separators, quoting or shell characters and a `$`
+  only as the last character; Linux `^[a-z0-9][a-z0-9_-]{0,39}$` because the name becomes a file in
+  `/etc/exports.d`), folder paths (500, absolute and local - a UNC path is refused because that is a DFS
+  namespace), descriptions (500), identities (a SID form `^S-1-[0-5](-\d{1,10}){1,16}$` or an account/group name
+  validated by a BLACKLIST of control and quoting characters, so a localized name works), NFS client
+  specifications (host, wildcard, address, CIDR or `[net/mask]`) and the closed vocabularies for right
+  (full/change/read), caching mode and folder enumeration; at most 20 operations and 20 permission entries per run.
 - Startup programs: entry names (user text without path separators; a Linux name must be a `.desktop` file name and
   is re-validated on the device by a blacklist, not an ASCII whitelist, so a localized name works), the owner
   (a Windows account SID `S-1-5-21-...` or empty for the machine scope; a Linux account name in the `useradd`
@@ -394,6 +450,7 @@ Please report security vulnerabilities by opening an issue.
 | Local accounts, profiles, network settings, scheduled tasks | manual only, per device, no automation exists |
 | Startup programs | manual only, per device, no automation exists; enable/disable only - no delete, no create |
 | Services | manual only, per device, no automation exists; no delete, and the agent's own service is never changed |
+| Shared folders | manual only, per device, no automation exists; share permissions writable, folder (NTFS) permissions, built-in administrative shares, clustered shares and Samba's `smb.conf` read-only |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like

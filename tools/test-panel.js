@@ -48,6 +48,7 @@ let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventorys
 const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
+    'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
@@ -159,6 +160,7 @@ const WIN = {
     tskTasks: 199, tskOwn: 9, tskTotal: 199, tskDisabled: 1, tskFailed: 2, excluded: false,
     staEntries: 5, staDisabled: 2, staRunonce: 1, staUsers: 1, staSkipped: 3, staTime: '2026-11-03T10:00:00Z',
     svcTotal: 303, svcRunning: 127, svcStoppedAuto: 4, svcDisabled: 13, svcFailed: 0, svcTime: '2026-11-03T10:10:00Z',
+    shTotal: 5, shOpen: 1, shWide: 0, shBroken: 0, shMaps: 1, shAdmin: false, shRunAs: 'SOCRAMETRICS\\herrmann', shTime: '2026-11-03T10:20:00Z',
     appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
     netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
 };
@@ -166,7 +168,8 @@ const LIN = Object.assign({}, WIN, {
     id: 'node//l1', platform: 'linux', isWindows: false, os: 'Ubuntu 24.04.3 LTS', given: 'Ubuntu-Server',
     tskTasks: 0, tskOwn: 0, tskCrons: 2, tskTimers: 1,
     staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0,
-    svcTotal: 2, svcRunning: 1, svcStoppedAuto: 0, svcDisabled: 0, svcFailed: 1
+    svcTotal: 2, svcRunning: 1, svcStoppedAuto: 0, svcDisabled: 0, svcFailed: 1,
+    shTotal: 3, shOpen: 2, shWide: 0, shBroken: 1, shMaps: 0, shAdmin: true
 });
 const details = {
     device: WIN,
@@ -243,6 +246,696 @@ const svcLin = {
     pending: null
 };
 
+// the shares of one Windows device, EXACTLY as the generated listing answered on the audit machine:
+// four built-in administrative shares (no permissions of their own to change) and one ordinary share whose
+// ACE gives Everyone full control - the red number. The agent there has no administrator rights (admin:false),
+// the open files are denied to it, and two SIDs could not be named within the budget.
+const shWin = {
+    data: {
+        "time": "2026-11-03T10:20:00Z",
+        "listTime": "2026-11-03T10:20:00Z",
+        "platform": "windows",
+        "source": "smb",
+        "total": 5,
+        "users": 1,
+        "skippedUsers": 0,
+        "openError": "Zugriff verweigert ",
+        "admin": false,
+        "runAs": "SOCRAMETRICS\\herrmann",
+        "unresolved": 2,
+        "namesFromTableOnly": false,
+        "shares": [
+            {
+                "name": "ADMIN$",
+                "path": "C:\\WINDOWS",
+                "description": "Remoteverwaltung",
+                "provider": "smb",
+                "kind": "disk",
+                "state": "online",
+                "special": true,
+                "clustered": false,
+                "hidden": true,
+                "caching": "manual",
+                "folderEnum": "unrestricted",
+                "currentUsers": 0,
+                "temporary": false,
+                "perms": [
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-551",
+                        "name": "VORDEFINIERT\\Sicherungs-Operatoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-4",
+                        "name": "NT-AUTORITÄT\\INTERAKTIV",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "permError": "",
+                "ntfs": [
+                    {
+                        "sid": "S-1-3-0",
+                        "name": "ERSTELLER-BESITZER",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0x001301bf",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0x001301bf",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-545",
+                        "name": "VORDEFINIERT\\Benutzer",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0xa0000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    }
+                ],
+                "ntfsOwner": "NT SERVICE\\TrustedInstaller",
+                "ntfsError": "",
+                "pathExists": true,
+                "openCount": 0,
+                "openWho": [],
+                "exposed": false,
+                "wide": false,
+                "editable": false
+            },
+            {
+                "name": "C$",
+                "path": "C:\\",
+                "description": "Standardfreigabe",
+                "provider": "smb",
+                "kind": "disk",
+                "state": "online",
+                "special": true,
+                "clustered": false,
+                "hidden": true,
+                "caching": "manual",
+                "folderEnum": "unrestricted",
+                "currentUsers": 0,
+                "temporary": false,
+                "perms": [
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-551",
+                        "name": "VORDEFINIERT\\Sicherungs-Operatoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-4",
+                        "name": "NT-AUTORITÄT\\INTERAKTIV",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "permError": "",
+                "ntfs": [
+                    {
+                        "sid": "S-1-5-11",
+                        "name": "NT-AUTORITÄT\\Authentifizierte Benutzer",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0x00000004",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-5-11",
+                        "name": "NT-AUTORITÄT\\Authentifizierte Benutzer",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0xe0010000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-545",
+                        "name": "VORDEFINIERT\\Benutzer",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0x001200a9",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-15-3-65536-1888954469-739942743-1668119174-2468466756-4239452838-1296943325-355587736-700089176",
+                        "name": "",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0x001000a1",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "ntfsOwner": "NT SERVICE\\TrustedInstaller",
+                "ntfsError": "",
+                "pathExists": true,
+                "openCount": 0,
+                "openWho": [],
+                "exposed": false,
+                "wide": false,
+                "editable": false
+            },
+            {
+                "name": "D$",
+                "path": "D:\\",
+                "description": "Standardfreigabe",
+                "provider": "smb",
+                "kind": "disk",
+                "state": "online",
+                "special": true,
+                "clustered": false,
+                "hidden": true,
+                "caching": "manual",
+                "folderEnum": "unrestricted",
+                "currentUsers": 0,
+                "temporary": false,
+                "perms": [
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-551",
+                        "name": "VORDEFINIERT\\Sicherungs-Operatoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-4",
+                        "name": "NT-AUTORITÄT\\INTERAKTIV",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "permError": "",
+                "ntfs": [
+                    {
+                        "sid": "S-1-5-11",
+                        "name": "NT-AUTORITÄT\\Authentifizierte Benutzer",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0xe0010000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-5-11",
+                        "name": "NT-AUTORITÄT\\Authentifizierte Benutzer",
+                        "allow": true,
+                        "right": "change",
+                        "mask": "0x001301bf",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "ntfsOwner": "SOCRAMETRICS\\herrmann",
+                "ntfsError": "",
+                "pathExists": true,
+                "openCount": 0,
+                "openWho": [],
+                "exposed": false,
+                "wide": false,
+                "editable": false
+            },
+            {
+                "name": "IPC$",
+                "path": "",
+                "description": "Remote-IPC",
+                "provider": "smb",
+                "kind": "ipc",
+                "state": "online",
+                "special": true,
+                "clustered": false,
+                "hidden": true,
+                "caching": "manual",
+                "folderEnum": "unrestricted",
+                "currentUsers": 0,
+                "temporary": false,
+                "perms": [
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-551",
+                        "name": "VORDEFINIERT\\Sicherungs-Operatoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-4",
+                        "name": "NT-AUTORITÄT\\INTERAKTIV",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x10000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    }
+                ],
+                "permError": "",
+                "ntfs": [],
+                "ntfsOwner": "",
+                "ntfsError": "this share has no folder on this device",
+                "pathExists": false,
+                "openCount": 0,
+                "openWho": [],
+                "exposed": false,
+                "wide": false,
+                "editable": false
+            },
+            {
+                "name": "Users",
+                "path": "C:\\Users",
+                "description": "",
+                "provider": "smb",
+                "kind": "disk",
+                "state": "online",
+                "special": false,
+                "clustered": false,
+                "hidden": false,
+                "caching": "manual",
+                "folderEnum": "accessbased",
+                "currentUsers": 0,
+                "temporary": false,
+                "perms": [
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-1-0",
+                        "name": "Jeder",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": true,
+                        "wide": false
+                    }
+                ],
+                "permError": "",
+                "ntfs": [
+                    {
+                        "sid": "S-1-1-0",
+                        "name": "Jeder",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0xa0000000",
+                        "inherited": false,
+                        "open": true,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-1-0",
+                        "name": "Jeder",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0x001200a9",
+                        "inherited": false,
+                        "open": true,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-18",
+                        "name": "NT-AUTORITÄT\\SYSTEM",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-544",
+                        "name": "VORDEFINIERT\\Administratoren",
+                        "allow": true,
+                        "right": "full",
+                        "mask": "0x001f01ff",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "S-1-5-32-545",
+                        "name": "VORDEFINIERT\\Benutzer",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0x001200a9",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    },
+                    {
+                        "sid": "S-1-5-32-545",
+                        "name": "VORDEFINIERT\\Benutzer",
+                        "allow": true,
+                        "right": "read",
+                        "mask": "0xa0000000",
+                        "inherited": false,
+                        "open": false,
+                        "wide": true
+                    }
+                ],
+                "ntfsOwner": "NT-AUTORITÄT\\SYSTEM",
+                "ntfsError": "",
+                "pathExists": true,
+                "openCount": 0,
+                "openWho": [],
+                "exposed": true,
+                "wide": false,
+                "editable": true
+            }
+        ],
+        "maps": [
+            {
+                "drive": "Y",
+                "remote": "\\\\10.0.0.16\\data",
+                "user": "SOCRAMETRICS\\herrmann",
+                "account": ""
+            }
+        ],
+        "results": [
+            {
+                "op": "delete",
+                "target": "C$",
+                "ok": false,
+                "error": "C$ is a built-in administrative share - Windows recreates it on every boot, so it is never changed or removed",
+                "note": ""
+            },
+            {
+                "op": "grant",
+                "target": "Users",
+                "ok": false,
+                "error": "this agent runs as SOCRAMETRICS\\herrmann without administrator rights - Windows refuses every change to a share, so nothing was written",
+                "note": ""
+            }
+        ]
+    },
+    pending: null
+};
+
+const shLin = {
+    data: {
+        "time": "2026-11-03T10:20:00Z",
+        "listTime": "2026-11-03T10:20:00Z",
+        "platform": "linux",
+        "source": "",
+        "total": 3,
+        "shares": [
+            {
+                "name": "team",
+                "path": "/srv/team",
+                "description": "Team-Freigabe",
+                "provider": "samba",
+                "kind": "disk",
+                "state": "running",
+                "special": false,
+                "clustered": false,
+                "hidden": false,
+                "readonly": "no",
+                "writeList": "@dev",
+                "validUsers": "alice bob",
+                "guest": "yes",
+                "hostsAllow": "10.0.0.0/24",
+                "editable": false,
+                "pathExists": true,
+                "exposed": true,
+                "perms": [
+                    {
+                        "sid": "",
+                        "name": "alice",
+                        "allow": true,
+                        "right": "change",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "",
+                        "name": "bob",
+                        "allow": true,
+                        "right": "change",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "",
+                        "name": "guest (no sign-in)",
+                        "allow": true,
+                        "right": "full",
+                        "inherited": false,
+                        "open": true,
+                        "wide": false
+                    }
+                ]
+            },
+            {
+                "name": "backup",
+                "path": "/srv/backup",
+                "description": "",
+                "provider": "samba",
+                "kind": "disk",
+                "state": "running",
+                "special": false,
+                "clustered": false,
+                "hidden": false,
+                "readonly": "yes",
+                "writeList": "",
+                "validUsers": "",
+                "guest": "",
+                "hostsAllow": "",
+                "editable": false,
+                "pathExists": true,
+                "exposed": false,
+                "perms": []
+            },
+            {
+                "name": "invdata",
+                "path": "/srv/data",
+                "description": "",
+                "provider": "nfs",
+                "kind": "disk",
+                "state": "running",
+                "special": false,
+                "clustered": false,
+                "hidden": false,
+                "guest": "",
+                "clients": "10.0.0.0/24 *(ro,sync)",
+                "editable": true,
+                "pathExists": false,
+                "exposed": true,
+                "perms": [
+                    {
+                        "sid": "",
+                        "name": "10.0.0.0/24",
+                        "allow": true,
+                        "right": "read",
+                        "inherited": false,
+                        "open": false,
+                        "wide": false
+                    },
+                    {
+                        "sid": "",
+                        "name": "*",
+                        "allow": true,
+                        "right": "read",
+                        "inherited": false,
+                        "open": true,
+                        "wide": false
+                    }
+                ]
+            }
+        ],
+        "maps": [],
+        "results": [],
+        "samba": "running",
+        "nfsd": "running",
+        "admin": true,
+        "error": ""
+    },
+    pending: null
+};
+
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -250,12 +943,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 21 branches in 8 groups', keys.length === 21 && tree.length === 8, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 23 branches in 9 groups', keys.length === 23 && tree.length === 9, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -274,7 +967,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 
 // ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
 inv.dlApp.modalId = WIN.id;
-inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
 inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
 const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
 try {
@@ -320,13 +1013,13 @@ try {
     check('the branch says how many profiles could not be read (a hive is never mounted)',
         staHtml.indexOf('3 profile(s) not read') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
     inv.dlSelectBranch('startup');
     check('on Linux a package-managed autostart entry is read-only while the user\u0027s own is changeable',
         paneEl.innerHTML.indexOf('read-only (package)') >= 0 && paneEl.innerHTML.indexOf('data-dlact="staenable"') >= 0
         && paneEl.innerHTML.indexOf('data-sid="alice"') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
     // ---- the services branches (v6.2.0, issue #16) ----
     inv.dlSelectBranch('svcwin');
     const svcHtml = paneEl.innerHTML;
@@ -351,7 +1044,7 @@ try {
     check('the create/change form names the LocalSystem rule and the missing logon-account option honestly',
         svcHtml.indexOf('LocalSystem') >= 0 && svcHtml.indexOf('never handles one') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
     inv.dlSelectBranch('svcsysd');
     const sysdHtml = paneEl.innerHTML;
     check('the systemd branch shows a failed unit in red and marks a package unit file read-only',
@@ -362,7 +1055,7 @@ try {
     check('a Linux unit with no file on disk is reported as such instead of showing an empty cell',
         inv.svcSysdPane(LIN, { data: { services: [{ name: 'generated.service', state: 'active', sub: 'running', startMode: 'static', path: '', editable: false, isOwn: false }], results: [] } }).indexOf('no file') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
     check('svcMayChange refuses the agent service and an unreadable configuration, but allows starting the latter',
         inv.svcMayChange({ isOwn: true }, 'stop') === false && inv.svcMayChange({ isOwn: true }, 'start') === false &&
         inv.svcMayChange({ unknownConfig: true }, 'stop') === false && inv.svcMayChange({ unknownConfig: true }, 'start') === true &&
@@ -370,9 +1063,55 @@ try {
     check('the Windows state cell reports a stopped automatic service differently from a stopped manual one',
         /although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Auto' }, 'windows')) &&
         !/although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Manual', exitCode: 0 }, 'windows')));
+    // ---------- the shared folders of one device (v6.3.0, issue #17) ----------
+    inv.dlApp.modalId = WIN.id;
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin };
+    inv.dlSelectBranch("shwin");
+    check("the Windows share branch lists every share the listing reported",
+        !!paneEl && ["C$", "ADMIN$", "IPC$", "Users"].every(function (x) { return paneEl.innerHTML.indexOf(x) >= 0; }), paneEl && paneEl.innerHTML.substring(0, 60));
+    check("only the ONE editable share gets buttons; the built-in ones carry their reason instead",
+        (paneEl.innerHTML.match(/data-dlact="shdelete"/g) || []).length === 1 &&
+        (paneEl.innerHTML.match(/data-dlact="shedit"/g) || []).length === 1 && paneEl.innerHTML.indexOf("built-in") >= 0,
+        (paneEl.innerHTML.match(/data-dlact="sh[a-z]+"/g) || []).length + " buttons in the table");
+    check("Everyone with full control is named and is the red number of the header",
+        paneEl.innerHTML.indexOf("Jeder") >= 0 && paneEl.innerHTML.indexOf("open to everyone or guests") >= 0);
+    check("every permission row carries the SID of the identity, because a name can be the wrong account",
+        paneEl.innerHTML.indexOf("S-1-1-0") >= 0 && paneEl.innerHTML.indexOf("S-1-5-32-544") >= 0);
+    check("the folder permissions are shown next to the share permissions, as the read-only half",
+        paneEl.innerHTML.indexOf("Folder permissions") >= 0 && paneEl.innerHTML.indexOf("VORDEFINIERT") >= 0);
+    check("a share whose folder cannot be read says why instead of leaving the cell empty",
+        paneEl.innerHTML.indexOf("no folder on this device") >= 0);
+    check("the pane says what this agent may not do, in the header instead of in eight error lines",
+        paneEl.innerHTML.indexOf("no administrator rights here") >= 0 && paneEl.innerHTML.indexOf("SOCRAMETRICS") >= 0);
+    check("the open files a standard user cannot read are reported as not readable, not as nobody",
+        paneEl.innerHTML.indexOf("open files not readable") >= 0);
+    check("an entry nothing could name is shown by its SID, with the reason said out loud",
+        paneEl.innerHTML.indexOf("are shown by their SID") >= 0);
+    check("the persisted network drive of the logged-on user is listed and named read-only",
+        paneEl.innerHTML.indexOf("Network drives") >= 0 && paneEl.innerHTML.indexOf("read-only: these belong to the user") >= 0);
+    check("the outcome of the last run is reported per operation, with the refusal of the device",
+        paneEl.innerHTML.indexOf("built-in administrative share") >= 0 && paneEl.innerHTML.indexOf("refused") >= 0);
+    check("shMayChange refuses exactly what the device refuses: built-in, clustered, Samba, uneditable",
+        inv.shMayChange({ special: true, editable: false }) === false && inv.shMayChange({ clustered: true, editable: false }) === false &&
+        inv.shMayChange({ provider: "samba", editable: false }) === false && inv.shMayChange({ editable: true, special: false }) === true &&
+        inv.shMayChange({ editable: false }) === false && inv.shMayChange(null) === false);
+    inv.dlApp.modalId = LIN.id;
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin };
+    inv.dlSelectBranch("shnix");
+    check("the Linux branch lists both facilities and names smb.conf as the reason Samba is read-only",
+        !!paneEl && paneEl.innerHTML.indexOf("team") >= 0 && paneEl.innerHTML.indexOf("/etc/exports.d") >= 0 && /smb\.conf/.test(paneEl.innerHTML), paneEl && paneEl.innerHTML.substring(0, 60));
+    check("a Samba section gets no button and the export of ours does",
+        (paneEl.innerHTML.match(/data-name="team"/g) || []).length === 0 &&
+        (paneEl.innerHTML.match(/data-name="invdata"/g) || []).length === 2,   // Edit and Remove both name the share
+        (paneEl.innerHTML.match(/data-dlact="sh[a-z]+"/g) || []).length + " buttons");
+    check("an export whose directory is gone is flagged and its client list is named",
+        paneEl.innerHTML.indexOf("folder missing") >= 0 && paneEl.innerHTML.indexOf("10.0.0.0/24") >= 0);
+    check("the guest line of a Samba section is shown as needing no sign-in at all",
+        paneEl.innerHTML.indexOf("guest (no sign-in)") >= 0);
     inv.dlSelectBranch('devlogs');
-    check('the device log branch offers the services log too',
-        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1);
+    check('the device log branch offers the services and the shared-folders log too',
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1 &&
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -383,9 +1122,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers all ELEVEN former batch operations plus the startup and service reads (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 13, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 14 && bt.length === 8, lost);
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

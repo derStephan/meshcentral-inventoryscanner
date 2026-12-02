@@ -1,0 +1,380 @@
+        // ---------- shared folders of one device (v6.3.0, issue #17) ----------
+        //
+        // Like every other engine, the per-device work lives in the Device list's Manage dialog: two branches
+        // (Windows file shares, Samba & NFS) and their buttons. No page, no device drop-down.
+        //
+        // Three rules shape every button below. (1) Identity is the SID, never the name: measured on one
+        // German machine, Get-SmbShareAccess answers "BUILTIN\Administrators" for C$ and "Jeder" for a
+        // share the wizard created, while the SID->name lookup gives the localized spelling of both - so a
+        // button that named an identity by its text could act on the wrong account. (2) The built-in
+        // administrative shares (C$, ADMIN$, IPC$) and the folder's own permissions are shown but never
+        // written, and the device refuses both again. (3) Whether THIS agent may write at all is said in the
+        // header and in the column, because a device whose agent runs as an ordinary user can read shares
+        // all day and change none (measured), and eight identical "access denied" lines are not an answer.
+
+        /** @brief the right of one ACE as one word, with the raw mask in the tooltip (measured values). */
+        function shRightText(p) {
+            var r = String(p.right || '');
+            var t = { full: 'full control', change: 'modify', read: 'read only', custom: 'custom' }[r] || esc(r);
+            return '<span title="' + esc(p.sid || '') + (p.mask ? (' &middot; ' + esc(p.mask)) : '') + '">' + t + '</span>';
+        }
+
+        /** @brief how one identity appears: the name the device gave it, the SID underneath. */
+        function shWhoText(p) {
+            var nm = String(p.name || '');
+            var sd = String(p.sid || '');
+            if (nm === '') {
+                // No name means one of two things, and the row must not pretend to know which: the SID is not
+                // an account at all (an application container, an integrity label), or the lookup on the device
+                // ran out of its budget. Either way the SID itself is the fact, so it is shown, not hidden.
+                return '<span class="hint" title="no account name for this SID: it is either not an account (an application container or a label) or the name lookup ran out of its time budget on the device">' +
+                    esc(sd.length > 22 ? (sd.substring(0, 20) + '...') : (sd || 'no SID')) + '</span>';
+            }
+            return esc(nm) + (p.allow === false ? ' <b style="color:#a33">denied</b>' : '');
+        }
+
+        /** @brief the permission summary of a share: one line per identity, coloured by what it means. */
+        function shPermCell(perms, err, what) {
+            var ps = perms || [];
+            if (!ps.length) { return '<span class="hint">' + esc(err || ('no ' + what + ' entry is readable')) + '</span>'; }
+            var out = '';
+            for (var i = 0; i < ps.length && i < 8; i++) {
+                var p = ps[i];
+                var bad = (p.allow !== false) && (p.right !== 'read') && (p.open === true);
+                var wide = (p.allow !== false) && (p.right !== 'read') && (p.wide === true);
+                out += '<div' + (bad ? ' style="color:#a33"' : (wide ? ' style="color:#a60"' : '')) + '>' + shWhoText(p)
+                    + ' <span class="hint">&rarr;</span> ' + shRightText(p) + '</div>';
+            }
+            if (ps.length > 8) { out += '<div class="hint">+ ' + (ps.length - 8) + ' more</div>'; }
+            if (err) { out += '<div class="hint">' + esc(err) + '</div>'; }
+            return out;
+        }
+
+        /** @brief the folder's own permissions next to the share's - the two columns that explain each other. */
+        function shNtfsCell(sh) {
+            if (sh.ntfsError) { return '<span class="hint" title="' + esc(sh.ntfsError) + '">' + esc(sh.ntfsError.length > 46 ? (sh.ntfsError.substring(0, 46) + '...') : sh.ntfsError) + '</span>'; }
+            var ps = sh.ntfs || [];
+            if (!ps.length) { return '<span class="hint">not read</span>'; }
+            var out = '';
+            for (var i = 0; i < ps.length && i < 5; i++) {
+                out += '<div>' + esc(String(ps[i].name || ps[i].sid || '')) + ' <span class="hint">&rarr;</span> '
+                    + (ps[i].inherited ? '<span class="hint">inherited</span> ' : '') + shRightText(ps[i]) + '</div>';
+            }
+            if (ps.length > 5) { out += '<div class="hint">+ ' + (ps.length - 5) + ' more (the folder, not the share)</div>'; }
+            return out;
+        }
+
+        /** @brief true when this share can be changed at all - the same rule the device enforces. */
+        function shMayChange(sh) {
+            if (!sh) { return false; }
+            if (sh.special === true) { return false; }
+            if (sh.clustered === true) { return false; }
+            if (String(sh.provider || '') === 'samba') { return false; }
+            return sh.editable === true;
+        }
+
+        /** @brief why a share cannot be touched, in one line the admin can act on. */
+        function shWhyNot(sh) {
+            if (sh.special === true) { return '<span class="badge badge-builtin" title="Windows recreates this share on every boot; removing it would cut remote administration, so the device refuses it too">built-in</span>'; }
+            if (sh.clustered === true) { return '<span class="hint" title="a failover cluster owns this share, not this node">clustered</span>'; }
+            if (String(sh.provider || '') === 'samba') { return '<span class="hint" title="Samba shares live in the smb.conf of this device, which this plugin never rewrites">smb.conf</span>'; }
+            return '<span class="hint" title="the definition lives in a file this plugin did not write">read-only</span>';
+        }
+
+        /**
+         * @brief one branch pane: the shares of this device, their permissions, the folder's own rights,
+         * who is using them and (on Windows) the network drives of the logged-on users.
+         */
+        function shPanes(device, sh, asLinux) {
+            var d = sh && sh.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var isLinux = (asLinux === true);
+            var h = '';
+            {
+                var a = '';
+                if (!d) {
+                    a = '<div class="hint">never read - nothing about this device\'s shares is stored yet.</div>'
+                        + '<div class="mbar"><button class="rowbtn act" data-dlact="shread" data-id="' + id + '" data-help="sh.read"' + off + '>Read the shares now</button></div>';
+                } else {
+                    var rows = d.shares || [];
+                    var open = 0, broken = 0, wide = 0;
+                    for (var q = 0; q < rows.length; q++) {
+                        if (rows[q].exposed === true) { open++; }
+                        if (rows[q].wide === true) { wide++; }
+                        if ((rows[q].path !== '') && (rows[q].pathExists !== true)) { broken++; }
+                    }
+                    a = '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                        + rows.length + ' share(s)' + ((d.total && d.total > rows.length) ? (' of ' + d.total) : '')
+                        + (open ? (', <b style="color:#a33">' + open + ' open to everyone or guests</b>') : '')
+                        + (wide ? (', ' + wide + ' to every account') : '')
+                        + (broken ? (', <b style="color:#a33">' + broken + ' whose folder is missing</b>') : '')
+                        + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '')
+                        // said once, in the header: whether THIS agent may write at all. Without it every button
+                        // below answers the same localized "access denied", which is not an explanation.
+                        + (d.admin === false ? (' &middot; <b style="color:#a60" title="this agent runs as ' + esc(d.runAs || 'an ordinary account') + ' - reading works, changing a share does not">no administrator rights here</b>') : '') + '</span>'
+                        + '<button class="rowbtn" data-dlact="shread" data-id="' + id + '" data-help="sh.read"' + off + '>Read again</button>'
+                        + '<input class="sh-q filter-input" type="text" style="min-width:190px" placeholder="filter these shares..." data-help="sh.filter"></div>';
+
+                    if (!rows.length) {
+                        a += '<div class="hint">this device shares nothing' + (isLinux ? ' (no Samba section and no NFS export was found)' : ' beyond its built-in administrative shares') + '.</div>';
+                    } else {
+                        a += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                            + '<th style="cursor:default">Share</th><th style="cursor:default">Who may use it (share permissions)</th>'
+                            + '<th style="cursor:default" title="read-only here: the permissions of the folder itself decide what any of this really reaches">Folder permissions</th>'
+                            + '<th style="cursor:default">State</th><th style="cursor:default">Actions</th></tr></thead><tbody>';
+                        for (var k = 0; k < rows.length; k++) {
+                            var s = rows[k];
+                            var nm = String(s.name || '');
+                            var search = (nm + ' ' + (s.path || '') + ' ' + (s.description || '') + ' ' + (s.perms || []).map(function (p) { return (p.name || '') + ' ' + (p.sid || ''); }).join(' ')).toLowerCase();
+                            var attrs = ' data-id="' + id + '" data-name="' + esc(nm) + '"';
+                            var may = shMayChange(s);
+                            var acts = may
+                                ? '<span class="mbar" style="margin:0">'
+                                    + '<button class="small" data-dlact="shgrant" data-id="' + id + '" data-share="' + esc(nm) + '" data-help="sh.grant"' + off + '>Grant</button>'
+                                    + '<button class="small" data-dlact="shrevoke" data-id="' + id + '" data-share="' + esc(nm) + '" data-help="sh.revoke"' + off + '>Revoke</button>'
+                                    + '<button class="small" data-dlact="shedit"' + attrs + ' data-help="sh.edit"' + off + '>Edit</button>'
+                                    + '<button class="small" data-dlact="shdelete"' + attrs + ' data-help="sh.delete"' + off + '>Remove</button>'
+                                    + '</span>'
+                                : shWhyNot(s);
+                            a += '<tr data-shrow="' + esc(search) + '"><td><b>' + esc(nm) + '</b>'
+                                + (s.hidden === true ? ' <span class="hint" title="a name ending in $ is not listed by \\server, only reachable by its full path">hidden</span>' : '')
+                                + '<div class="hint" style="max-width:260px;overflow-wrap:anywhere">' + (s.path ? esc(s.path) : '<span title="a printer or IPC share has no folder">no folder</span>') + '</div>'
+                                + (s.description ? '<div class="hint">' + esc(s.description) + '</div>' : '')
+                                + '</td>'
+                                + '<td style="max-width:280px">' + shPermCell(s.perms, s.permError, 'permission') + '</td>'
+                                + '<td style="max-width:240px">' + shNtfsCell(s) + '</td>'
+                                + '<td><span class="hint">' + esc(String(s.state || '')) + (s.provider ? (' &middot; ' + esc(s.provider)) : '')
+                                + (s.currentUsers ? (' &middot; ' + s.currentUsers + ' user(s)') : '')
+                                + ((s.openCount || 0) ? (' &middot; <b>' + s.openCount + ' file(s) open</b>') : '')
+                                + (s.folderEnum === 'accessbased' ? ' &middot; <span title="a user only sees what they may open">access-based listing</span>' : '')
+                                + (s.caching ? (' &middot; cache ' + esc(s.caching)) : '')
+                                + ((s.path !== '') && (s.pathExists !== true) ? ' &middot; <b style="color:#a33">folder missing</b>' : '')
+                                + ((s.openWho || []).length ? ('<div class="hint">' + esc((s.openWho || []).join(', ')) + '</div>') : '')
+                                + (d.openError ? ('<div class="hint" title="' + esc(d.openError) + '">open files not readable</div>') : '')
+                                + '</span></td>'
+                                + '<td>' + acts + '</td></tr>';
+                        }
+                        a += '</tbody></table></div>';
+                    }
+
+                    // the create-or-change form; the permission rows are what the issue asks for
+                    a += '<div class="mbar" style="margin-top:8px"><span class="hint">' + (isLinux ? 'New or changed NFS export:' : 'New or changed share:') + '</span>'
+                        + '<input class="sh-name filter-input" type="text" style="min-width:150px" placeholder="' + (isLinux ? 'name of the export file' : 'share name') + '" data-help="sh.name">'
+                        + '<input class="sh-path filter-input" type="text" style="min-width:240px" placeholder="' + (isLinux ? 'folder, e.g. /srv/data' : 'folder on this device, e.g. D:\\data') + '" data-help="sh.path">'
+                        + '<input class="sh-desc filter-input" type="text" style="min-width:160px" placeholder="description (optional)">'
+                        + (isLinux ? '<input class="sh-client filter-input" type="text" style="min-width:150px" placeholder="client, e.g. 10.0.0.0/24" data-help="sh.client"><select class="sh-ro filter-select" data-help="sh.right"><option value="ro">read only</option><option value="rw">read-write</option></select>'
+                            : '<select class="sh-cache filter-select" data-help="sh.caching"><option value="">caching: device default</option><option value="none">none</option><option value="manual">manual</option><option value="documents">documents</option><option value="programs">programs</option><option value="branchcache">branchcache</option></select>'
+                            + '<select class="sh-fem filter-select" data-help="sh.fem"><option value="">listing: unchanged</option><option value="accessbased">access-based</option><option value="unrestricted">unrestricted</option></select>')
+                        + '</div>';
+                    if (!isLinux) {
+                        a += '<div class="mbar"><span class="hint">permissions:</span>'
+                            + '<input class="sh-who filter-input" type="text" style="min-width:230px" placeholder="account or group of THIS device (or its SID)" data-help="sh.who">'
+                            + '<select class="sh-right filter-select" data-help="sh.right"><option value="read">read only</option><option value="change">modify</option><option value="full">full control</option></select>'
+                            + '<button class="small" data-dlact="shaddperm" data-id="' + id + '" data-help="sh.addperm">Add</button>'
+                            + '<span class="sh-perms hint" data-id="' + id + '">none yet</span></div>';
+                    }
+                    a += '<div class="mbar">'
+                        + '<button class="small" data-dlact="shcreate" data-id="' + id + '" data-help="sh.create"' + off + '>' + (isLinux ? 'Export this folder' : 'Create share') + '</button>'
+                        + '<button class="small" data-dlact="shchange" data-id="' + id + '" data-help="sh.change"' + off + '>' + (isLinux ? 'Update this export' : 'Update this share') + '</button>'
+                        + '<span class="sh-grantbox" style="margin-left:8px"><input class="sh-gwho filter-input" type="text" style="min-width:190px" placeholder="account / client" data-help="sh.who">'
+                        + (isLinux ? '' : '<select class="sh-gright filter-select" data-help="sh.right"><option value="read">read</option><option value="change">modify</option><option value="full">full</option></select>')
+                        + '<button class="small" data-dlact="shgrantone" data-id="' + id + '" data-help="sh.grant"' + off + '>Grant to the share above</button>'
+                        + '<button class="small" data-dlact="shblock" data-id="' + id + '" data-help="sh.block"' + (isLinux ? ' disabled' : off) + '>Deny</button>'
+                        + '<button class="small" data-dlact="shunblock" data-id="' + id + '" data-help="sh.unblock"' + (isLinux ? ' disabled' : off) + '>Lift deny</button></span></div>';
+                    a += '<div class="hint">' + (isLinux
+                        ? 'Exports are written as ONE FILE PER SHARE into <code>/etc/exports.d/invscanner-&lt;name&gt;.exports</code> and never into <code>/etc/exports</code> itself; an export another file defines is listed but not changed. <b>Samba shares are read-only here on purpose</b>: their definition lives in <code>/etc/samba/smb.conf</code>, and rewriting that file would drop the comments of the administrator who wrote it - manage those shares on the device.'
+                        : 'A share is name + folder + description + these permissions, so a removed share can be created again exactly as it was - the folder and its data are never touched. A share cannot be pointed at another folder (that is a new share). The <b>built-in administrative shares</b> (C$, ADMIN$, IPC$) and clustered shares are listed but never changed, and the <b>folder\'s own permissions are read-only here</b>: they belong to the file system, they keep applying after the share is gone, and a wrong entry there locks users out of their data.')
+                        + '</div>';
+
+                    if (!isLinux) {
+                        var maps = d.maps || [];
+                        a += '<h4 style="margin-top:10px">Network drives of the logged-on users</h4>';
+                        if (!maps.length) {
+                            a += '<div class="hint">no persisted network drive in any loaded profile'
+                                + (d.skippedUsers ? (' (' + d.skippedUsers + ' profile(s) could not be read)') : '')
+                                + '. A mapping made for one session only is not in the registry and cannot be seen from a service account.</div>';
+                        } else {
+                            a += '<div class="mlist" style="max-height:120px"><table style="font-size:11px"><thead><tr><th>Drive</th><th>Remote share</th><th>Of whom</th><th>Saved account</th></tr></thead><tbody>'
+                                + maps.map(function (m) {
+                                    return '<tr><td>' + esc(m.drive || '') + ':</td><td style="overflow-wrap:anywhere">' + esc(m.remote || '') + '</td>'
+                                        + '<td class="hint">' + esc(m.user || '') + '</td><td class="hint">' + esc(m.account || '') + '</td></tr>';
+                                }).join('') + '</tbody></table></div>'
+                                + '<div class="hint">read-only: these belong to the user, and a password for one is never asked for, stored or sent.</div>';
+                        }
+                    }
+
+                    var res = (d.results || []);
+                    if (res.length) {
+                        a += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:160px">'
+                            + res.map(function (r) {
+                                return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                                    + ' ' + esc(r.op || '') + ' <b>' + esc(r.target || '') + '</b>'
+                                    + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                                    + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                            }).join('') + '</div>';
+                    }
+                    if (d.namesFromTableOnly === true || (d.unresolved || 0) > 0) {
+                        a += '<div class="hint" style="margin-top:6px;color:#a60">' + (d.unresolved || 0)
+                            + ' permission entry(ies) are shown by their SID: it is not an account (an application container or a label) or the device ran out of the 10 seconds this listing gives to name lookups'
+                            + (d.namesFromTableOnly ? ' - on a member whose domain controller does not answer, one dead account costs about a minute, so the listing stops asking rather than never answering' : '') + '.</div>';
+                    }
+                    if (sh && sh.pending) {
+                        a += '<div class="hint" style="margin-top:6px">a ' + esc(sh.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sh.pending.since)) + ' - press Refresh when the device answered.</div>';
+                    }
+                }
+                h += '<div class="msec wide"><h4>' + (isLinux ? 'Shares (Samba &amp; NFS)' : 'File shares (Windows)') + '</h4>'
+                    + (device.online ? '' : '<div class="hint">this device is offline - everything below is the last stored read.</div>') + a + '</div>';
+            }
+            return h;
+        }
+
+        /** @brief the two branches of the Manage dialog tree, one call each. */
+        function shWinPane(device, sh) { return shPanes(device, sh, false); }
+        function shNixPane(device, sh) { return shPanes(device, sh, true); }
+
+        /** @brief the filter box above the share table: client-side, no request per keystroke. */
+        function shFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('tr[data-shrow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                rows[i].style.display = (!needle || String(rows[i].getAttribute('data-shrow')).indexOf(needle) >= 0) ? '' : 'none';
+            }
+        }
+
+        /** @brief the permission rows the create form carries, kept per dialog in memory only. */
+        var shPermDraft = {};
+        function shPermKey(id) { return String(id || ''); }
+        function shPermText(id) {
+            var l = shPermDraft[shPermKey(id)] || [];
+            return l.length ? (l.map(function (p) { return esc(p.who) + ' &rarr; ' + esc(p.right); }).join(', ') + ' <button class="small" data-dlact="shclearperm" data-id="' + esc(id) + '">clear</button>') : 'none yet';
+        }
+
+        /** @brief every button of the two share branches, against the same four routes. */
+        function shAct(act, id, b) {
+            var scope = dlScopeOf(b);
+            var inp = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value.trim() : ''; };
+            var sel = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value : ''; };
+            var share = String(b.getAttribute('data-share') || inp('sh-name') || '');
+            var confirm = function (what, risky, cb) {
+                if (!risky) { if (window.confirm('Change ' + what + ' on this device?')) { cb(''); } return; }
+                var t = window.prompt('Type the device name to confirm: ' + what);
+                if (t != null && t !== '') { cb(t); }
+            };
+            var run = function (ops, name, risky, ok) {
+                var body = { nodeId: id, ops: JSON.stringify(ops) };
+                var go = function (conf) {
+                    if (conf !== '') { body.confirm = conf; }
+                    post('sh_apply', body).then(function (r) {
+                        if (r.error) { dlSay('<b>' + esc(name) + '</b> ' + esc(r.error), true); return; }
+                        dlSay(esc(ok), false);
+                        if (dlApp.byId[id]) { dlApp.byId[id].shPending = { since: Date.now(), kind: 'apply' }; }
+                        dlLoadDlg(id, true);
+                    }).catch(function (e) { dlSay('Request failed: ' + esc(e.message || e), true); });
+                };
+                confirm(name, risky, go);
+            };
+
+            if (act === 'shread') {
+                post('sh_list', { nodeId: id }).then(function (r) {
+                    if (r.error) { dlSay(esc(r.error), true); return; }
+                    dlSay('Reading the shares of this device...', false);
+                    if (dlApp.byId[id]) { dlApp.byId[id].shPending = { since: Date.now(), kind: 'list' }; }
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { dlSay('Request failed: ' + esc(e.message || e), true); });
+                return;
+            }
+            if (act === 'shedit') {
+                var row = shRowOf(id, String(b.getAttribute('data-name') || ''));
+                if (!row) { dlSay('Read the shares again - this row is not stored any more.', true); return; }
+                var e1 = scope.querySelector('.sh-name'); if (e1) { e1.value = row.name || ''; }
+                var e2 = scope.querySelector('.sh-path'); if (e2) { e2.value = row.path || ''; }
+                var e3 = scope.querySelector('.sh-desc'); if (e3) { e3.value = row.description || ''; }
+                shPermDraft[shPermKey(id)] = (row.perms || []).filter(function (p) { return p.allow !== false; }).map(function (p) { return { who: p.name || p.sid, sid: p.sid, right: p.right === 'custom' ? 'read' : p.right }; });
+                var sp = scope.querySelector('.sh-perms'); if (sp) { sp.innerHTML = shPermText(id); }
+                dlSay('The form holds the stored values of <b>' + esc(row.name || '') + '</b> - change what you want and press Update this share.', false);
+                return;
+            }
+            if (act === 'shaddperm') {
+                var w = inp('sh-who'), rt = sel('sh-right') || 'read';
+                if (!w) { dlSay('Type the account or group first.', true); return; }
+                var known = null;
+                var sd = ((dlApp.dlg && dlApp.dlg.sh && dlApp.dlg.sh.data) || {}).shares || [];
+                for (var xi = 0; xi < sd.length; xi++) {
+                    var pl = sd[xi].perms || [];
+                    for (var yi = 0; yi < pl.length; yi++) {
+                        if (String(pl[yi].name || '').toLowerCase() === w.toLowerCase() && pl[yi].sid) { known = pl[yi].sid; }
+                    }
+                }
+                var lst = shPermDraft[shPermKey(id)] || (shPermDraft[shPermKey(id)] = []);
+                lst.push({ who: w, sid: known || '', right: rt });
+                var sp2 = scope.querySelector('.sh-perms'); if (sp2) { sp2.innerHTML = shPermText(id); }
+                var w2 = scope.querySelector('.sh-who'); if (w2) { w2.value = ''; }
+                return;
+            }
+            if (act === 'shclearperm') { shPermDraft[shPermKey(id)] = []; var sp3 = scope.querySelector('.sh-perms'); if (sp3) { sp3.innerHTML = 'none yet'; } return; }
+
+            if (act === 'shcreate') {
+                var nm = inp('sh-name'), pa = inp('sh-path');
+                if (!nm || !pa) { dlSay('A share needs a name and a folder that exists on this device.', true); return; }
+                var op = { op: 'create', name: nm, path: pa };
+                var ds = inp('sh-desc'); if (ds) { op.description = ds; }
+                var cg = sel('sh-cache'); if (cg) { op.caching = cg; }
+                var fe = sel('sh-fem'); if (fe) { op.folderEnum = fe; }
+                var cl = inp('sh-client'); if (cl) { op.client = cl; op.right = (sel('sh-ro') || 'ro'); }
+                var pr = shPermDraft[shPermKey(id)] || [];
+                if (pr.length) { op.perms = pr; }
+                run([op], 'create the share ' + nm, true, 'the share is being created - read the shares again in a moment');
+                return;
+            }
+            if (act === 'shchange') {
+                var nm2 = inp('sh-name') || share;
+                if (!nm2) { dlSay('Name the share you want to change.', true); return; }
+                var op2 = { op: 'change', name: nm2 };
+                var ds2 = inp('sh-desc'); if (ds2) { op2.description = ds2; }
+                var cg2 = sel('sh-cache'); if (cg2) { op2.caching = cg2; }
+                var fe2 = sel('sh-fem'); if (fe2) { op2.folderEnum = fe2; }
+                var cl2 = inp('sh-client'); if (cl2) { op2.client = cl2; op2.right = (sel('sh-ro') || 'ro'); }
+                if (!op2.description && !op2.caching && !op2.folderEnum && !op2.client) { dlSay('Nothing to change - a description, the caching, the listing or a client list.', true); return; }
+                run([op2], 'change the share ' + nm2, true, 'the share is being changed');
+                return;
+            }
+            if (act === 'shdelete') {
+                var nm3 = String(b.getAttribute('data-name') || share);
+                if (!nm3) { dlSay('Name the share to remove.', true); return; }
+                run([{ op: 'delete', name: nm3 }], 'remove the share ' + nm3, true, 'the share is being removed (its folder and files stay untouched)');
+                return;
+            }
+            if (act === 'shgrant' || act === 'shrevoke' || act === 'shblock' || act === 'shgrantone' || act === 'shunblock') {
+                var who = ((act === 'shgrantone' || act === 'shblock' || act === 'shunblock') ? inp('sh-gwho') : inp('sh-who'));
+                if (!who) { dlSay('Name the account, the group or the client first.', true); return; }
+                var one = { op: (act === 'shrevoke' ? 'revoke' : (act === 'shblock' ? 'block' : (act === 'shunblock' ? 'unblock' : 'grant'))), name: share, who: who };
+                // the identity of a permission row is its SID whenever the listing showed it - the name is a
+                // label, and only the SID cannot be the wrong account on a localized device
+                var sd = ((dlApp.dlg && dlApp.dlg.sh && dlApp.dlg.sh.data) || {}).shares || [];
+                for (var si = 0; si < sd.length; si++) {
+                    if (String(sd[si].name || '').toLowerCase() !== String(share || '').toLowerCase()) { continue; }
+                    var pl2 = sd[si].perms || [];
+                    for (var pi = 0; pi < pl2.length; pi++) {
+                        if (String(pl2[pi].name || '').toLowerCase() === who.toLowerCase()) { one.sid = pl2[pi].sid || ''; }
+                    }
+                }
+                if (act === 'shgrant' || act === 'shgrantone') {
+                    var gr = sel('sh-gright');
+                    if (!gr) { gr = sel('sh-ro'); if (gr === 'rw') { gr = 'change'; } else if (gr === 'ro') { gr = 'read'; } }
+                    one.right = gr || 'read';
+                }
+                run([one], one.op + ' on ' + share, (one.op === 'grant'), 'the permissions of ' + share + ' are being changed');
+                return;
+            }
+            dlSay('Unknown share action: ' + esc(act), true);
+        }
+
+        /** @brief the stored row of one share of the device whose dialog is open. */
+        function shRowOf(id, name) {
+            var ctx = dlApp.details[id] || {};
+            var rows = ((ctx.sh || {}).data || {}).shares || [];
+            for (var i = 0; i < rows.length; i++) { if (String(rows[i].name || '') === String(name || '')) { return rows[i]; } }
+            return null;
+        }

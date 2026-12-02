@@ -46,6 +46,11 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   start type, account and program, and start, stop, restart, enable, disable, change or create one. The services
   that *should* run but do not are counted in the device list. No delete, and the service that runs the agent can
   never be touched.
+* **Shared folders** - list what a device shares (Windows SMB shares, Linux Samba sections and NFS exports) with
+  the share permissions, the folder's own permissions beside them, who is connected and which files are open, and
+  create, change, remove, grant, revoke, deny or lift a deny entry. Identities are keyed by **SID**, so a localized
+  Windows cannot make you act on the wrong account. Share permissions are writable; the folder's NTFS permissions,
+  the built-in administrative shares and Samba's own `smb.conf` are shown but never written.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
@@ -61,8 +66,8 @@ labour:
 
 | Where | What it is for |
 |---|---|
-| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
-| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
+| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
+| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
 | **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
@@ -214,6 +219,13 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
   service registration this plugin removed could not be restored. Stopping, disabling, changing and creating ask
   for the device name; the service that runs the MeshCentral agent and any service whose configuration Windows
   will not show are refused on the server *and again on the device*, and no logon password is ever handled.
+* **A share permission is written by SID, and a folder's own permissions are never touched.** Every identity in a
+  generated script is the SID the device itself reported - never a name looked up on the server, because a localized
+  Windows answers different spellings for the same account (measured) and a wrong spelling is a wrong account.
+  The built-in administrative shares (`C$`, `ADMIN$`, `IPC$`), clustered shares and Samba's `smb.conf` are listed
+  but never written; removing a share never touches its folder or a single file, and the result line names exactly
+  what to create again to undo it. If the agent on a device has no administrator rights, the panel says so once
+  instead of letting every button answer *access denied*.
 * **Startup entries are never deleted and no user hive is ever mounted.** The only change offered is the reversible
   enable/disable pair that Windows' own Task Manager uses, an entry that was not in the last listing is refused, and
   the startup entries of a user who is not logged on are reported as *not read* instead of being loaded from disk.
