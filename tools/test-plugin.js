@@ -6658,6 +6658,56 @@ steps.push(function (next) {
             hps.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
             hps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
     }
+
+    // A missing `fi`/`esac`/`done` is invisible to the PowerShell parser and, on a machine without a POSIX
+    // shell, to `sh -n` too (it SKIPs there) - the v6.3.0 Linux apply script reached CI with one. This scanner
+    // is pure JS: it carries the quote state ACROSS lines (a script may open a double quote on one line and
+    // close it on the next), skips here-doc bodies, and then demands that every block keyword is closed.
+    function shShellBalanced(src) {
+        var lines = src.split(String.fromCharCode(10)), q = null, hd = null, depth = 0, stack = [], bad = [];
+        for (var li = 0; li < lines.length; li++) {
+            var raw = lines[li], no = li + 1;
+            if (hd) { if (raw.replace(/^\s+/, '') === hd) { hd = null; } continue; }
+            var code = '', pend = null;
+            for (var i = 0; i < raw.length; i++) {
+                var c = raw.charAt(i);
+                if (q === "'") { if (c === "'") { q = null; } continue; }
+                if (q === '"') { if (c === '\\') { i++; continue; } if (c === '"') { q = null; } continue; }
+                if (c === '\\') { code += ' '; i++; continue; }
+                if (c === "'" || c === '"') { q = c; continue; }
+                if (c === '#') { break; }
+                if (c === '<' && raw.charAt(i + 1) === '<') {
+                    var j = i + 2; if (raw.charAt(j) === '-') { j++; }
+                    while (j < raw.length && (raw.charAt(j) === ' ' || raw.charAt(j) === '\t')) { j++; }
+                    var nm = '', qc = raw.charAt(j);
+                    if (qc === "'" || qc === '"') { j++; while (j < raw.length && raw.charAt(j) !== qc) { nm += raw.charAt(j); j++; } }
+                    else { while (j < raw.length && /[A-Za-z0-9_]/.test(raw.charAt(j))) { nm += raw.charAt(j); j++; } }
+                    if (nm) { pend = nm; i = j; code += ' '; continue; }
+                }
+                code += c;
+            }
+            var ws = code.match(/\b(if|fi|case|esac|while|until|for|done)\b/g) || [];
+            ws.forEach(function (w) {
+                if (w === 'if' || w === 'case' || w === 'while' || w === 'until' || w === 'for') { depth++; stack.push(w + '@' + no); return; }
+                depth--;
+                var open = stack.pop();
+                var want = (w === 'fi') ? 'if' : ((w === 'esac') ? 'case' : null);
+                if (want && open && open.indexOf(want + '@') !== 0) { bad.push('line ' + no + ': ' + w + ' closes ' + open); }
+                if (depth < 0) { bad.push('line ' + no + ': ' + w + ' with nothing open'); depth = 0; }
+            });
+            if (pend) { hd = pend; }
+        }
+        if (q) { bad.push('unterminated quote'); }
+        if (hd) { bad.push('here-doc ' + hd + ' never terminated'); }
+        return { ok: (depth === 0 && bad.length === 0), depth: depth, open: stack, bad: bad };
+    }
+    var hBal = [['the Linux listing', hLin], ['the Linux apply run', hLinApply]].map(function (p) {
+        var r = shShellBalanced(p[1]);
+        return p[0] + (r.ok ? ' balanced' : ' UNBALANCED depth=' + r.depth + ' open=' + r.open.join(',') + ' ' + r.bad.join(' | '));
+    });
+    check('v6.3.0 sh scripts: both Linux scripts are structurally balanced (if/fi, case/esac, while/done) - a missing fi is invisible to the PowerShell parser and skips with sh -n on a machine without a shell',
+        shShellBalanced(hLin).ok && shShellBalanced(hLinApply).ok, hBal.join(' ;; '));
+
     var hsh = path.join(hdir, 'sh.sh'); fs.writeFileSync(hsh, hLin);
     var hsh2 = path.join(hdir, 'sh-apply.sh'); fs.writeFileSync(hsh2, hLinApply);
     try {

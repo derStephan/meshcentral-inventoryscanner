@@ -3159,3 +3159,29 @@ v6.3.0 (this release): issue #17 - manage the shared folders of a device, in the
   four route contracts, the log whitelist, the file list, feature 18, the panel-structure counts, the
   device-selection note and this history). No settings key was added: the engine has nothing to configure.
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.2.0 -> 6.3.0.
+v6.3.1 (this release): two defects in the v6.3.0 Linux share script, found by CI's `sh -n` - and the guard that
+makes them visible on a machine without a POSIX shell.
+- **The Linux apply script did not parse at all.** The per-operation guard `if [ -z "$inv_err" ]; then` had no
+  closing `fi`, so every Linux mutation (create, change, delete, grant, revoke of an NFS export) failed with a
+  shell syntax error before it reached a single `if`. Nothing was ever written - the failure was total, not
+  partial - and it was invisible locally: the PowerShell parser cannot see shell syntax, and `sh -n` SKIPs on a
+  Windows dev machine, so only the CI runner reported it. The `fi` is there now.
+- **The early root gate defeated the design it was supposed to implement.** The loop began with "if this agent is
+  not root, set the error", which meant a non-root run answered the rights message for EVERY operation and never
+  reached the structural refusals - the opposite of the Windows script, where the gate sits at the write
+  (`$invMustWrite`) so a run without rights still learns that a name is not a share, that a Samba section is not
+  writable, or that an export belongs to another file. The early gate is removed; `inv_must_write` at the five
+  write statements is the only root check left, which is what SECURITY.md and the v6.3.0 notes describe.
+- **New guard, and it was proven to fail when it should:** `shShellBalanced(src)` in tools/test-plugin.js scans a
+  generated shell script with the quote state carried ACROSS lines (the syslog script opens a double quote on one
+  line and closes it on the next, which a per-line scanner misreads as an unterminated quote), skips here-doc
+  bodies as data, and then demands that every `if`/`case`/`while`/`for` is closed by the right keyword in the
+  right order. It runs over both shares scripts on every platform, so a missing `fi` is caught on a Windows dev
+  machine instead of in CI. Verified by removing the `fi` again: the assertion fails naming the script, the
+  unclosed block and its line. `sh -n` in CI stays the authority for every engine's scripts; this is the local
+  stand-in for the two new ones.
+- Tests: +1 assertion (1131 PASS + 10 SKIP / 113 steps). Nothing else changed - no route, handler, data shape or
+  Windows script was touched.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.3.0 -> 6.3.1
+  (a server that already installed 6.3.0 must see a NEW version, or the update check would keep serving it the
+  script that does not parse).
