@@ -442,6 +442,69 @@ Please report security vulnerabilities by opening an issue.
   kind, the value NAME, the actor and counts - never a value, a path or a search text, because a policy value can
   be a server address, a path or an account name. No switch, no interval, no sweep: nothing runs automatically.
 
+  **Software restrictions and AppLocker (v6.5.0, issue #21)** decide which programs a device may execute at all,
+  so a wrong write can make a machine unreachable - permanently, and with no remote way back. Its containment is
+  stated as eleven rules, each measured on a real Windows 11 26H2 machine that carries a REAL configured SRP
+  (twelve rules, including a UNC rule with an administrative share, a bare-name rule and a hash rule with its
+  SHA256 subkey). (a) *The agent must never be locked out - this is the engine's taboo*, the counterpart of the
+  agent's own service in v6.2.0. AppLocker is checked **exactly**, not heuristically: the device builds the
+  candidate policy, runs `Test-AppLockerPolicy -XmlPolicy <candidate> -Path <agent executable> -User S-1-1-0` and
+  refuses on any verdict starting with `Denied`, naming the rule that matched; a candidate that cannot be tested
+  is refused too. SRP has no such cmdlet, so the device computes it: a Disallowed path rule that covers the agent,
+  a Disallowed hash equal to the agent's SHA1 or SHA256, a Disallowed default level that no Unrestricted rule
+  covers, and removing the Unrestricted rule that was the agent's only cover are all refused. (b) *When the agent
+  executable cannot be determined, EVERY mutation is refused* - the path comes from three fallbacks (process
+  ancestry, the script's own process, the service binary path), and if all three fail the run is fail-safe rather
+  than hopeful. Both halves were proven by executing the generated script: on the real machine (no administrator
+  rights) the SRP guards refused a Disallowed rule for `C:\Program Files\*` and a Disallowed hash of
+  `MeshAgent.exe`, and in a sandbox that substituted only the unreadable local policy all four agent-blocking
+  AppLocker candidates were refused - including a Deny hash rule on the agent itself and an *empty* enforcing
+  collection, which answers `DeniedByDefault` because AppLocker is an allow list. (c) *A publisher or hash rule is
+  derived from the FILE, never typed.* Measured on the same file: `Get-AppLockerFileInformation` answers
+  `0x2C486E04...` where `Get-FileHash` answers `0x2D0B3948...` - AppLocker forms its own digest, so a rule built
+  from a file-hash tool would be schema-valid and match nothing **forever**, and the lock-out guard would not see
+  it either. The publisher string has the form `<subject>\<product>\<binary>,<version>` and must be split: the
+  whole string in `PublisherName` is accepted by the validator and decides `DeniedByDefault` (matches nothing),
+  only the certificate subject alone matches - so a typed publisher is dropped by the validator and an unsigned
+  file is refused with that reason. (d) *Only rule subkeys are written.* An SRP change creates or removes a GUID
+  subkey under `<level>\Paths` or `<level>\Hashes` of `SOFTWARE\Policies\Microsoft\Windows\Safer\CodeIdentifiers`
+  and nothing else; no script of this engine contains `Remove-Item -Recurse`, `reg delete`, `reg load`, `LoadKey`,
+  `Set-Acl` or `icacls` outside the lines that protect the plugin's own folder (asserted). An AppLocker candidate
+  XML is written only into that ACL-protected folder - without one the run does not start - and is deleted in a
+  `finally` block, because the rights gate throws and a throw must not leave a policy file behind (measured: it
+  did). (e) *No injection surface:* every operation travels base64 inside one blob; patterns, file paths, names,
+  descriptions, GUIDs and SIDs appear nowhere in the script text (asserted). A rule identifier is normalized to
+  exactly one GUID, and the two forms the platforms really demand are kept apart - an AppLocker `Id` needs
+  `ToString('D')` while an SRP rule subkey IS braced (`ToString('B')`), both measured. (f) *Identities are always
+  SIDs:* `-User 'Everyone'` FAILS on a German machine (the name does not resolve) while `S-1-1-0` works, so no
+  name is ever accepted, and the module contains no name-to-SID API at all (asserted over its own source).
+  (g) *Consent:* every mutation needs the device name typed and re-checked server-side - the given name, or the
+  host name for a device that has none; the read-only "would this program run?" test needs none. The bulk write
+  needs an explicit acknowledgement naming the device count and pushes ONE definition to every selected online
+  Windows device, never a list, and **every device still runs its own lock-out guard** - a bulk run is not a way
+  around it. Deleting a rule is deliberately not bulk-capable: a rule identifier is per device. Offline,
+  non-Windows and busy devices are reported as skipped with a reason, never queued. (h) *Rights are measured and
+  the two AppLocker policies are different facts:* `Get-AppLockerPolicy -Effective -Xml` works without rights
+  (113 ms) while `-Local -Xml` throws `E_ACCESSDENIED` for a standard account, so both are read and reported
+  separately - "not readable" must never look like "not configured". A change needs the LOCAL policy, because
+  replacing rules this plugin has not seen would be a guess; when it cannot be read the run is refused with that
+  text. `IsInRole(Administrator)` is answered as `admin`/`runAs`, the gate sits AT the write (`$invMustWrite`, two
+  sites) so a run without rights still receives every structural refusal, and `SecurityOperator` is never queried
+  (it throws without that right). (i) *Run costs are stated where the button is:* the listing 2.0 s on a machine
+  with twelve SRP rules, and the test is SLOW by nature because the first `Test-AppLockerPolicy` call of a session
+  costs ~43 s while later ones cost ~30 ms - so a test and an apply get the five-minute watchdog, are never part of
+  a listing, a column or a poll, and the panel says the verdict of a test is an indication for SRP (computed) and
+  authoritative for AppLocker (the same code path Windows uses). (j) *What cannot be read or parsed is reported as
+  such:* a stopped AppID service is named as "AppLocker rules are not enforced" (the service is reachable under
+  two names, `AppID` and `AppIDSvc`, and both are read), an event log that answers with an error is passed through
+  verbatim, and a reply that could not be parsed KEEPS the last good read instead of reporting "nothing is
+  configured" - erasing twelve measured rules because one answer was garbled would be the same lie. (k) *The log
+  records the run kind, the operation names, the actor and counts* - never a rule pattern, a file path, a
+  description or a SID, because a restriction rule names exactly the programs an organisation does not want
+  running; the console channel of this engine is buffered for the marker but not mirrored into the log. No switch,
+  no interval, no sweep: nothing runs automatically, and Windows only - a Linux device is refused with the reason
+  while both branches stay listed for it.
+
 ### Input validation
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
@@ -468,6 +531,16 @@ Please report security vulnerabilities by opening an issue.
   vocabulary (`dword`, `string`, `expandstring`, `multistring`) with a value that must fit it (DWORD 0-4294967295
   decimal or 0x hex, text ≤ 1000, list ≤ 20 entries of ≤ 500), a search text ≤ 120 without quoting characters,
   and at most 20 operations per run. Only `set` and `remove` exist - there is no operation that deletes a key.
+- Software restrictions: a closed vocabulary of ten operations (five SRP, five AppLocker), SRP levels (`0`,
+  `131072`, `262144` only), rule kinds (`paths`, `hashes`, `zones`), AppLocker collections (`exe`, `dll`, `msi`,
+  `script`, `appx`), actions (`allow`, `deny`), enforcement modes (`notconfigured`, `auditonly`, `enabled`) and the
+  three SRP root flags; rule patterns (2-400 characters: a drive path, an environment variable whose name may
+  contain digits, a UNC path or a bare file name - no `..`, no quoting or shell character, and a bare `*` or `*.*`
+  is refused because it is the default level in disguise); file paths (absolute, no wildcard, no quoting character -
+  the device reads THAT file); rule identifiers (exactly one GUID, braces stripped); identities (a `S-1-[0-5]` SID,
+  never a name); an optional publisher version range (dotted numbers or `*`); at most 12 files per test and 20
+  operations per run, and at most 200 devices per bulk run. A typed publisher string or a typed hash is **dropped**
+  by the validator, not accepted - both must come from the file itself.
 - Startup programs: entry names (user text without path separators; a Linux name must be a `.desktop` file name and
   is re-validated on the device by a blacklist, not an ASCII whitelist, so a localized name works), the owner
   (a Windows account SID `S-1-5-21-...` or empty for the machine scope; a Linux account name in the `useradd`
@@ -499,6 +572,7 @@ Please report security vulnerabilities by opening an issue.
 | Services | manual only, per device, no automation exists; no delete, and the agent's own service is never changed |
 | Shared folders | manual only, per device, no automation exists; share permissions writable, folder (NTFS) permissions, built-in administrative shares, clustered shares and Samba's `smb.conf` read-only |
 | Group policies | manual only, no automation exists; per device AND in bulk (one definition to many devices, explicit acknowledgement). Only values under the two policy roots are written, never a key; `gpresult` and `gpupdate` are hand-started because they are slow |
+| Software restrictions | manual only, no automation exists; per device AND in bulk (one rule definition to many devices, explicit acknowledgement; deleting is per device only). Every change is tested against the agent's own executable first and refused when it would block it, and ALL changes are refused when that executable is unknown. Windows only |
 
 ### Known limitations (accepted)
 - The read-only GET endpoints (reports, CSV export, the cached scan) can be opened by any page the admin visits, like

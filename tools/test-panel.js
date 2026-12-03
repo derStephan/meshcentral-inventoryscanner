@@ -50,6 +50,7 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
     'gpLocalPane', 'gpGpoPane', 'gpHitsHtml', 'gpKindText',
+    'srSrpPane', 'srAlPane', 'srTestBox', 'srLevelWord', 'srModeWord', 'srSidText', 'srRightsNote', 'srFilterRows',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
@@ -164,6 +165,8 @@ const WIN = {
     shTotal: 5, shOpen: 1, shWide: 0, shBroken: 0, shMaps: 1, shAdmin: false, shRunAs: 'SOCRAMETRICS\\herrmann', shTime: '2026-11-03T10:20:00Z',
     gpValues: 214, gpTotal: 214, gpMachine: 214, gpResolved: 57, gpUnknown: 157, gpLocalPol: false,
     gpDomain: 'socrametrics.erfurt', gpAdmin: false, gpRunAs: 'SOCRAMETRICS\\herrmann', gpGpos: 0, gpUpdateExit: '', gpTime: '2026-11-03T10:30:00Z',
+    srCount: 12, srDisallowed: 3, srUnrestricted: 9, srDefault: '262144', srAl: 0, srAlDeny: 0, srAlMode: '',
+    srAppid: 'Stopped', srAgent: true, srAdmin: false, srRunAs: 'SOCRAMETRICS\\herrmann', srTime: '2026-11-03T10:40:00Z', srError: '',
     appUpdates: 4, appOk: 2, appFailed: 1, usersLast: '2026-11-03T09:00:00Z', syTime: '2026-11-03T09:30:00Z',
     netTime: '2026-11-03T09:40:00Z', tskTime: '2026-11-03T09:50:00Z'
 };
@@ -173,7 +176,8 @@ const LIN = Object.assign({}, WIN, {
     staEntries: 2, staDisabled: 1, staRunonce: 0, staUsers: 2, staSkipped: 0,
     svcTotal: 2, svcRunning: 1, svcStoppedAuto: 0, svcDisabled: 0, svcFailed: 1,
     shTotal: 3, shOpen: 2, shWide: 0, shBroken: 1, shMaps: 0, shAdmin: true,
-    gpValues: null, gpDomain: null, gpAdmin: null
+    gpValues: null, gpDomain: null, gpAdmin: null,
+    srCount: null, srAl: 0, srAdmin: null, srAgent: null
 });
 const details = {
     device: WIN,
@@ -1160,6 +1164,508 @@ const gpWin = {
     pending: null
 };
 
+// the restriction state of one Windows device, EXACTLY as the generated listing, test and apply scripts
+// answered on the audit machine, shaped through obj.srShape (so the mock is what sr_get really serves):
+// twelve SRP rules in three groups - a UNC rule with an administrative share, a bare-name rule that matches
+// in EVERY folder, a hash rule with its SHA256 subkey and the multi-line file name Windows stored, and three
+// Disallowed rules with their German descriptions; NO AppLocker rule and a LOCAL policy an ordinary account
+// may not read (E_ACCESSDENIED); a stopped AppID service; three tested programs (one blocked, one allowed,
+// one that does not exist); and the four refusals a real write attempt produced.
+const srWin = {
+    data: {
+        "time": "2026-11-03T10:40:00Z",
+        "kind": "apply",
+        "platform": "windows",
+        "admin": false,
+        "runAs": "SOCRAMETRICS\\herrmann",
+        "agentPath": "C:\\Program Files\\Mesh Agent\\MeshAgent.exe",
+        "results": [
+            {
+                "op": "al_add_path",
+                "target": "AppLocker exe -> al_add_path",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_add_publisher",
+                "target": "AppLocker exe -> al_add_publisher",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_add_hash",
+                "target": "AppLocker exe -> al_add_hash",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_del",
+                "target": "AppLocker exe -> al_del",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            }
+        ],
+        "tests": [
+            {
+                "file": "C:\\Program Files\\Mesh Agent\\MeshAgent.exe",
+                "exists": true,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "allowed",
+                "srpRule": "C:\\Program Files",
+                "srpLevel": "262144",
+                "sha1": "FA2400E5B2B3940DF9982EA5A7B3A92EC1C42E1E",
+                "sha256": "0ED566137A3034D4839EC3D3734F9E1FF147D53F5527B2D147C72F0245CE7BAB"
+            },
+            {
+                "file": "C:\\Windows\\System32\\notepad.exe",
+                "exists": true,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "allowed",
+                "srpRule": "C:\\Windows",
+                "srpLevel": "262144",
+                "sha1": "7B379672D69452357D693FBBDD913C4EEEC1CED2",
+                "sha256": "2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F"
+            },
+            {
+                "file": "C:\\Windows\\tracing\\evil.exe",
+                "exists": false,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "blocked",
+                "srpRule": "C:\\Windows\\tracing",
+                "srpLevel": "262144",
+                "sha1": "",
+                "sha256": ""
+            }
+        ],
+        "srpDefault": "262144",
+        "srpExists": true,
+        "testTime": "2026-11-03T10:41:00Z",
+        "srpCount": 12,
+        "srpRoot": {
+            "defaultLevel": "262144",
+            "policyScope": "1",
+            "transparentEnabled": "1",
+            "authenticodeEnabled": "0",
+            "executableTypes": "WSC VB URL SHS SCR REG PIF PCD OCX MST MSP MSI MSC MDE MDB ISP INS INF HTA HLP EXE CRT CPL COM CMD CHM BAT BAS ADP ADE"
+        },
+        "srpRules": {
+            "262144|Paths": [
+                {
+                    "guid": "{1c83fe0c-2b83-4dae-ba64-d8df17b416e8}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "\\\\10.0.0.17\\tfserv$\\TeleForm",
+                    "saferFlags": "0",
+                    "lastModified": "2017-11-09 11:42",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{333e7d6f-a718-4d5f-a4da-389b1267366e}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "TIF-stempeler.exe",
+                    "saferFlags": "0",
+                    "lastModified": "2023-02-10 10:56",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{5e6c3563-4217-4955-8c8c-a05118e5d98e}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "\\\\sm_serv_dc\\Data\\Software",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-12 08:12",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                }
+            ],
+            "0|Paths": [
+                {
+                    "guid": "{2fe6c6eb-ec5b-47b5-92ab-054fc457a231}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\tracing",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 15:31",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{c8d8c43a-5474-49c0-ab7f-bfd2096b004d}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\Registration\\CRMLog",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 14:52",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{e8b2e139-459f-4878-9788-1d9b37be0130}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\System32\\spool\\drivers\\color",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 15:31",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                }
+            ],
+            "262144|Hashes": [
+                {
+                    "guid": "{6dbfc369-a307-4539-95e9-6ec04e2b4686}",
+                    "level": "262144",
+                    "kind": "Hashes",
+                    "description": "",
+                    "itemData": "DC47E10333A36249A93B84E177D1E84C",
+                    "saferFlags": "0",
+                    "lastModified": "2026-02-19 07:46",
+                    "friendlyName": "Restrictor.exe\r\nVersion 1.2.0.0\r\n248 KB\r\n02.08.2023  15:19:12",
+                    "itemSize": "253704",
+                    "hashAlg": "32771",
+                    "sha256": "0F9C59A708E8D4208FB06446AA2CE1F0F7E0857DEAF62503BF6408A9EE0324D3"
+                }
+            ]
+        },
+        "alEffectiveLen": 31,
+        "alEffectiveError": "",
+        "alLocalError": "the LOCAL policy could not be read: Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))",
+        "alCollections": [],
+        "alRules": [],
+        "appid": {
+            "name": "AppIDSvc",
+            "state": "Stopped",
+            "startMode": "Manual",
+            "startName": "NT Authority\\LocalService"
+        },
+        "events": [
+            {
+                "time": "2026-04-07 08:52",
+                "id": 8001,
+                "level": 4,
+                "log": "Microsoft-Windows-AppLocker/EXE and DLL",
+                "message": "Die AppLocker-Richtlinie wurde erfolgreich auf diesen Computer angewendet."
+            },
+            {
+                "time": "2026-04-07 08:32",
+                "id": 8001,
+                "level": 4,
+                "log": "Microsoft-Windows-AppLocker/EXE and DLL",
+                "message": "Die AppLocker-Richtlinie wurde erfolgreich auf diesen Computer angewendet."
+            }
+        ],
+        "eventError": "",
+        "listTime": "2026-11-03T10:40:00Z"
+    },
+    pending: null
+};
+
+// The SAME record with AppLocker rules, CONSTRUCTED from the field names the listing parser fills: the
+// audit machine has no AppLocker rule at all and its local policy is unreadable without administrator
+// rights, so the rule table cannot be mocked from a measurement. Used for one purpose only - proving the
+// table, the SID wording, the mode colours and the remove buttons render.
+const srWinAl = {
+    data: {
+        "time": "2026-11-03T10:40:00Z",
+        "kind": "apply",
+        "platform": "windows",
+        "admin": false,
+        "runAs": "SOCRAMETRICS\\herrmann",
+        "agentPath": "C:\\Program Files\\Mesh Agent\\MeshAgent.exe",
+        "results": [
+            {
+                "op": "al_add_path",
+                "target": "AppLocker exe -> al_add_path",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_add_publisher",
+                "target": "AppLocker exe -> al_add_publisher",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_add_hash",
+                "target": "AppLocker exe -> al_add_hash",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            },
+            {
+                "op": "al_del",
+                "target": "AppLocker exe -> al_del",
+                "ok": false,
+                "error": "the LOCAL AppLocker policy could not be read (Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))), so it is not changed - replacing rules this plugin has not seen would be a guess",
+                "note": ""
+            }
+        ],
+        "tests": [
+            {
+                "file": "C:\\Program Files\\Mesh Agent\\MeshAgent.exe",
+                "exists": true,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "allowed",
+                "srpRule": "C:\\Program Files",
+                "srpLevel": "262144",
+                "sha1": "FA2400E5B2B3940DF9982EA5A7B3A92EC1C42E1E",
+                "sha256": "0ED566137A3034D4839EC3D3734F9E1FF147D53F5527B2D147C72F0245CE7BAB"
+            },
+            {
+                "file": "C:\\Windows\\System32\\notepad.exe",
+                "exists": true,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "allowed",
+                "srpRule": "C:\\Windows",
+                "srpLevel": "262144",
+                "sha1": "7B379672D69452357D693FBBDD913C4EEEC1CED2",
+                "sha256": "2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F"
+            },
+            {
+                "file": "C:\\Windows\\tracing\\evil.exe",
+                "exists": false,
+                "alDecision": "",
+                "alRule": "",
+                "alError": "the effective AppLocker policy could not be written into the protected folder of this device, so it was not tested",
+                "srpDecision": "blocked",
+                "srpRule": "C:\\Windows\\tracing",
+                "srpLevel": "262144",
+                "sha1": "",
+                "sha256": ""
+            }
+        ],
+        "srpDefault": "262144",
+        "srpExists": true,
+        "testTime": "2026-11-03T10:41:00Z",
+        "srpCount": 12,
+        "srpRoot": {
+            "defaultLevel": "262144",
+            "policyScope": "1",
+            "transparentEnabled": "1",
+            "authenticodeEnabled": "0",
+            "executableTypes": "WSC VB URL SHS SCR REG PIF PCD OCX MST MSP MSI MSC MDE MDB ISP INS INF HTA HLP EXE CRT CPL COM CMD CHM BAT BAS ADP ADE"
+        },
+        "srpRules": {
+            "262144|Paths": [
+                {
+                    "guid": "{1c83fe0c-2b83-4dae-ba64-d8df17b416e8}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "\\\\10.0.0.17\\tfserv$\\TeleForm",
+                    "saferFlags": "0",
+                    "lastModified": "2017-11-09 11:42",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{333e7d6f-a718-4d5f-a4da-389b1267366e}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "TIF-stempeler.exe",
+                    "saferFlags": "0",
+                    "lastModified": "2023-02-10 10:56",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{5e6c3563-4217-4955-8c8c-a05118e5d98e}",
+                    "level": "262144",
+                    "kind": "Paths",
+                    "description": "",
+                    "itemData": "\\\\sm_serv_dc\\Data\\Software",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-12 08:12",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                }
+            ],
+            "0|Paths": [
+                {
+                    "guid": "{2fe6c6eb-ec5b-47b5-92ab-054fc457a231}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\tracing",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 15:31",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{c8d8c43a-5474-49c0-ab7f-bfd2096b004d}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\Registration\\CRMLog",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 14:52",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                },
+                {
+                    "guid": "{e8b2e139-459f-4878-9788-1d9b37be0130}",
+                    "level": "0",
+                    "kind": "Paths",
+                    "description": "Ordner beschreibbar für normale Benutzer",
+                    "itemData": "C:\\Windows\\System32\\spool\\drivers\\color",
+                    "saferFlags": "0",
+                    "lastModified": "2017-06-08 15:31",
+                    "friendlyName": "",
+                    "itemSize": "",
+                    "hashAlg": "",
+                    "sha256": ""
+                }
+            ],
+            "262144|Hashes": [
+                {
+                    "guid": "{6dbfc369-a307-4539-95e9-6ec04e2b4686}",
+                    "level": "262144",
+                    "kind": "Hashes",
+                    "description": "",
+                    "itemData": "DC47E10333A36249A93B84E177D1E84C",
+                    "saferFlags": "0",
+                    "lastModified": "2026-02-19 07:46",
+                    "friendlyName": "Restrictor.exe\r\nVersion 1.2.0.0\r\n248 KB\r\n02.08.2023  15:19:12",
+                    "itemSize": "253704",
+                    "hashAlg": "32771",
+                    "sha256": "0F9C59A708E8D4208FB06446AA2CE1F0F7E0857DEAF62503BF6408A9EE0324D3"
+                }
+            ]
+        },
+        "alEffectiveLen": 1874,
+        "alEffectiveError": "",
+        "alLocalError": "",
+        "alCollections": [
+            {
+                "type": "Exe",
+                "mode": "Enabled",
+                "count": 3
+            },
+            {
+                "type": "Dll",
+                "mode": "NotConfigured",
+                "count": 0
+            },
+            {
+                "type": "Msi",
+                "mode": "NotConfigured",
+                "count": 0
+            },
+            {
+                "type": "Script",
+                "mode": "AuditOnly",
+                "count": 1
+            },
+            {
+                "type": "Appx",
+                "mode": "NotConfigured",
+                "count": 0
+            }
+        ],
+        "alRules": [
+            {
+                "collection": "Exe",
+                "mode": "Enabled",
+                "id": "a1b2c3d4-e5f6-4708-8102-030405060708",
+                "name": "(Default Rule) The Windows folder",
+                "description": "Created by AppLocker default rule",
+                "action": "Allow",
+                "sid": "S-1-1-0",
+                "ruleType": "FilePathRule",
+                "condition": "Path: %WINDIR%\\*"
+            },
+            {
+                "collection": "Exe",
+                "mode": "Enabled",
+                "id": "b2c3d4e5-f6a7-4809-9213-141516171819",
+                "name": "Block the portable browser",
+                "description": "Ordner beschreibbar für normale Benutzer",
+                "action": "Deny",
+                "sid": "S-1-5-32-545",
+                "ruleType": "FilePathRule",
+                "condition": "Path: %OSDRIVE%\\Users\\Public\\Tools\\*"
+            },
+            {
+                "collection": "Exe",
+                "mode": "Enabled",
+                "id": "c3d4e5f6-a7b8-490a-a324-252627282930",
+                "name": "Allow the accounting tool",
+                "description": "",
+                "action": "Allow",
+                "sid": "S-1-5-32-545",
+                "ruleType": "FilePublisherRule",
+                "condition": "Publisher: O=ACME AG, L=ERFURT, C=DE, Product: ACME BUCHHALTUNG, Binary: ACME.EXE, Version: 10.0.26100.9818"
+            }
+        ],
+        "appid": {
+            "name": "AppIDSvc",
+            "state": "Running",
+            "startMode": "Automatic",
+            "startName": "NT Authority\\LocalService"
+        },
+        "events": [
+            {
+                "time": "2026-11-03 08:52",
+                "id": 8004,
+                "level": 3,
+                "log": "Microsoft-Windows-AppLocker/EXE and DLL",
+                "message": "notepad.exe was prevented from running."
+            }
+        ],
+        "eventError": "",
+        "listTime": "2026-11-03T10:40:00Z"
+    },
+    pending: null
+};
+
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -1167,12 +1673,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin, sr: srWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 25 branches in 10 groups', keys.length === 25 && tree.length === 10, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 27 branches in 11 groups', keys.length === 27 && tree.length === 11, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -1191,7 +1697,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 
 // ---------- 4. tree navigation: one branch at a time, n/a panes explain, no data left behind ----------
 inv.dlApp.modalId = WIN.id;
-inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
 inv.dlApp.branch = 'overview'; inv.dlApp.group = 'device';
 const paneEl = lookup('dlPane'), treeEl = lookup('dlTree');
 try {
@@ -1237,13 +1743,13 @@ try {
     check('the branch says how many profiles could not be read (a hive is never mounted)',
         staHtml.indexOf('3 profile(s) not read') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null }, sr: { data: null } };
     inv.dlSelectBranch('startup');
     check('on Linux a package-managed autostart entry is read-only while the user\u0027s own is changeable',
         paneEl.innerHTML.indexOf('read-only (package)') >= 0 && paneEl.innerHTML.indexOf('data-dlact="staenable"') >= 0
         && paneEl.innerHTML.indexOf('data-sid="alice"') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
     // ---- the services branches (v6.2.0, issue #16) ----
     inv.dlSelectBranch('svcwin');
     const svcHtml = paneEl.innerHTML;
@@ -1268,7 +1774,7 @@ try {
     check('the create/change form names the LocalSystem rule and the missing logon-account option honestly',
         svcHtml.indexOf('LocalSystem') >= 0 && svcHtml.indexOf('never handles one') >= 0);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null }, sr: { data: null } };
     inv.dlSelectBranch('svcsysd');
     const sysdHtml = paneEl.innerHTML;
     check('the systemd branch shows a failed unit in red and marks a package unit file read-only',
@@ -1279,7 +1785,7 @@ try {
     check('a Linux unit with no file on disk is reported as such instead of showing an empty cell',
         inv.svcSysdPane(LIN, { data: { services: [{ name: 'generated.service', state: 'active', sub: 'running', startMode: 'static', path: '', editable: false, isOwn: false }], results: [] } }).indexOf('no file') >= 0);
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
     check('svcMayChange refuses the agent service and an unreadable configuration, but allows starting the latter',
         inv.svcMayChange({ isOwn: true }, 'stop') === false && inv.svcMayChange({ isOwn: true }, 'start') === false &&
         inv.svcMayChange({ unknownConfig: true }, 'stop') === false && inv.svcMayChange({ unknownConfig: true }, 'start') === true &&
@@ -1289,7 +1795,7 @@ try {
         !/although automatic/.test(inv.svcStateText({ state: 'Stopped', startMode: 'Manual', exitCode: 0 }, 'windows')));
     // ---------- the shared folders of one device (v6.3.0, issue #17) ----------
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
     inv.dlSelectBranch("shwin");
     check("the Windows share branch lists every share the listing reported",
         !!paneEl && ["C$", "ADMIN$", "IPC$", "Users"].every(function (x) { return paneEl.innerHTML.indexOf(x) >= 0; }), paneEl && paneEl.innerHTML.substring(0, 60));
@@ -1320,7 +1826,7 @@ try {
         inv.shMayChange({ provider: "samba", editable: false }) === false && inv.shMayChange({ editable: true, special: false }) === true &&
         inv.shMayChange({ editable: false }) === false && inv.shMayChange(null) === false);
     inv.dlApp.modalId = LIN.id;
-    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null } };
+    inv.dlApp.dlg = { id: LIN.id, row: LIN, d: Object.assign({}, details, { device: LIN }), lu: lu, sy: sy, net: net, tsk: tsk, sta: staLin, svc: svcLin, sh: shLin, gp: { data: null }, sr: { data: null } };
     inv.dlSelectBranch("shnix");
     check("the Linux branch lists both facilities and names smb.conf as the reason Samba is read-only",
         !!paneEl && paneEl.innerHTML.indexOf("team") >= 0 && paneEl.innerHTML.indexOf("/etc/exports.d") >= 0 && /smb\.conf/.test(paneEl.innerHTML), paneEl && paneEl.innerHTML.substring(0, 60));
@@ -1334,7 +1840,7 @@ try {
         paneEl.innerHTML.indexOf("guest (no sign-in)") >= 0);
     // ---------- the group policies of one device (v6.4.0, issue #20) ----------
     inv.dlApp.modalId = WIN.id;
-    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin };
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
     inv.dlSelectBranch('gplocal');
     check('the policy branch lists every value the listing reported, with its hive, path and registry kind',
         !!paneEl && ['DisableInventory', 'AllowNewsAndInterests', 'MysteryValue', 'LongText'].every(function (x) { return paneEl.innerHTML.indexOf(x) >= 0; })
@@ -1394,11 +1900,105 @@ try {
     check('the RSOP report is written into the protected folder only, and a device without one refuses the run',
         paneEl.innerHTML.indexOf('protected folder') >= 0);
 
+    // ---------- the software restrictions of one device (v6.5.0, issue #21) ----------
+    inv.dlApp.modalId = WIN.id;
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin };
+    inv.dlSelectBranch('srp');
+    check('the SRP branch lists every rule group the listing reported, with its level in words',
+        !!paneEl && paneEl.innerHTML.indexOf('Unrestricted') >= 0 && paneEl.innerHTML.indexOf('Disallowed') >= 0
+        && paneEl.innerHTML.indexOf('12 SRP rule(s)') >= 0 && paneEl.innerHTML.indexOf('C:\\Windows\\tracing') >= 0,
+        paneEl && paneEl.innerHTML.substring(0, 60));
+    check('the three rule shapes a real machine carries are all rendered: a UNC path with an administrative share, a bare name and a hash',
+        paneEl.innerHTML.indexOf('\\\\10.0.0.17\\tfserv$\\TeleForm') >= 0 && paneEl.innerHTML.indexOf('TIF-stempeler.exe') >= 0
+        && paneEl.innerHTML.indexOf('DC47E10333A36249A93B84E177D1E84C') >= 0);
+    check('a hash rule shows the SHA256 subkey, the file name Windows stored and its size - the three facts a hash rule is identified by',
+        paneEl.innerHTML.indexOf('0F9C59A708E8D4208FB06446AA2CE1F0F7E0857DEAF62503BF6408A9EE0324D3') >= 0
+        && paneEl.innerHTML.indexOf('Restrictor.exe') >= 0 && paneEl.innerHTML.indexOf('253704 bytes') >= 0);
+    check('the German description of a Disallowed rule survives the base64 transport into the rendered row',
+        paneEl.innerHTML.indexOf('beschreibbar f') >= 0 && paneEl.innerHTML.indexOf('normale Benutzer') >= 0);
+    check('every rule row offers Remove and carries level, kind and GUID so the operation can be built from the row alone',
+        (paneEl.innerHTML.match(/data-dlact="srpdel"/g) || []).length === 7
+        && /data-dlact="srpdel"[^>]*data-level="0"/.test(paneEl.innerHTML)
+        && /data-dlact="srpdel"[^>]*data-kind="hashes"/.test(paneEl.innerHTML)
+        && /data-dlact="srpdel"[^>]*data-guid="\{/.test(paneEl.innerHTML),
+        (paneEl.innerHTML.match(/data-dlact="srpdel"/g) || []).length + ' remove buttons');
+    check('the branch states the default level, the policy scope, the enforcement and how many executable types are covered',
+        paneEl.innerHTML.indexOf('policy scope 1') >= 0 && paneEl.innerHTML.indexOf('this machine only') >= 0
+        && paneEl.innerHTML.indexOf('executable type(s) covered') >= 0 && paneEl.innerHTML.indexOf('Authenticode check 0') >= 0);
+    check('the pane says what this agent may not do, in the header instead of in one refusal per button',
+        paneEl.innerHTML.indexOf('no administrator rights here') >= 0 && paneEl.innerHTML.indexOf('SOCRAMETRICS') >= 0);
+    check('the lock-out rule is stated where the forms are: a Disallowed rule that covers the agent is refused, on the server and on the device',
+        paneEl.innerHTML.indexOf('cut the only way back') >= 0 && paneEl.innerHTML.indexOf('only the rule subkey changes') >= 0);
+    check('a device that was never read says the read is fast and changes nothing',
+        inv.srSrpPane(WIN, { data: null }).indexOf('about two seconds') >= 0
+        && inv.srSrpPane(WIN, { data: null }).indexOf('changes nothing') >= 0
+        && inv.srSrpPane(WIN, { data: null }).indexOf('Read the restrictions now') >= 0);
+    check('an agent whose executable is unknown is named, because then no rule can be checked and every change is refused',
+        inv.srRightsNote({ admin: true, runAs: 'SYSTEM', agentPath: '' }).indexOf('agent executable unknown') >= 0
+        && inv.srRightsNote({ admin: true, runAs: 'SYSTEM', agentPath: 'C:\\x\\MeshAgent.exe' }).indexOf('agent executable unknown') < 0
+        && inv.srRightsNote({ admin: false, runAs: 'user', agentPath: '' }).indexOf('no administrator rights') >= 0);
+    check('the test box reports the computed SRP verdict, the blocked program and the honest AppLocker error of that machine',
+        paneEl.innerHTML.indexOf('would these programs run?') >= 0 && paneEl.innerHTML.indexOf('blocked') >= 0
+        && paneEl.innerHTML.indexOf('C:\\Windows\\tracing\\evil.exe') >= 0 && paneEl.innerHTML.indexOf('(not on the device)') >= 0
+        && paneEl.innerHTML.indexOf('could not be written into the protected folder') >= 0
+        && paneEl.innerHTML.indexOf('an indication, not a guarantee') >= 0);
+    check('the outcome of the last change is reported per operation, with the refusal the device really gave',
+        paneEl.innerHTML.indexOf('Last change') >= 0 && paneEl.innerHTML.indexOf('refused') >= 0
+        && paneEl.innerHTML.indexOf('E_ACCESSDENIED') >= 0 && paneEl.innerHTML.indexOf('would be a guess') >= 0);
+    inv.dlSelectBranch('applocker');
+    check('the AppLocker branch says that a stopped AppID service means the rules are NOT enforced, and where to start it',
+        !!paneEl && paneEl.innerHTML.indexOf('AppIDSvc') >= 0 && paneEl.innerHTML.indexOf('not enforced') >= 0
+        && paneEl.innerHTML.indexOf('Services branch') >= 0, paneEl && paneEl.innerHTML.substring(0, 60));
+    check('the unreadable LOCAL policy is reported separately from the EFFECTIVE one, so it never looks like an empty policy',
+        paneEl.innerHTML.indexOf('the LOCAL policy could not be read') >= 0 && paneEl.innerHTML.indexOf('EFFECTIVE policy') >= 0
+        && paneEl.innerHTML.indexOf('Zugriff verweigert') >= 0);
+    check('a machine with no AppLocker rule says so, instead of leaving an empty table that reads like "nothing was read"',
+        paneEl.innerHTML.indexOf('no AppLocker rule is configured') >= 0);
+    check('the allow-list behaviour is stated where the enforcement button is, with the measured verdict and the SID rule',
+        paneEl.innerHTML.indexOf('AppLocker is an allow list') >= 0 && paneEl.innerHTML.indexOf('DeniedByDefault') >= 0
+        && paneEl.innerHTML.indexOf('Identities are always SIDs') >= 0 && paneEl.innerHTML.indexOf('cut the only way back') >= 0);
+    check('the enforcement events are listed with their German text intact',
+        paneEl.innerHTML.indexOf('What the enforcement logged') >= 0
+        && paneEl.innerHTML.indexOf('AppLocker-Richtlinie wurde erfolgreich') >= 0 && paneEl.innerHTML.indexOf('event 8001') >= 0);
+    check('the test box is in the AppLocker branch too, because one run answers for both mechanisms',
+        (paneEl.innerHTML.match(/data-dlact="srtest"/g) || []).length === 1
+        && paneEl.innerHTML.indexOf('sr-files') >= 0);
+    inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWinAl };
+    inv.dlSelectBranch('applocker');
+    check('a device WITH AppLocker rules lists every collection with its enforcement mode and its rule count',
+        !!paneEl && paneEl.innerHTML.indexOf('collections:') >= 0 && paneEl.innerHTML.indexOf('enforcing') >= 0
+        && paneEl.innerHTML.indexOf('audit only') >= 0 && paneEl.innerHTML.indexOf('not configured') >= 0
+        && paneEl.innerHTML.indexOf('3 rule(s)') >= 0, paneEl && paneEl.innerHTML.substring(0, 60));
+    check('every rule row shows its action, its name, its rule type and its condition, and a Deny is coloured as one',
+        paneEl.innerHTML.indexOf('Block the portable browser') >= 0 && paneEl.innerHTML.indexOf('FilePathRule') >= 0
+        && paneEl.innerHTML.indexOf('FilePublisherRule') >= 0 && paneEl.innerHTML.indexOf('%WINDIR%') >= 0
+        && /color:#a33">deny<\/b>/.test(paneEl.innerHTML) && /color:#1d7a3a">allow<\/b>/.test(paneEl.innerHTML));
+    check('an identity is shown by its well-known name with the SID in the tooltip, because the SID is what a mutation carries',
+        paneEl.innerHTML.indexOf('<span title="S-1-1-0">Everyone</span>') >= 0
+        && paneEl.innerHTML.indexOf('<span title="S-1-5-32-545">Users</span>') >= 0);
+    check('every rule row offers Remove and carries the collection and the rule id it needs',
+        (paneEl.innerHTML.match(/data-dlact="aldel"/g) || []).length === 3
+        && /data-dlact="aldel"[^>]*data-collection="Exe"/.test(paneEl.innerHTML)
+        && /data-dlact="aldel"[^>]*data-ruleid="a1b2c3d4-/.test(paneEl.innerHTML));
+    check('a running AppID service is reported as enforcing, and a German rule description survives into the row',
+        paneEl.innerHTML.indexOf('rules are enforced') >= 0 && paneEl.innerHTML.indexOf('beschreibbar f') >= 0
+        && paneEl.innerHTML.indexOf('was prevented from running') >= 0);
+    check('srLevelWord, srModeWord and srSidText name the raw values in words and never invent one',
+        inv.srLevelWord('0').indexOf('Disallowed') >= 0 && inv.srLevelWord('262144').indexOf('Unrestricted') >= 0
+        && inv.srLevelWord('131072').indexOf('Basic user') >= 0 && inv.srLevelWord('').indexOf('not set') >= 0
+        && inv.srLevelWord('4711').indexOf('4711') >= 0
+        && inv.srModeWord('Enabled').indexOf('enforcing') >= 0 && inv.srModeWord('AuditOnly').indexOf('audit only') >= 0
+        && inv.srModeWord('NotConfigured').indexOf('not configured') >= 0 && inv.srModeWord('Odd').indexOf('Odd') >= 0
+        && inv.srSidText('S-1-5-18').indexOf('SYSTEM') >= 0 && inv.srSidText('S-1-5-21-9').indexOf('S-1-5-21-9') >= 0);
+    check('the bulk write explains that EVERY device still checks the candidate against its own agent',
+        inv.bkExplain('srset').indexOf('its own agent executable') >= 0 && inv.bkExplain('srset').indexOf('not a way around') >= 0
+        && inv.bkExplain('srlist').indexOf('READ-ONLY') >= 0 && inv.bkExplain('srlist').indexOf('Nothing is changed') >= 0);
     inv.dlSelectBranch('devlogs');
-    check('the device log branch offers the services, shared-folders and group-policy logs too',
+    check('the device log branch offers the services, shared-folders, group-policy and restriction logs too',
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1 &&
-        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1);
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1 &&
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -1409,9 +2009,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 17 && bt.length === 10, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 19 && bt.length === 11, lost);
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

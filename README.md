@@ -56,6 +56,13 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   and force a refresh with `gpupdate`. Per device **and** in bulk - one definition to many devices - for the
   home-office machines you have no domain controller for. The suggestions come from the device's own ADMX files,
   not from a list maintained here.
+* **Software restrictions** - list what a Windows device is allowed to execute at all: the legacy Software
+  Restriction Policies (every rule with its level, pattern or hash) and AppLocker (every rule, the enforcement
+  mode of each collection, the service that enforces them and what the enforcement logged). Ask the device
+  **would this program run?**, and create, change or delete a rule - per device **and** in bulk. A publisher or
+  hash rule is derived from the file itself, never typed. Before any change is applied the device tests the
+  result against **its own agent executable** and refuses a rule that would lock it out, because that would cut
+  the only way back to the machine.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
@@ -71,8 +78,8 @@ labour:
 
 | Where | What it is for |
 |---|---|
-| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, policy values, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
-| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, group policies, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
+| **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, policy values, restriction rules, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
+| **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, group policies, software restriction policies and AppLocker, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
 | **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
@@ -239,6 +246,26 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
   one, never deleted. Every result names the value that was there before, so a change can be undone, and the
   panel says plainly that a domain policy overwrites a local value at the next refresh. The suggestions in the
   form are read from the device's own ADMX definitions, never from a list maintained in this plugin.
+* **A restriction rule is checked against the agent before it is written - the agent must never be locked out.**
+  A rule that blocks `MeshAgent.exe` cuts the only way back to a device and no remote action could undo it, so
+  this is the engine's taboo. AppLocker is checked **exactly**: the device builds the candidate policy, runs
+  `Test-AppLockerPolicy` against its own executable and refuses on any `Denied*` verdict, naming the rule that
+  matched. SRP is checked the same way on the device: a Disallowed path rule that covers the agent, a Disallowed
+  hash of it, a Disallowed default level that no Unrestricted rule covers, and removing the rule that was its
+  only cover are all refused. **When the agent's executable cannot be determined, every change is refused** -
+  fail-safe rather than hopeful. Note that AppLocker is an *allow list*: once a collection enforces, every
+  program no rule allows is blocked, so allow rules for Windows and for the agent come first.
+* **A publisher or hash rule is derived from the file, never typed.** The device reads publisher and digest with
+  `Get-AppLockerFileInformation`, because AppLocker's own digest is **not** what a file-hash tool reports for the
+  same file (measured), and because a publisher string must be split into certificate subject, product and binary
+  name - the whole string is accepted by the schema and matches nothing. An unsigned file is refused with that
+  reason instead of producing a rule that silently never applies. Identities are always **SIDs**: the name
+  `Everyone` does not resolve on a localized Windows.
+* **What could not be read is reported as unreadable.** The *effective* AppLocker policy is readable without
+  administrator rights, the *local* one is not - both are shown separately, so an unreadable policy never looks
+  like an empty one, and a change is refused rather than guessed. A stopped AppID service is named as what it
+  means: AppLocker rules are not enforced while it is not running. A run whose answer could not be parsed keeps
+  the last good read instead of reporting "nothing is configured".
 * **Slow device runs are buttons, never background work.** `gpresult` took 45-84 seconds and `gpupdate /force`
   75 seconds on a measured domain member, so both are started by hand, have their own watchdog and are excluded
   from the fast listing; the policy listing itself is about 1.4 seconds.

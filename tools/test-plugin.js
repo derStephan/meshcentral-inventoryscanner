@@ -5060,7 +5060,17 @@ steps.push(function (next) {
         'network list': obj.netBuildWinListScript(),
         'network apply': obj.netBuildWinApplyScript([{ op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.16'] }], '', false),
         'task list': obj.tskBuildWinListScript(),
-        'task apply': obj.tskBuildWinApplyScript([{ op: 'disable', name: 'OldJob' }])
+        'task apply': obj.tskBuildWinApplyScript([{ op: 'disable', name: 'OldJob' }]),
+        // v6.5.0: the three engines shipped since v5.10.0 join the dictionary - shares and group policy were
+        // never added, so the line-by-line encoding guard did not cover nine of their builders
+        'shares list': obj.shBuildWinListScript(),
+        'shares apply': obj.shBuildWinApplyScript([{ op: 'grant', name: 'data', sid: 'S-1-5-32-545', right: 'read' }]),
+        'policy list': obj.gpBuildListScript(), 'policy admx': obj.gpBuildAdmxScript('onedrive'),
+        'policy gpo': obj.gpBuildGpoScript(), 'policy update': obj.gpBuildUpdateScript(),
+        'policy apply': obj.gpBuildApplyScript([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: 1 }]),
+        'restrictions list': obj.srBuildListScript(),
+        'restrictions test': obj.srBuildTestScript(['C:\\Tools\\app.exe']),
+        'restrictions apply': obj.srBuildApplyScript([{ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'allow windows', path: '%WINDIR%\\*' }])
     };
     var linScripts = {
         'syslogs': obj.syBuildLinuxScript([]), 'local users list': obj.luBuildLinuxListScript(),
@@ -5068,16 +5078,18 @@ steps.push(function (next) {
         'os update': obj.osBuildLinuxScript('update'), 'deploy': obj.swBuildLinuxScript(taskW),
         'reboot notify': obj.rbBuildNotifyLinuxScript('short note'), 'reboot now': obj.rbBuildRebootLinuxScript('short note', 60),
         'network list': obj.netBuildLinuxListScript(), 'network apply': obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: ['10.0.0.16'] }], false),
-        'task list': obj.tskBuildLinuxListScript(), 'task apply': obj.tskBuildLinuxApplyScript([{ op: 'disable', name: 'oldjob' }])
+        'task list': obj.tskBuildLinuxListScript(), 'task apply': obj.tskBuildLinuxApplyScript([{ op: 'disable', name: 'oldjob' }]),
+        'shares list': obj.shBuildLinuxListScript(),
+        'shares apply': obj.shBuildLinuxApplyScript([{ op: 'grant', name: 'data', client: '10.0.0.5', right: 'ro' }])
     };
     var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0; });
     var badLin = Object.keys(linScripts).filter(function (k) { return linScripts[k].indexOf('| base64') < 0; });
-    check('v5.8.1 EVERY generated script encodes its answer (17 PowerShell + 11 shell builders checked)',
+    check('v5.8.1 EVERY generated script encodes its answer (27 PowerShell + 13 shell builders checked)',
         badWin.length === 0 && badLin.length === 0, 'plain: ' + badWin.concat(badLin).join(', '));
     // The stronger form of the same rule, line by line: EVERY line of EVERY script that emits a marker must carry
     // the encoding. A SECOND answer path inside a script (the devreset "launch failed" catch, the deploy early
     // exits) is exactly where a plain emission hides, and a whole-script indexOf cannot see it.
-    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER, obj.NET_MARKER, obj.TSK_MARKER];
+    var MARKERS = [obj.WINGET_MARKER, obj.OS_MARKER, obj.WU_MARKER, obj.DEV_MARKER, obj.RB_MARKER, obj.SW_MARKER, obj.LIC_MARKER, obj.LU_MARKER, obj.SY_MARKER, obj.NET_MARKER, obj.TSK_MARKER, obj.SH_MARKER, obj.GP_MARKER, obj.SR_MARKER];
     var plainLines = [];
     Object.keys(winScripts).concat(Object.keys(linScripts)).forEach(function (k) {
         var s = winScripts[k] != null ? winScripts[k] : linScripts[k];
@@ -5089,7 +5101,7 @@ steps.push(function (next) {
         });
     });
     check('v5.8.1 every marker line of every script carries the encoding (a SECOND answer path cannot stay plain)',
-        plainLines.length === 0 && Object.keys(winScripts).length === 17 && Object.keys(linScripts).length === 11,
+        plainLines.length === 0 && Object.keys(winScripts).length === 27 && Object.keys(linScripts).length === 13,
         [Object.keys(winScripts).length, Object.keys(linScripts).length].join('/') + ' ' + plainLines.slice(0, 3).join(' | '));
 
     // (c) the cap: a server setting (config.json -> save_settings -> revert), never a hard-coded five
@@ -7299,6 +7311,657 @@ steps.push(function (next) {
             }), user);
         }), user);
     }), user);
+});
+
+// ---- v6.5.0 (issue #21): software restriction policies and AppLocker - a read-only listing, a "would this
+//      program run?" test, ten mutations behind a lock-out guard, and ONE rule written to many devices ----
+steps.push(function (next) {
+    // The mock db answers synchronously, so a route call can be read like a function instead of nesting twenty
+    // callbacks deep (the v6.4.0 step's nesting made its own assertions hard to review, and one throw inside it
+    // was reported as somebody else's failure). mockRes still asserts "answered exactly once".
+    function srPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+
+    // (a) validation: what an operation may say
+    check('v6.5.0 sr ops: the whitelist is exactly the ten operations of the issue - five SRP ones and five AppLocker ones',
+        obj.SR_OPS.length === 10 && obj.SR_OPS.join(',') === 'srp_default,srp_add_path,srp_add_hash,srp_del,srp_flag,al_add_path,al_add_publisher,al_add_hash,al_del,al_mode' &&
+        obj.srSanitizeOp({ op: 'srp_deletekey' }) === null && obj.srSanitizeOp({ op: 'al_import' }) === null &&
+        obj.srSanitizeOp(null) === null && obj.srSanitizeOp('srp_default') === null && obj.srSanitizeOp({}) === null);
+    check('v6.5.0 sr text: control characters collapse, an Umlaut survives, the length is capped and empty is refused',
+        obj.srCleanText('Ordner beschreibbar für Benutzer', 300) === 'Ordner beschreibbar für Benutzer' &&
+        obj.srCleanText('a\u0000b\u001fc', 300) === 'a b c' && obj.srCleanText('  a   b  ', 300) === 'a b' &&
+        obj.srCleanText('', 300) === null && obj.srCleanText(null, 300) === null &&
+        obj.srCleanText(new Array(400).join('x'), 300) === null && obj.srCleanText(42, 300) === '42');
+    check('v6.5.0 sr pattern: the FOUR forms a real machine carries are accepted - drive path, environment variable with digits in its name, UNC with an administrative share, bare file name',
+        obj.srCleanPattern('C:\\Windows\\tracing') === 'C:\\Windows\\tracing' &&
+        obj.srCleanPattern('%SYSTEM32%\\*') === '%SYSTEM32%\\*' &&
+        obj.srCleanPattern('%OSDRIVE%\\Users\\Public\\*') === '%OSDRIVE%\\Users\\Public\\*' &&
+        obj.srCleanPattern('\\\\10.0.0.17\\tfserv$\\TeleForm') === '\\\\10.0.0.17\\tfserv$\\TeleForm' &&
+        obj.srCleanPattern('\\\\sm_serv_dc\\Data\\Software') === '\\\\sm_serv_dc\\Data\\Software' &&
+        obj.srCleanPattern('TIF-stempeler.exe') === 'TIF-stempeler.exe' && obj.srCleanPattern('*.exe') === '*.exe');
+    check('v6.5.0 sr pattern: a bare star is refused (it is the default level in disguise), and so is a quoting character, a traversal, a relative path and a too-long one',
+        obj.srCleanPattern('*') === null && obj.srCleanPattern('*.*') === null &&
+        obj.srCleanPattern('C:\\a"b') === null && obj.srCleanPattern("C:\\a'b") === null &&
+        obj.srCleanPattern('C:\\a`b') === null && obj.srCleanPattern('C:\\a;b') === null &&
+        obj.srCleanPattern('C:\\a|b') === null && obj.srCleanPattern('C:\\a&b') === null &&
+        obj.srCleanPattern('C:\\a<b') === null && obj.srCleanPattern('C:\\a(b') === null &&
+        obj.srCleanPattern('SOFTWARE\\Policies\\..\\..\\System32') === null &&
+        obj.srCleanPattern('tools\\x.exe') === null && obj.srCleanPattern('x') === null &&
+        obj.srCleanPattern('') === null && obj.srCleanPattern(new Array(500).join('x')) === null);
+    check('v6.5.0 sr file path: absolute only, no wildcard - the device reads THIS file to derive a hash or a publisher',
+        obj.srCleanFilePath('C:\\Tools\\app.exe') === 'C:\\Tools\\app.exe' &&
+        obj.srCleanFilePath('%SYSTEM32%\\notepad.exe') === '%SYSTEM32%\\notepad.exe' &&
+        obj.srCleanFilePath('\\\\server\\share$\\x.exe') === '\\\\server\\share$\\x.exe' &&
+        obj.srCleanFilePath('C:\\Program Files\\Mesh Agent\\MeshAgent.exe') === 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe' &&
+        obj.srCleanFilePath('C:\\Tools\\*.exe') === null && obj.srCleanFilePath('C:\\Tools\\a?.exe') === null &&
+        obj.srCleanFilePath('TIF-stempeler.exe') === null && obj.srCleanFilePath('tools\\app.exe') === null &&
+        obj.srCleanFilePath('C:\\a\\..\\b.exe') === null && obj.srCleanFilePath('C:\\a"b.exe') === null &&
+        obj.srCleanFilePath('') === null);
+    check('v6.5.0 sr guid: the BRACED form an SRP rule subkey really has is accepted and normalized to the unbraced form an AppLocker rule Id needs (measured: the schema refuses braces)',
+        obj.srCleanGuid('{10C7BF6B-7BCA-4D60-A6E6-D4514544D8A6}') === '10c7bf6b-7bca-4d60-a6e6-d4514544d8a6' &&
+        obj.srCleanGuid('a1b2c3d4-e5f6-4708-8102-030405060708') === 'a1b2c3d4-e5f6-4708-8102-030405060708' &&
+        obj.srCleanGuid('not-a-guid') === null && obj.srCleanGuid('') === null && obj.srCleanGuid(null) === null &&
+        // a STRAY brace is stripped before the shape is checked, so a subkey name copied out of regedit works -
+        // and everything that survives is still exactly one GUID, which is what makes it safe as a path element
+        obj.srCleanGuid('{10C7BF6B-7BCA-4D60-A6E6-D4514544D8A6') === '10c7bf6b-7bca-4d60-a6e6-d4514544d8a6' &&
+        obj.srCleanGuid('10c7bf6b-7bca-4d60-a6e6-d4514544d8a6}') === '10c7bf6b-7bca-4d60-a6e6-d4514544d8a6' &&
+        obj.srCleanGuid('10c7bf6b-7bca-4d60-a6e6-d4514544d8a6x') === null &&
+        obj.srCleanGuid('..\\10c7bf6b-7bca-4d60-a6e6-d4514544d8a6') === null &&
+        obj.srCleanGuid('{10c7bf6b-7bca-4d60-a6e6-d4514544d8a6}"') === null);
+    check('v6.5.0 sr identity: ALWAYS a SID - the name Everyone does not resolve on a localized Windows (measured), so it is refused here rather than on the device',
+        obj.srCleanSid('s-1-1-0') === 'S-1-1-0' && obj.srCleanSid('S-1-5-32-545') === 'S-1-5-32-545' &&
+        obj.srCleanSid('S-1-5-18') === 'S-1-5-18' && obj.srCleanSid('Everyone') === null &&
+        obj.srCleanSid('Jeder') === null && obj.srCleanSid('BUILTIN\\Administrators') === null &&
+        obj.srCleanSid('S-2-1-0') === null && obj.srCleanSid('') === null && obj.srCleanSid(null) === null);
+    check('v6.5.0 sr op shapes: a level is one of the three SRP defines, a flag one of the three root settings, a delete names level, kind and GUID',
+        obj.srSanitizeOp({ op: 'srp_default', level: '0' }).level === '0' &&
+        obj.srSanitizeOp({ op: 'srp_default', level: 262144 }).level === '262144' &&
+        obj.srSanitizeOp({ op: 'srp_default', level: '4711' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_default' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_flag', name: 'TransparentEnabled', value: '1' }).name === 'transparentenabled' &&
+        obj.srSanitizeOp({ op: 'srp_flag', name: 'transparentenabled', value: 1 }).value === 1 &&
+        obj.srSanitizeOp({ op: 'srp_flag', name: 'defaultlevel', value: 1 }) === null &&
+        obj.srSanitizeOp({ op: 'srp_flag', name: 'transparentenabled', value: 3 }) === null &&
+        obj.srSanitizeOp({ op: 'srp_flag', name: 'transparentenabled', value: -1 }) === null &&
+        obj.srSanitizeOp({ op: 'srp_del', level: '0', kind: 'PATHS', guid: '{2FE6C6EB-EC5B-47B5-92AB-054FC457A231}' }).kind === 'paths' &&
+        obj.srSanitizeOp({ op: 'srp_del', level: '0', kind: 'urls', guid: '{2FE6C6EB-EC5B-47B5-92AB-054FC457A231}' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_del', level: '0', kind: 'paths' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_del', level: '7', kind: 'paths', guid: '{2FE6C6EB-EC5B-47B5-92AB-054FC457A231}' }) === null);
+    check('v6.5.0 sr op shapes: an SRP rule names a level plus a pattern or a file, and the description is optional',
+        JSON.stringify(obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'C:\\Tools\\*', description: 'Ordner beschreibbar für Benutzer' })) ===
+        '{"op":"srp_add_path","level":"0","description":"Ordner beschreibbar für Benutzer","path":"C:\\\\Tools\\\\*"}' &&
+        Object.keys(obj.srSanitizeOp({ op: 'srp_add_path', level: '262144', path: '*.exe' })).length === 3 &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', path: 'C:\\Tools\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_hash', level: '262144', file: 'C:\\Tools\\app.exe' }).file === 'C:\\Tools\\app.exe' &&
+        obj.srSanitizeOp({ op: 'srp_add_hash', level: '262144', file: 'C:\\Tools\\*.exe' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_hash', level: '262144' }) === null);
+    check('v6.5.0 sr op shapes: an AppLocker rule names a collection, an action, a SID and a name - and an unknown collection or mode is refused',
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'EXE', action: 'Allow', sid: 'S-1-1-0', name: 'allow windows', path: '%WINDIR%\\*' }).collection === 'exe' &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', path: '%WINDIR%\\*' }).action === 'allow' &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exes', action: 'allow', sid: 'S-1-1-0', name: 'x', path: '%WINDIR%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'audit', sid: 'S-1-1-0', name: 'x', path: '%WINDIR%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'Everyone', name: 'x', path: '%WINDIR%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', path: '%WINDIR%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x' }) === null &&
+        obj.srSanitizeOp({ op: 'al_mode', collection: 'script', mode: 'AuditOnly' }).mode === 'auditonly' &&
+        obj.srSanitizeOp({ op: 'al_mode', collection: 'script', mode: 'enforce' }) === null &&
+        obj.srSanitizeOp({ op: 'al_mode', mode: 'enabled' }) === null &&
+        obj.srSanitizeOp({ op: 'al_del', collection: 'exe', ruleId: '{A1B2C3D4-E5F6-4708-8102-030405060708}' }).ruleId === 'a1b2c3d4-e5f6-4708-8102-030405060708' &&
+        obj.srSanitizeOp({ op: 'al_del', collection: 'exe', ruleId: 'the default rule' }) === null &&
+        obj.srSanitizeOp({ op: 'al_del', collection: 'exe' }) === null);
+    check('v6.5.0 sr publisher and hash: a rule is built from a FILE, so a typed publisher string or a typed hash is dropped instead of becoming a rule that matches nothing',
+        (function () {
+            var p = obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-5-32-545', name: 'allow acme', file: 'C:\\Tools\\acme.exe', publisherName: 'O=ACME AG, C=DE', productName: 'invented', binaryName: 'invented.exe' });
+            var h = obj.srSanitizeOp({ op: 'al_add_hash', collection: 'exe', action: 'deny', sid: 'S-1-1-0', name: 'deny tool', file: 'C:\\Tools\\bad.exe', hash: '0x2D0B3948C1EDC5C6A1D1F3E3658613252CFBBFA1B98B46CB7CC8E5BF2EFB158F' });
+            return !!p && p.file === 'C:\\Tools\\acme.exe' && p.publisherName === undefined && p.productName === undefined &&
+                !!h && h.file === 'C:\\Tools\\bad.exe' && h.hash === undefined &&
+                obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x' }) === null &&
+                obj.srSanitizeOp({ op: 'al_add_hash', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\*.exe' }) === null;
+        })());
+    check('v6.5.0 sr publisher: an optional version range is two dotted numbers or a star, and anything else refuses the whole operation',
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: '10.0.26100.9818', highVersion: '*' }).lowVersion === '10.0.26100.9818' &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: '*', highVersion: '*' }).highVersion === '*' &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: '1.2', highVersion: '' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: '1.2', highVersion: '*' }).highVersion === '*' &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: 'abc', highVersion: '*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe', lowVersion: '1.2"3', highVersion: '*' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', file: 'C:\\Tools\\acme.exe' }).lowVersion === undefined);
+    check('v6.5.0 sr ops list: ONE unusable operation refuses the whole list, an empty list is refused, and so is one above the cap',
+        (obj.srSanitizeOps([{ op: 'srp_default', level: '0' }, { op: 'al_mode', collection: 'exe', mode: 'enabled' }]) || []).length === 2 &&
+        obj.srSanitizeOps([{ op: 'srp_default', level: '0' }, { op: 'nope' }]) === null &&
+        obj.srSanitizeOps([]) === null && obj.srSanitizeOps('not json') === null && obj.srSanitizeOps(null) === null &&
+        obj.srSanitizeOps({ op: 'srp_default', level: '0' }) === null &&
+        obj.srSanitizeOps(JSON.stringify([{ op: 'srp_default', level: '0' }])).length === 1 &&
+        obj.srSanitizeOps(new Array(obj.SR_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'srp_default', level: '0' }; })) === null &&
+        obj.srSanitizeOps(new Array(obj.SR_MAX_OPS).join('x').split('').map(function () { return { op: 'srp_default', level: '0' }; })).length === obj.SR_MAX_OPS - 1);
+    check('v6.5.0 sr test files: a comma or newline separated list, deduplicated, capped, and a wildcard is dropped rather than tested',
+        (obj.srCleanTestFiles('C:\\Windows\\System32\\notepad.exe, C:\\Tools\\app.exe') || []).length === 2 &&
+        (obj.srCleanTestFiles(['C:\\a\\x.exe', 'C:\\a\\x.exe', 'C:\\b\\y.exe']) || []).length === 2 &&
+        (obj.srCleanTestFiles('C:\\a\\x.exe\nC:\\b\\y.exe') || []).length === 2 &&
+        (obj.srCleanTestFiles('C:\\a\\x.exe,C:\\Tools\\*.exe') || []).length === 1 &&
+        obj.srCleanTestFiles('C:\\Tools\\*.exe') === null && obj.srCleanTestFiles('') === null &&
+        obj.srCleanTestFiles(null) === null && obj.srCleanTestFiles('notepad.exe') === null &&
+        (obj.srCleanTestFiles(new Array(40).join('x').split('').map(function (x, i) { return 'C:\\d' + i + '\\f.exe'; })) || []).length === obj.SR_MAX_TEST_FILES);
+    check('v6.5.0 sr consent: every mutation needs the device name typed, the read-only test does not, and the watchdogs stay in minutes',
+        obj.srNeedsConfirm('apply') === true && obj.srNeedsConfirm('test') === false &&
+        obj.srTimeoutMs('list') === obj.SR_TIMEOUT_MS && obj.srTimeoutMs('test') === obj.SR_SLOW_TIMEOUT_MS &&
+        obj.srTimeoutMs('apply') === obj.SR_SLOW_TIMEOUT_MS && obj.SR_TIMEOUT_MS === 180000 && obj.SR_SLOW_TIMEOUT_MS === 300000);
+    check('v6.5.0 sr level word: the number and the word an admin reads, and a number SRP does not define is never translated',
+        obj.srLevelText('0') === 'Disallowed (0)' && obj.srLevelText(262144) === 'Unrestricted (262144)' &&
+        obj.srLevelText('131072') === 'Basic user (131072)' && obj.srLevelText('4711').indexOf('4711') >= 0 &&
+        obj.srLevelText('').length >= 0);
+
+    // (b) the generated device scripts. The transcript helper sets an ACL on the plugin's OWN folder and the
+    //     safe-folder helper does the same for the candidate policy file (v5.9.0), so the read-only and no-ACL
+    //     rules are checked on the scripts WITHOUT those helper lines - otherwise they assert nothing.
+    var srHelpers = obj.psTranscriptLines('invscanner-softrestrict.log').concat(obj.psSafeDirLines());
+    function srBody(src) {
+        return src.split(String.fromCharCode(10)).filter(function (l) { return srHelpers.indexOf(l) < 0; }).join(String.fromCharCode(10));
+    }
+    var sList = obj.srBuildListScript();
+    check('v6.5.0 sr list: READ-ONLY - no registry write, no policy write, no service change, no hive mounted, nothing rebooted',
+        ['New-ItemProperty', 'Set-ItemProperty', 'Remove-ItemProperty', 'Remove-Item', 'New-Item ', 'reg add', 'reg delete',
+            'reg load', 'LoadKey', 'Set-AppLockerPolicy', 'Test-AppLockerPolicy', 'Set-Service', 'Start-Service', 'Stop-Service',
+            'Restart-Computer', 'shutdown', 'Stop-Computer', 'Set-Acl', 'icacls', 'secedit', 'gpupdate']
+            .every(function (t) { return srBody(sList).indexOf(t) < 0; }) && sList.indexOf(obj.SR_MARKER) >= 0 &&
+        /ToBase64String/.test(sList));
+    check('v6.5.0 sr list: reads the SRP root, every rule subkey per level and kind, and maps EVERY value name it finds',
+        sList.indexOf('Safer') >= 0 && sList.indexOf('CodeIdentifiers') >= 0 && sList.indexOf('$invSrpRoot') >= 0 &&
+        sList.indexOf('Get-Item -LiteralPath $invSrpRoot') >= 0 && sList.indexOf('Get-ChildItem') >= 0 &&
+        sList.indexOf("'Paths'") >= 0 && sList.indexOf("'Hashes'") >= 0 &&
+        sList.indexOf('$invOne[$invVn2.ToLower()]') >= 0 && sList.indexOf('PSChildName') >= 0 &&
+        sList.indexOf(String(obj.SR_MAX_RULES)) >= 0);
+    check('v6.5.0 sr list: a rule hash arrives as hex bytes and LastModified is formatted from the FILETIME, not printed as a number',
+        sList.indexOf('[BitConverter]::ToString') >= 0 && sList.indexOf('FromFileTime') >= 0 &&
+        sList.indexOf("-is [byte[]]") >= 0 && sList.indexOf('lastModified') >= 0);
+    check('v6.5.0 sr list: the EFFECTIVE and the LOCAL AppLocker policy are read separately, each with its own error - "not readable" must never look like "not configured"',
+        sList.indexOf('Get-AppLockerPolicy -Effective') >= 0 && sList.indexOf('Get-AppLockerPolicy -Local') >= 0 &&
+        sList.indexOf('$invOut.alEffectiveError') >= 0 && sList.indexOf('$invOut.alLocalError') >= 0 &&
+        sList.indexOf('could not be read') >= 0 && sList.indexOf('RuleCollection') >= 0 &&
+        sList.indexOf('EnforcementMode') >= 0);
+    check('v6.5.0 sr list: the service that enforces AppLocker is read under BOTH names it is reachable by, with its state',
+        sList.indexOf('Win32_Service') >= 0 && sList.indexOf('Get-Service') >= 0 && sList.indexOf('AppIDSvc') >= 0 &&
+        sList.indexOf('$invOut.appid') >= 0 && sList.indexOf('startMode') >= 0);
+    check('v6.5.0 sr list: the enforcement events are read verbatim and capped, and an unreadable log is reported as one',
+        sList.indexOf('Get-WinEvent') >= 0 && sList.indexOf('Microsoft-Windows-AppLocker') >= 0 &&
+        sList.indexOf(String(obj.SR_MAX_EVENTS)) >= 0 && sList.indexOf('$invOut.eventError') >= 0);
+    check('v6.5.0 sr list: whether this agent may write is measured with IsInRole and answered - SecurityOperator is never asked (measured: it throws without that right)',
+        sList.indexOf('IsInRole') >= 0 && sList.indexOf('BuiltInRole]::Administrator') >= 0 &&
+        sList.indexOf('$invOut.admin') >= 0 && sList.indexOf('$invOut.runAs') >= 0 &&
+        sList.indexOf('SecurityOperator') < 0);
+    check('v6.5.0 sr list: it also determines the agent executable, because without it no later change can be checked',
+        sList.indexOf('$invAgent') >= 0 && sList.indexOf('$invOut.agentPath') >= 0 &&
+        sList.indexOf('Win32_Process') >= 0 && /meshagent\|meshcentral/i.test(sList));
+
+    var sTest = obj.srBuildTestScript(['C:\\Windows\\System32\\notepad.exe', 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe']);
+    check('v6.5.0 sr test: READ-ONLY - it asks the device, it never writes a rule, and no file path is in the script text (the list travels base64)',
+        ['Set-AppLockerPolicy', 'New-ItemProperty', 'Set-ItemProperty', 'Remove-ItemProperty', 'reg add', 'LoadKey',
+            'Restart-Computer', 'shutdown', 'Set-Acl', 'icacls']
+            .every(function (t) { return srBody(sTest).indexOf(t) < 0; }) &&
+        sTest.indexOf('notepad.exe') < 0 && sTest.indexOf('MeshAgent.exe') < 0 &&
+        sTest.indexOf('FromBase64String') >= 0 && sTest.indexOf(obj.SR_MARKER) >= 0 && /ToBase64String/.test(sTest));
+    check('v6.5.0 sr test: the AppLocker verdict comes from Test-AppLockerPolicy with a SID (never a name), and the SRP verdict is computed and labelled as such',
+        sTest.indexOf('Test-AppLockerPolicy') >= 0 && sTest.indexOf("-User 'S-1-1-0'") >= 0 &&
+        sTest.indexOf('Test-AppLockerPolicy -XmlPolicy') >= 0 && sTest.indexOf('PolicyDecision') >= 0 &&
+        sTest.indexOf('MatchingRule') >= 0 && sTest.indexOf('srpDecision') >= 0 && sTest.indexOf('alDecision') >= 0 &&
+        sTest.indexOf('DefaultLevel') >= 0 && sTest.indexOf('Get-AppLockerPolicy -Effective') >= 0);
+    check('v6.5.0 sr test: the policy it tests against is written into the ACL-protected folder only, used once and deleted - without such a folder it is not written at all',
+        sTest.indexOf('$invTDir') >= 0 && sTest.indexOf('[IO.File]::WriteAllText($invEffFile, $invEff)') >= 0 &&
+        sTest.indexOf("Join-Path $invTDir 'invsr-eff.xml'") >= 0 &&
+        sTest.indexOf('($invEff -ne \'\') -and ($invTDir -ne $null)') >= 0 &&
+        sTest.indexOf('Remove-Item -LiteralPath $invEffFile -Force') >= 0 &&
+        sTest.indexOf('%TEMP%') < 0 && sTest.indexOf('GetTempPath') < 0 && sTest.indexOf('Set-Content') < 0);
+    check('v6.5.0 sr test: a file that is not there is still answered, because a rule matches a path and not a file',
+        sTest.indexOf('exists') >= 0 && sTest.indexOf('Test-Path') >= 0 && sTest.indexOf('Get-FileHash') >= 0 &&
+        sTest.indexOf('SHA1') >= 0 && sTest.indexOf('SHA256') >= 0 && sTest.indexOf('$invOut.tests') >= 0);
+
+    var srOps = obj.srSanitizeOps([
+        { op: 'srp_default', level: '0' },
+        { op: 'srp_flag', name: 'transparentenabled', value: 1 },
+        { op: 'srp_add_path', level: '0', path: 'C:\\Tools\\*', description: 'Ordner beschreibbar für Benutzer' },
+        { op: 'srp_add_hash', level: '262144', file: 'C:\\Tools\\app.exe' },
+        { op: 'srp_del', level: '0', kind: 'paths', guid: '{10C7BF6B-7BCA-4D60-A6E6-D4514544D8A6}' },
+        { op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'allow windows', path: '%WINDIR%\\*' },
+        { op: 'al_add_publisher', collection: 'exe', action: 'allow', sid: 'S-1-5-32-545', name: 'allow acme', file: 'C:\\Tools\\acme.exe' },
+        { op: 'al_add_hash', collection: 'exe', action: 'deny', sid: 'S-1-1-0', name: 'deny tool', file: 'C:\\Tools\\bad.exe' },
+        { op: 'al_del', collection: 'exe', ruleId: 'a1b2c3d4-e5f6-4708-8102-030405060708' },
+        { op: 'al_mode', collection: 'script', mode: 'auditonly' }
+    ]);
+    var sApply = obj.srBuildApplyScript(srOps);
+    check('v6.5.0 sr apply: all ten operations have a branch, and an unknown one is refused structurally instead of silently skipped',
+        ['srp_default', 'srp_flag', 'srp_add_path', 'srp_add_hash', 'srp_del', 'al_add_path', 'al_add_publisher',
+            'al_add_hash', 'al_del', 'al_mode'].every(function (o) { return sApply.indexOf("$invKind -eq '" + o + "'") >= 0; }) &&
+        sApply.indexOf('this operation is not one of the ten this engine offers') >= 0);
+    check('v6.5.0 sr apply: NO user text is in the script - patterns, names, descriptions, GUIDs and SIDs travel in one base64 blob',
+        ['C:\\Tools\\*', 'acme.exe', 'bad.exe', 'allow windows', 'deny tool', 'Ordner beschreibbar',
+            'a1b2c3d4-e5f6-4708-8102-030405060708', '10c7bf6b-7bca-4d60-a6e6-d4514544d8a6', 'S-1-5-32-545',
+            'transparentenabled'].every(function (t) { return sApply.indexOf(t) < 0; }) &&
+        sApply.indexOf('FromBase64String') >= 0 &&
+        (function () {
+            var m = sApply.match(/FromBase64String\('([A-Za-z0-9+/=]+)'\)/);
+            if (!m) { return false; }
+            var dec = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
+            return Array.isArray(dec.ops) && dec.ops.length === 10 && dec.ops[0].op === 'srp_default' &&
+                dec.ops[2].description === 'Ordner beschreibbar für Benutzer' && dec.ops[9].mode === 'auditonly';
+        })());
+    check('v6.5.0 sr apply: ALL mutations are refused when the agent executable is unknown - the fail-safe this engine stands on',
+        sApply.indexOf('could not be determined, so it cannot be checked whether a rule would lock this plugin out') >= 0 &&
+        sApply.indexOf("$invAgent -eq ''") >= 0 && sApply.indexOf('$invOut.agentPath = $invAgent') >= 0 &&
+        sApply.indexOf('Get-FileHash -LiteralPath $invAgent') >= 0 && sApply.indexOf('$invAgentSha256') >= 0);
+    check('v6.5.0 sr apply: the SRP lock-out guard covers all four ways to block the agent - a Disallowed path rule, a Disallowed hash of it, a Disallowed default level with no cover, and removing the rule that was its only cover',
+        sApply.indexOf('this Disallowed rule covers the agent that runs this script') >= 0 &&
+        sApply.indexOf('that file IS the agent') >= 0 &&
+        sApply.indexOf('a default level of Disallowed would block every program no Unrestricted rule covers') >= 0 &&
+        sApply.indexOf('this Unrestricted rule is what s') >= 0 &&
+        sApply.indexOf('$invPathHits') >= 0 && sApply.indexOf('$invCovers') >= 0 && sApply.indexOf('$invWasCover') >= 0 &&
+        sApply.indexOf('$invAgentSha1') >= 0);
+    check('v6.5.0 sr apply: the AppLocker guard is EXACT - the candidate policy is tested against the agent executable and a Denied verdict refuses the run',
+        sApply.indexOf('Test-AppLockerPolicy -XmlPolicy $invCand -Path $invAgent') >= 0 &&
+        sApply.indexOf("-User 'S-1-1-0'") >= 0 && sApply.indexOf('this change would BLOCK the agent that runs it') >= 0 &&
+        sApply.indexOf("$invDc.ToLower().StartsWith('denied')") >= 0 &&
+        sApply.indexOf('the candidate policy could not be tested') >= 0 && sApply.indexOf('$invDec.PolicyDecision') >= 0 &&
+        sApply.indexOf('MatchingRule') >= 0);
+    check('v6.5.0 sr apply: a candidate is built from the LOCAL policy, written into the protected folder, tested, applied and deleted in a FINALLY block (the rights gate throws)',
+        sApply.indexOf('Get-AppLockerPolicy -Local') >= 0 && sApply.indexOf('$invCand') >= 0 &&
+        sApply.indexOf('Set-AppLockerPolicy -XmlPolicy $invCand') >= 0 &&
+        sApply.indexOf('finally { try { Remove-Item -LiteralPath $invCand') >= 0 &&
+        sApply.indexOf('replacing rules this plugin has not seen would be a guess') >= 0 &&
+        sApply.indexOf('%TEMP%') < 0);
+    check('v6.5.0 sr apply: a hash rule uses the digest AppLocker itself computes, with the 0x prefix and a FileHash CHILD element - Get-FileHash would produce a rule that never matches (measured)',
+        sApply.indexOf('Get-AppLockerFileInformation') >= 0 && sApply.indexOf("<FileHash Type='SHA256'") >= 0 &&
+        sApply.indexOf('FileHashCondition') >= 0 && sApply.indexOf("if ($invHx -notlike '0x*')") >= 0 &&
+        sApply.indexOf('SourceFileName') >= 0 && sApply.indexOf('SourceFileLength') >= 0 &&
+        sApply.indexOf('AppLocker reports no hash for that file') >= 0);
+    check('v6.5.0 sr apply: a publisher rule is split into subject, product and binary with a version range - the whole string is schema-valid but matches nothing (measured)',
+        sApply.indexOf('PublisherName') >= 0 && sApply.indexOf('ProductName') >= 0 && sApply.indexOf('BinaryName') >= 0 &&
+        sApply.indexOf('BinaryVersionRange') >= 0 && sApply.indexOf('LowSection') >= 0 && sApply.indexOf('HighSection') >= 0 &&
+        sApply.indexOf('$invParts') >= 0 && sApply.indexOf('LastIndexOf') >= 0 &&
+        sApply.indexOf('that file carries no publisher information (it is not signed)') >= 0 &&
+        sApply.indexOf('does not carry a product and a binary name') >= 0);
+    check('v6.5.0 sr apply: an AppLocker rule Id is a GUID WITHOUT braces while an SRP rule subkey IS braced - the two forms the schema and the registry really demand',
+        sApply.indexOf("ToString('D')") >= 0 && sApply.indexOf("ToString('B')") >= 0 &&
+        sApply.indexOf('UserOrGroupSid') >= 0 && sApply.indexOf('RuleCollection') >= 0 &&
+        obj.SR_RULE_TYPES.every(function (t) { return sApply.indexOf(t) >= 0; }));
+    check('v6.5.0 sr apply: only a RULE SUBKEY is created or removed under the SRP root - no recursive delete, no key deletion elsewhere, no hive mounted',
+        sApply.indexOf('Remove-Item -Recurse') < 0 && sApply.indexOf('reg delete') < 0 &&
+        sApply.indexOf('LoadKey') < 0 && sApply.indexOf('reg load') < 0 &&
+        sApply.indexOf('New-ItemProperty') >= 0 && sApply.indexOf('Safer') >= 0 && sApply.indexOf('CodeIdentifiers') >= 0 &&
+        sApply.indexOf('ItemData') >= 0 && sApply.indexOf('SaferFlags') >= 0 && sApply.indexOf('HashAlg') >= 0 &&
+        sApply.indexOf(String(obj.SR_HASH_ALG.sha1)) >= 0 && sApply.indexOf(String(obj.SR_HASH_ALG.sha256)) >= 0);
+    check('v6.5.0 sr apply: the rights gate sits AT the write, so a run without administrator rights still receives every structural refusal',
+        sApply.indexOf('$invMustWrite') >= 0 && sApply.indexOf('IsInRole') >= 0 &&
+        sApply.indexOf('BuiltInRole]::Administrator') >= 0 && sApply.indexOf('without administrator rights') >= 0 &&
+        (sApply.match(/& \$invMustWrite/g) || []).length >= 2,
+        (sApply.match(/& \$invMustWrite/g) || []).length + ' gated write sites');
+    check('v6.5.0 sr apply: no script of this engine reboots a device or changes a service - the AppID service is reported, and starting it is the Services branch',
+        [sList, sTest, sApply].every(function (src) {
+            return !/Restart-Computer|Stop-Computer|shutdown\s+\/[rt]/.test(src) &&
+                src.indexOf('Set-Service') < 0 && src.indexOf('Start-Service') < 0 && src.indexOf('Stop-Service') < 0 &&
+                src.indexOf('sc.exe') < 0;
+        }));
+    check('v6.5.0 sr scripts: the marker precedes Stop-Transcript in all three, so the answer is never swallowed by the transcript notice',
+        [sList, sTest, sApply].every(function (src) {
+            var mi = src.indexOf(obj.SR_MARKER + "'"), si = src.lastIndexOf('Stop-Transcript');
+            return mi >= 0 && si >= 0 && mi < si;
+        }) && [sList, sTest, sApply].every(function (src) { return src.indexOf('invscanner-softrestrict.log') >= 0; }));
+
+    var sdir = workdir.tmpDir('invscanner-sr-ps-' + Date.now()); fs.mkdirSync(sdir, { recursive: true });
+    var srs = [sList, sTest, sApply].map(function (src, i) {
+        var f = path.join(sdir, 'sr' + i + '.ps1');
+        fs.writeFileSync(f, src);
+        return runPs(['-NoProfile', '-NonInteractive', '-Command', "$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile('" + f + "',[ref]$t,[ref]$e);$e.Count"]);
+    });
+    if (srs[0] == null) { console.log('SKIP sr scripts: PowerShell parser (PowerShell not available)'); }
+    else {
+        check('v6.5.0 sr scripts: the PowerShell parser reports no error for all three scripts',
+            srs.every(function (r) { return r != null && !r.failed && String(r.text).trim() === '0'; }),
+            srs.map(function (r) { return r && String(r.text).trim(); }).join('/'));
+    }
+    check('v6.5.0 sr scripts: every script keeps one statement per line, so the cmd transport can never split one',
+        [sList, sTest, sApply].every(function (src) {
+            return src.split(String.fromCharCode(10)).every(function (l) { return l.indexOf(String.fromCharCode(13)) < 0; });
+        }));
+    check('v6.5.0 sr scripts: every emitted PowerShell comparison operator exists - the -notimatch class of bug (v4.0.0, and again while building this engine)',
+        (function () {
+            var ops = {};
+            [sList, sTest, sApply].forEach(function (src) {
+                (src.match(/-(i?)(eq|ne|like|notlike|match|notmatch|contains|notcontains|in|notin|gt|lt|ge|le|is|isnot|and|or)\b/g) || [])
+                    .forEach(function (o) { ops[o.toLowerCase()] = (ops[o.toLowerCase()] || 0) + 1; });
+            });
+            var KNOWN = ['-eq', '-ieq', '-ceq', '-ne', '-ine', '-cne', '-gt', '-igt', '-lt', '-ilt', '-ge', '-ige',
+                '-le', '-ile', '-like', '-ilike', '-clike', '-notlike', '-inotlike', '-match', '-imatch', '-cmatch',
+                '-notmatch', '-inotmatch', '-contains', '-icontains', '-notcontains', '-inotcontains', '-in', '-notin',
+                '-is', '-isnot', '-replace', '-ireplace', '-split', '-join', '-and', '-or', '-xor', '-band', '-bor'];
+            var bad = Object.keys(ops).filter(function (o) { return KNOWN.indexOf(o) < 0; });
+            return bad.length === 0 && Object.keys(ops).length > 3;
+        })(), Object.keys((function () {
+            var o = {};
+            [sList, sTest, sApply].forEach(function (src) {
+                (src.match(/-(i?|c?)(eq|ne|like|notlike|match|notmatch|contains|notcontains|in|notin|gt|lt|ge|le|is|isnot|and|or|replace|split|join)\b/g) || [])
+                    .forEach(function (x) { o[x.toLowerCase()] = 1; });
+            });
+            return o;
+        })()).sort().join(' '));
+
+    // (c) handlers, gates, storage - the answer below is shaped like the one the real listing gave on the audit
+    //     machine (twelve SRP rules in three groups, no AppLocker rule, an unreadable local policy, a stopped
+    //     AppID service, an agent without administrator rights)
+    var dpS = workdir.tmpDir('invscanner-sr-' + Date.now()); fs.mkdirSync(dpS, { recursive: true });
+    var sNodes = [
+        { _id: 'node//s1', meshid: 'mesh//grp1', rname: 'win-host', name: 'SrWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s2', meshid: 'mesh//grp1', rname: 'lin-host', name: 'SrLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//s3', meshid: 'mesh//grp1', rname: 'off-host', name: 'SrOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//s4', meshid: 'mesh//grp1', rname: 'win-host2', name: 'SrWin2', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbS = { GetAllType: function (t, cb) { cb(null, t === 'node' ? sNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, sNodes.filter(function (x) { return x._id === id; })); } };
+    var sentS = [];
+    var agentsS = { 'node//s1': { send: function (m) { sentS.push(JSON.parse(m)); } }, 'node//s4': { send: function (m) { sentS.push(JSON.parse(m)); } } };
+    var oS = factory({ parent: { db: dbS, datapath: dpS, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsS }, DispatchEvent: function () { } } });
+    var srAnswer = {
+        srpExists: true, srpCount: 12,
+        srpRoot: { DefaultLevel: '262144', PolicyScope: '1', TransparentEnabled: '1', authenticodeenabled: '0', ExecutableTypes: 'WSC EXE COM BAT' },
+        srpRules: {
+            '262144|Paths': [
+                { guid: '{10c7bf6b-7bca-4d60-a6e6-d4514544d8a6}', level: '262144', kind: 'Paths', description: '', itemData: '\\\\10.0.0.17\\tfserv$\\TeleForm', saferFlags: '0', lastModified: '2017-06-08 09:53' },
+                { guid: '{11b6183b-fc79-4df8-8339-92bbaa09ab2e}', level: '262144', kind: 'Paths', description: '', itemData: 'TIF-stempeler.exe', saferFlags: '0', lastModified: '2018-02-13 11:15' }
+            ],
+            '0|Paths': [{ guid: '{2fe6c6eb-ec5b-47b5-92ab-054fc457a231}', level: '0', kind: 'Paths', description: 'Ordner beschreibbar für normale Benutzer', itemData: 'C:\\Windows\\tracing', saferFlags: '0', lastModified: '2017-06-08 15:31' }],
+            '262144|Hashes': [{ guid: '{6dbfc369-a307-4539-95e9-6ec04e2b4686}', level: '262144', kind: 'Hashes', itemData: 'DC47E10333A36249A93B84E177D1E84C', friendlyName: 'Restrictor.exe', itemSize: '253704', hashAlg: '32771', sha256: '0F9C59A708E8D4208FB06446AA2CE1F0F7E0857DEAF62503BF6408A9EE0324D3', lastModified: '2026-02-19 07:46' }]
+        },
+        alEffective: '<AppLockerPolicy Version="1" />', effectiveLen: 31, alEffectiveError: '',
+        alLocalError: 'the LOCAL policy could not be read: Zugriff verweigert (Ausnahme von HRESULT: 0x80070005 (E_ACCESSDENIED))',
+        alCollections: [], alRules: [],
+        appid: { name: 'AppIDSvc', state: 'Stopped', startMode: 'Manual', startName: 'NT Authority\\LocalService' },
+        events: [{ time: '2026-04-07 08:52', id: 8001, level: 4, log: 'Microsoft-Windows-AppLocker/EXE and DLL', message: 'Die AppLocker-Richtlinie wurde erfolgreich auf diesen Computer angewendet.' }],
+        eventError: '', admin: false, runAs: 'DOMÄNE\\agent', agentPath: 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe', results: []
+    };
+
+    check('v6.5.0 srPlatformOf: Windows only - a Linux device, a phone and a device with no reported OS are all refused',
+        oS.srPlatformOf({ osdesc: 'Microsoft Windows 11 Pro' }) === 'windows' &&
+        oS.srPlatformOf({ osdesc: 'Ubuntu 24.04.3 LTS' }) === '' &&
+        oS.srPlatformOf({ osdesc: 'Apple macOS 15' }) === '' && oS.srPlatformOf({}) === '' &&
+        oS.srPlatformOf(null) === '');
+    check('v6.5.0 sr_list: a Linux device is refused with the reason, and nothing is sent to it',
+        (function () { var r = srPost(oS, { action: 'sr_list', nodeId: 'node//s2' }); return !!r.error && /Windows facilit/.test(r.error) && sentS.length === 0; })());
+    check('v6.5.0 sr_list: an offline device is refused - nothing is queued, and an unknown or malformed id never reaches the db',
+        (function () {
+            var off = srPost(oS, { action: 'sr_list', nodeId: 'node//s3' });
+            var bad = srPost(oS, { action: 'sr_list', nodeId: 'node//s1:evil' });
+            var unk = srPost(oS, { action: 'sr_list', nodeId: 'node//nope' });
+            return !!off.error && /offline/i.test(off.error) && !!bad.error && /Invalid node id/.test(bad.error) &&
+                !!unk.error && /Unknown device/.test(unk.error) && sentS.length === 0;
+        })());
+    check('v6.5.0 sr_list: dispatches the read-only listing on an invscanner-sr- session (runcommands type 1)',
+        (function () {
+            var r = srPost(oS, { action: 'sr_list', nodeId: 'node//s1' });
+            return r.started === true && sentS.length === 1 && sentS[0].type === 1 && sentS[0].runAsUser === 0 &&
+                String(sentS[0].sessionid).indexOf('invscanner-sr-') === 0 && String(sentS[0].responseid).indexOf('invscanner-sr-') === 0 &&
+                oS.srPending['node//s1'] != null && oS.srPending['node//s1'].kind === 'list';
+        })());
+    check('v6.5.0 sr answer: consumed on the runcommands channel, stored per node, the session released and the state file written',
+        (function () {
+            var pay = oS.SR_MARKER + Buffer.from(JSON.stringify(srAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+            var consumed = oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: oS.SR_SESSION_PREFIX + 's1', result: 'transcript noise' + String.fromCharCode(10) + pay }, '', 'node//s1');
+            var rec = oS.srResults['s1'] || {};
+            return consumed === true && rec.srpCount === 12 && rec.listTime !== '' && rec.kind === 'list' &&
+                oS.srPending['node//s1'] == null && fs.existsSync(oS.srResultsPath);
+        })());
+    check('v6.5.0 sr answer: the four rule shapes of a real machine survive the base64 transport - UNC with an administrative share, bare name, German description, hash with its SHA256 subkey',
+        (function () {
+            var rec = oS.srResults['s1'] || {};
+            var p = (rec.srpRules || {})['262144|Paths'] || [];
+            var d = (rec.srpRules || {})['0|Paths'] || [];
+            var h = (rec.srpRules || {})['262144|Hashes'] || [];
+            return p.length === 2 && p[0].itemData === '\\\\10.0.0.17\\tfserv$\\TeleForm' && p[1].itemData === 'TIF-stempeler.exe' &&
+                d[0].description === 'Ordner beschreibbar für normale Benutzer' &&
+                h[0].itemData === 'DC47E10333A36249A93B84E177D1E84C' && h[0].sha256 === '0F9C59A708E8D4208FB06446AA2CE1F0F7E0857DEAF62503BF6408A9EE0324D3' &&
+                h[0].hashAlg === '32771' && h[0].friendlyName === 'Restrictor.exe' && h[0].itemSize === '253704';
+        })());
+    check('v6.5.0 sr answer: the unreadable LOCAL policy, the stopped AppID service, the localized event text and the missing rights are all kept as separate facts',
+        (function () {
+            var rec = oS.srResults['s1'] || {};
+            return /E_ACCESSDENIED/.test(rec.alLocalError || '') && rec.alEffectiveError === '' &&
+                rec.appid.name === 'AppIDSvc' && rec.appid.state === 'Stopped' && rec.appid.startMode === 'Manual' &&
+                (rec.events || []).length === 1 && /erfolgreich auf diesen Computer/.test(rec.events[0].message) &&
+                rec.admin === false && rec.runAs === 'DOMÄNE\\agent' &&
+                rec.agentPath === 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe' &&
+                rec.srpRoot.defaultLevel === '262144' && rec.srpRoot.authenticodeEnabled === '0';
+        })());
+    check('v6.5.0 sr answer: the state file is persisted and reloadable, and a corrupt file is ignored instead of becoming the store',
+        (function () {
+            oS.srSaveResults();
+            var o2 = factory({ parent: { db: dbS, datapath: dpS, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+            o2.srLoadResults();
+            var ok = !!(o2.srResults['s1'] && o2.srResults['s1'].srpCount === 12 && (o2.srResults['s1'].srpRules['0|Paths'] || []).length === 1);
+            fs.writeFileSync(o2.srResultsPath, '[1,2,3]');
+            o2.srLoadResults();
+            var arrIgnored = Object.keys(o2.srResults).length === 0;
+            fs.writeFileSync(o2.srResultsPath, 'not json at all');
+            o2.srLoadResults();
+            oS.srSaveResults();
+            return ok && arrIgnored && Object.keys(o2.srResults).length === 0;
+        })());
+    check('v6.5.0 sr_get: answers the stored record with no device traffic at all, and reports a run in flight',
+        (function () {
+            var before = sentS.length;
+            var g = srPost(oS, { action: 'sr_get', nodeId: 'node//s1' });
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'test' };
+            var g2 = srPost(oS, { action: 'sr_get', nodeId: 'node//s1' });
+            delete oS.srPending['node//s1'];
+            return g.data.srpCount === 12 && g.pending === null && g2.pending.kind === 'test' && sentS.length === before &&
+                !!srPost(oS, { action: 'sr_get', nodeId: 'mesh//grp1' }).error;
+        })());
+    check('v6.5.0 sr_status: only Windows devices, and it counts the blocking rules, the default level, the AppLocker state and the rights',
+        (function () {
+            var st = srPost(oS, { action: 'sr_status' });
+            var w1 = (st.devices || []).filter(function (x) { return x.id === 'node//s1'; })[0] || {};
+            return (st.devices || []).length === 3 && (st.devices || []).every(function (x) { return x.platform === 'windows'; }) &&
+                !!w1.last && w1.last.srpCount === 12 && w1.last.srpDisallowed === 1 && w1.last.srpUnrestricted === 3 &&
+                w1.last.srpDefault === '262144' && w1.last.alRules === 0 && w1.last.alDeny === 0 &&
+                /E_ACCESSDENIED/.test(w1.last.alLocalError || '') && w1.last.appidState === 'Stopped' &&
+                w1.last.agentKnown === true && w1.last.admin === false && w1.last.runAs === 'DOMÄNE\\agent' &&
+                w1.online === true && w1.host === 'win-host' && w1.given === 'SrWin' && w1.group === 'HQ' &&
+                st.running === false;
+        })());
+    check('v6.5.0 sr_test: refuses without a usable file, and dispatches the read-only test with the slow watchdog',
+        (function () {
+            var before = sentS.length;
+            var none = srPost(oS, { action: 'sr_test', nodeId: 'node//s1' });
+            var wild = srPost(oS, { action: 'sr_test', nodeId: 'node//s1', files: 'C:\\Tools\\*.exe' });
+            var refusedQuietly = (sentS.length === before);
+            var ok = srPost(oS, { action: 'sr_test', nodeId: 'node//s1', files: 'C:\\Windows\\System32\\notepad.exe, C:\\Tools\\app.exe' });
+            var held = oS.srPending['node//s1'];
+            var slow = !!held && held.kind === 'test';
+            if (held && held.timer) { clearTimeout(held.timer); }
+            delete oS.srPending['node//s1'];
+            return !!none.error && /at least one file/.test(none.error) && !!wild.error && /at least one file/.test(wild.error) &&
+                refusedQuietly && ok.started === true && ok.files === 2 && ok.slow === true && slow &&
+                sentS.length === before + 1 && sentS[sentS.length - 1].type === 1;
+        })(), sentS.length);
+    check('v6.5.0 sr answer: a TEST run keeps the listing and an APPLY run keeps both - one run never wipes what another measured',
+        (function () {
+            var testAns = { tests: [{ file: 'C:\\Windows\\tracing\\evil.exe', exists: false, alDecision: '', alError: 'not tested', srpDecision: 'blocked', srpRule: 'C:\\Windows\\tracing', srpLevel: '262144' }], srpDefault: '262144', srpExists: true, admin: false, runAs: 'DOMÄNE\\agent', agentPath: 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe', results: [] };
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'test' };
+            oS.srHandleResponse('node//s1', { result: oS.SR_MARKER + Buffer.from(JSON.stringify(testAns), 'utf8').toString('base64') });
+            var rec = oS.srResults['s1'] || {};
+            var afterTest = (rec.tests || []).length === 1 && rec.tests[0].srpDecision === 'blocked' && rec.srpCount === 12 &&
+                Object.keys(rec.srpRules || {}).length === 3 && rec.appid.state === 'Stopped' && rec.testTime !== '' && rec.listTime !== '';
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'apply' };
+            oS.srHandleResponse('node//s1', { result: oS.SR_MARKER + Buffer.from(JSON.stringify({ results: [{ op: 'srp_add_path', target: 'SRP Disallowed path rule -> C:\\Tools\\*', ok: false, error: 'this agent runs without administrator rights', note: '' }], admin: false, runAs: 'DOMÄNE\\agent' }), 'utf8').toString('base64') });
+            var rec2 = oS.srResults['s1'] || {};
+            return afterTest && (rec2.results || []).length === 1 && rec2.srpCount === 12 &&
+                (rec2.tests || []).length === 1 && Object.keys(rec2.srpRules || {}).length === 3 &&
+                rec2.agentPath === 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe' && rec2.kind === 'apply';
+        })());
+    check('v6.5.0 sr answer: an unparsable payload is recorded as one and KEEPS the stored facts of that device - a garbled reply must not report "nothing is configured"',
+        (function () {
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'list' };
+            oS.srHandleResponse('node//s1', { result: 'some console text with no marker at all' });
+            var rec = oS.srResults['s1'] || {};
+            var noMarker = rec.error === 'no-marker' && rec.srpCount === 12 && Object.keys(rec.srpRules || {}).length === 3 &&
+                rec.appid.state === 'Stopped' && rec.agentPath === 'C:\\Program Files\\Mesh Agent\\MeshAgent.exe';
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'apply' };
+            oS.srHandleResponse('node//s1', { result: oS.SR_MARKER + 'not-base64-json' });
+            var rec2 = oS.srResults['s1'] || {};
+            return noMarker && rec2.error === 'unparsable' && rec2.srpCount === 12 &&
+                Object.keys(rec2.srpRules || {}).length === 3 && (rec2.tests || []).length === 1 &&
+                rec2.kind === 'apply' && oS.srPending['node//s1'] == null;
+        })());
+    check('v6.5.0 srShape: caps every list and every string, so one device cannot fill the state file',
+        (function () {
+            var big = {
+                srpCount: 5000, admin: true, runAs: new Array(900).join('r'), agentPath: new Array(900).join('p'),
+                srpRules: { '0|Paths': new Array(obj.SR_MAX_RULES + 60).join('x').split('').map(function (x, i) { return { guid: 'g' + i, level: '0', kind: 'Paths', itemData: new Array(900).join('d'), description: new Array(900).join('e') }; }) },
+                alRules: new Array(obj.SR_MAX_RULES + 60).join('x').split('').map(function (x, i) { return { collection: 'exe', id: 'i' + i, name: new Array(900).join('n') }; }),
+                events: new Array(obj.SR_MAX_EVENTS + 30).join('x').split('').map(function (x, i) { return { id: i, message: new Array(900).join('m') }; }),
+                results: new Array(obj.SR_MAX_OPS + 30).join('x').split('').map(function (x, i) { return { op: 'srp_del', target: new Array(900).join('t'), ok: true }; }),
+                srpRoot: { DefaultLevel: '0' }
+            };
+            var rec = obj.srShape(big, { kind: 'list' });
+            return (rec.srpRules['0|Paths'] || []).length === obj.SR_MAX_RULES && rec.alRules.length === obj.SR_MAX_RULES &&
+                rec.events.length === obj.SR_MAX_EVENTS && rec.results.length === obj.SR_MAX_OPS &&
+                rec.runAs.length <= 200 && rec.agentPath.length <= 500 && rec.srpRules['0|Paths'][0].itemData.length <= 500 &&
+                rec.alRules[0].name.length <= 300 && rec.events[0].message.length <= 320 && rec.results[0].target.length <= 500 &&
+                rec.srpRoot.defaultLevel === '0';
+        })());
+    check('v6.5.0 srShape: a rule group whose key is not a level and a kind is dropped, so a device cannot invent a writable place',
+        (function () {
+            var rec = obj.srShape({ srpRules: { '0|Paths': [{ guid: 'g', level: '0', kind: 'Paths', itemData: 'C:\\a' }], '0|Evil': [{ guid: 'h' }], 'nonsense': [{ guid: 'i' }], '__proto__': [{ guid: 'j' }] }, srpCount: 4 }, { kind: 'list' });
+            return Object.keys(rec.srpRules).length === 1 && rec.srpRules['0|Paths'].length === 1 &&
+                rec.srpRules['0|Evil'] === undefined && rec.srpRules.nonsense === undefined;
+        })());
+    check('v6.5.0 sr_apply: refused without the typed device name, with a wrong one, and with an unusable operation list - and nothing is sent in any of the three cases',
+        (function () {
+            var before = sentS.length;
+            var noConfirm = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'srp_default', level: '262144' }]) });
+            var wrong = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'srp_default', level: '262144' }]), confirm: 'SrWin2' });
+            var bad = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'srp_default', level: '4711' }]), confirm: 'SrWin' });
+            var badList = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: 'not json', confirm: 'SrWin' });
+            return /Confirmation does not match/.test(noConfirm.error || '') && /Confirmation does not match/.test(wrong.error || '') &&
+                /unusable/.test(bad.error || '') && /unusable/.test(badList.error || '') && sentS.length === before;
+        })());
+    check('v6.5.0 sr_apply: the typed name is the one the panel shows - the given name, and the host name only for a device that has none - and the comparison is case-insensitive',
+        (function () {
+            var before = sentS.length;
+            var r = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'srp_add_path', level: '0', path: 'C:\\Tools\\*', description: 'Ordner beschreibbar für Benutzer' }]), confirm: 'srwin' });
+            var held = oS.srPending['node//s1'];
+            var kind = !!held && held.kind === 'apply';
+            if (held && held.timer) { clearTimeout(held.timer); }
+            delete oS.srPending['node//s1'];
+            // a device WITH a given name must be confirmed by it - the host name is what the panel does not show
+            var byHost = srPost(oS, { action: 'sr_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'srp_default', level: '262144' }]), confirm: 'win-host' });
+            // a device WITHOUT one is confirmed by its host name (node//s4 has an agent but its name is blanked here)
+            var savedName = sNodes[3].name; sNodes[3].name = '';
+            var r2 = srPost(oS, { action: 'sr_apply', nodeId: 'node//s4', ops: JSON.stringify([{ op: 'srp_default', level: '262144' }]), confirm: 'WIN-HOST2' });
+            sNodes[3].name = savedName;
+            if (oS.srPending['node//s4'] && oS.srPending['node//s4'].timer) { clearTimeout(oS.srPending['node//s4'].timer); }
+            delete oS.srPending['node//s4'];
+            return r.started === true && r.ops === 1 && kind && !!byHost.error && /Confirmation does not match/.test(byHost.error) &&
+                r2.started === true && sentS.length === before + 2;
+        })(), [sentS.length, oS.srPending['node//s1'] != null]);
+    check('v6.5.0 sr exclusion: while a restriction run is in flight the same device is refused, and a device another engine holds refuses a restriction run',
+        (function () {
+            var r1 = srPost(oS, { action: 'sr_list', nodeId: 'node//s1' });
+            var r2 = srPost(oS, { action: 'sr_list', nodeId: 'node//s1' });
+            var gp = srPost(oS, { action: 'gp_list', nodeId: 'node//s1' });
+            oS.srTimeout(oS.srPending['node//s1']);
+            oS.gpPending['node//s1'] = { nodeid: 'node//s1', since: Date.now() };
+            var r3 = srPost(oS, { action: 'sr_list', nodeId: 'node//s1' });
+            delete oS.gpPending['node//s1'];
+            return r1.started === true && !!r2.error && /Another task is running/.test(r2.error) &&
+                !!gp.error && /Another task is running/.test(gp.error) && !!r3.error && /Another task is running/.test(r3.error);
+        })());
+    check('v6.5.0 sr timeout: a run that never answered is closed and says so, without erasing what was measured before',
+        (function () {
+            oS.srPending['node//s1'] = { nodeid: 'node//s1', since: Date.now(), kind: 'apply', timer: null };
+            var entry = oS.srPending['node//s1'];
+            oS.srTimeout(entry);
+            var rec = oS.srResults['s1'] || {};
+            var ok = oS.srPending['node//s1'] == null && rec.error === 'timeout' && rec.kind === 'apply' && rec.srpCount === 12;
+            oS.srTimeout(entry);            // a second call for an already-closed session must do nothing
+            return ok && (oS.srResults['s1'] || {}).srpCount === 12 && (oS.srResults['s1'] || {}).error === 'timeout';
+        })());
+    check('v6.5.0 sr_bulk_apply: refused without the explicit acknowledgement, and an unusable definition is refused for the WHOLE fleet',
+        (function () {
+            var before = sentS.length;
+            var noAck = srPost(oS, { action: 'sr_bulk_apply', nodeIds: 'node//s1,node//s4', op: JSON.stringify({ op: 'srp_default', level: '262144' }) });
+            var badOp = srPost(oS, { action: 'sr_bulk_apply', nodeIds: 'node//s1,node//s4', riskAck: 'true', op: JSON.stringify({ op: 'srp_default', level: '4711' }) });
+            var noDev = srPost(oS, { action: 'sr_bulk_apply', nodeIds: '', riskAck: 'true', op: JSON.stringify({ op: 'srp_default', level: '262144' }) });
+            return /explicit acknowledgement/.test(noAck.error || '') && /unusable/.test(badOp.error || '') &&
+                /No usable device/.test(noDev.error || '') && sentS.length === before;
+        })());
+    check('v6.5.0 sr_bulk_apply: ONE definition to every selected online Windows device, one run each, and offline, Linux and busy devices are reported as skipped with a reason',
+        (function () {
+            oS.gpPending['node//s4'] = { nodeid: 'node//s4', since: Date.now() };
+            var before = sentS.length;
+            var r = srPost(oS, { action: 'sr_bulk_apply', nodeIds: 'node//s1,node//s2,node//s3,node//s4,node//s1,mesh//grp1', riskAck: 'true', op: JSON.stringify({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'allow windows', path: '%WINDIR%\\*' }) });
+            var sent = sentS.length - before;
+            var reasons = (r.skipped || []).map(function (x) { return x.node + '=' + x.reason; }).sort().join('|');
+            var held = oS.srPending['node//s1'];
+            if (held && held.timer) { clearTimeout(held.timer); }
+            delete oS.srPending['node//s1'];
+            delete oS.gpPending['node//s4'];
+            return r.started === 1 && sent === 1 && (r.devices || []).join(',') === 'node//s1' && r.background === true &&
+                (r.skipped || []).length === 3 && /node\/\/s2=not a Windows device/.test(reasons) &&
+                /node\/\/s3=offline/.test(reasons) && /node\/\/s4=busy with another task/.test(reasons) &&
+                sentS[sentS.length - 1].type === 1;
+        })(), sentS.length);
+    check('v6.5.0 sr bulk: a run is capped, and the node ids are parsed as DEVICE ids - a mesh id in the list is dropped, never expanded by the location parser',
+        (function () {
+            var ids = oS.srBulkNodeIds('node//s1, node//s2,mesh//grp1,node//s1,node//evil: x, ,node//s4');
+            var many = srPost(oS, { action: 'sr_bulk_apply', nodeIds: new Array(obj.SR_MAX_BULK + 3).join('x').split('').map(function (x, i) { return 'node//n' + i; }).join(','), riskAck: 'true', op: JSON.stringify({ op: 'srp_default', level: '262144' }) });
+            return ids.join(',') === 'node//s1,node//s2,node//s4' && /At most/.test(many.error || '') &&
+                String(many.error).indexOf(String(obj.SR_MAX_BULK)) >= 0;
+        })());
+    check('v6.5.0 sr exclusion: every other engine checks srPending (one runcommands session per agent)',
+        (function () {
+            var srcAll = pluginSrc();
+            return (srcAll.match(/srPending/g) || []).length >= 17 &&
+                srcAll.indexOf('obj.srPending[nodeid] != null) continue;') >= 0 &&
+                srcAll.indexOf('obj.srPending != null && obj.srPending[nodeid] != null') >= 0 &&
+                srcAll.indexOf('obj.srPending && obj.srPending[job.nodeid] != null') >= 0;
+        })());
+    check('v6.5.0 sr policy: nothing runs automatically - no sweep, no schedule, no pump, no queue and no interval setting',
+        (function () {
+            var srcAll = pluginSrc();
+            return srcAll.indexOf('srSweepOnce') < 0 && srcAll.indexOf('scheduleRestrictions') < 0 &&
+                srcAll.indexOf('srPump') < 0 && srcAll.indexOf('srStartBatch') < 0 &&
+                srcAll.indexOf('obj.srTargetNodes') < 0 && srcAll.indexOf('restrictionCollectIntervalHours') < 0 &&
+                srcAll.indexOf('srQueueNode') < 0 && srcAll.indexOf('srScheduleCollection') < 0;
+        })());
+    check('v6.5.0 sr scope: THIS engine never resolves a NAME to a SID (measured: that direction fails or costs tens of seconds on a localized machine), and none of its scripts writes an ACL outside the plugin own protected folder',
+        (function () {
+            // scoped to this engine on purpose: lib/shares.js legitimately uses NTAccount to turn a SID INTO a
+            // name, and lib/startup.js / lib/winget.js / lib/swdeploy.js build an ACL - neither is a name lookup
+            var srSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'softrestrict.js'), 'utf8');
+            return ['TranslateName', 'LookupAccountName', 'SecurityIdentifier(', 'NTAccount', 'Get-Sid', 'Resolve-Sid']
+                .every(function (t) { return srSrc.indexOf(t) < 0; }) &&
+                srSrc.indexOf('srCleanSid') >= 0 && srSrc.indexOf("obj.SR_SID_EVERYONE = 'S-1-1-0'") >= 0 &&
+                [sList, sTest, sApply].every(function (src) {
+                    return srBody(src).split(String.fromCharCode(10)).every(function (l) { return l.indexOf('Set-Acl') < 0 && l.indexOf('icacls') < 0; });
+                });
+        })());
+    var logTxt = '';
+    try { logTxt = fs.readFileSync(oS.srLogPath, 'utf8'); } catch (e) { logTxt = ''; }
+    check('v6.5.0 sr log: names the run kind, the operations and the actor, but never a rule pattern, a file path, a description or a SID',
+        logTxt.indexOf('list dispatched by admin') >= 0 &&
+        logTxt.indexOf('test dispatched by admin') >= 0 && logTxt.indexOf('2 file(s)') >= 0 &&
+        logTxt.indexOf('apply dispatched by admin (device name confirmed): srp_add_path') >= 0 &&
+        logTxt.indexOf('bulk apply dispatched by admin: al_add_path on 1 device(s), 3 skipped') >= 0 &&
+        logTxt.indexOf('no answer within the timeout of a apply run') >= 0 &&
+        logTxt.indexOf('C:\\Tools\\*') < 0 && logTxt.indexOf('Ordner beschreibbar') < 0 &&
+        logTxt.indexOf('S-1-1-0') < 0 && logTxt.indexOf('notepad.exe') < 0 && logTxt.indexOf('%WINDIR%') < 0 &&
+        logTxt.indexOf('DOMÄNE') < 0, logTxt.substring(0, 300));
+    check('v6.5.0 get_log: type restrictions tails software-restrictions.log and names the file',
+        (function () {
+            var lg = srPost(oS, { action: 'get_log', type: 'restrictions' });
+            return !!(lg && Array.isArray(lg.lines)) && String(lg.file || '').indexOf('software-restrictions.log') >= 0;
+        })());
+    next();
 });
 
 // The runner MUST stay the last statement: every steps.push() above has to be registered before

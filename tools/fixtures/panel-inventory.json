@@ -59,6 +59,15 @@
   "bkRunInfo",
   "bkScope",
   "bkSelInfo",
+  "bkSrAction",
+  "bkSrCol",
+  "bkSrDesc",
+  "bkSrKind",
+  "bkSrLevel",
+  "bkSrMode",
+  "bkSrName",
+  "bkSrPath",
+  "bkSrSid",
   "bkTargetBody",
   "bkTree",
   "cpeFilter",
@@ -81,6 +90,7 @@
   "dlRefreshBtn",
   "dlRunInfo",
   "dlShTotal",
+  "dlSrTotal",
   "dlStaTotal",
   "dlSvcTotal",
   "dlTree",
@@ -478,6 +488,10 @@
    "len": 267
   },
   {
+   "head": "' + (d.srAl ? ('AppLocker ' + d.srAl + (d.srAlMode ? (' (' + esc(d.srAlMode) + '",
+   "len": 347
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -600,6 +614,10 @@
   {
    "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
    "len": 481
+  },
+  {
+   "head": "Only the fields of the chosen kind are sent. A publisher or hash rule is built f",
+   "len": 409
   },
   {
    "head": "One gpupdate /force per device, started in parallel. Measured at about 75 second",
@@ -844,6 +862,106 @@
   {
    "head": "this definition names no registry value of its own",
    "len": 50
+  },
+  {
+   "head": "this device is offline - everything below is the last stored read.",
+   "len": 66
+  },
+  {
+   "head": "tested ' + esc(fmtLocal(d.testTime || '')) + ' - the AppLocker verdict comes fro",
+   "len": 182
+  },
+  {
+   "head": "SHA256 ' + esc(String(x.sha256).substring(0, 12)) + '&hellip;",
+   "len": 61
+  },
+  {
+   "head": "never read - nothing about this device\\'s restrictions is stored yet.",
+   "len": 69
+  },
+  {
+   "head": "this device has no software restriction policy at all. Creating a rule creates t",
+   "len": 263
+  },
+  {
+   "head": "default level ' + srLevelWord(root.defaultLevel) + ' &middot; policy scope ' + e",
+   "len": 440
+  },
+  {
+   "head": "' + esc(String(r.sha256).substring(0, 24)) + '&hellip;",
+   "len": 54
+  },
+  {
+   "head": "' + esc(r.friendlyName).replace(/\\r?\\n/g, ' ') + '",
+   "len": 50
+  },
+  {
+   "head": "' + esc(r.itemSize) + ' bytes",
+   "len": 29
+  },
+  {
+   "head": "' + esc(String(r.guid || '').substring(0, 13)) + '&hellip;",
+   "len": 58
+  },
+  {
+   "head": "SRP is the older of the two mechanisms and Microsoft\\'s own guidance is to prefe",
+   "len": 609
+  },
+  {
+   "head": "a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.p",
+   "len": 140
+  },
+  {
+   "head": "never read - nothing about this device\\'s restrictions is stored yet.",
+   "len": 69
+  },
+  {
+   "head": "the ' + esc(ap.name || 'AppID') + ' service is ' + esc(ap.state) + ' (' + esc(ap",
+   "len": 233
+  },
+  {
+   "head": "the ' + esc(ap.name || 'AppID') + ' service is running as ' + esc(ap.startName |",
+   "len": 121
+  },
+  {
+   "head": "the LOCAL policy could not be read (' + esc(d.alLocalError) + ') - what is shown",
+   "len": 208
+  },
+  {
+   "head": "' + esc(d.alEffectiveError) + '",
+   "len": 31
+  },
+  {
+   "head": "no AppLocker rule is configured - every program may run as far as AppLocker is c",
+   "len": 89
+  },
+  {
+   "head": "' + srModeWord(r.mode) + '",
+   "len": 26
+  },
+  {
+   "head": "' + esc(r.ruleType || '') + '",
+   "len": 29
+  },
+  {
+   "head": "' + esc(r.description) + '",
+   "len": 26
+  },
+  {
+   "head": "' + esc(String(r.id || '').substring(0, 13)) + '&hellip;",
+   "len": 56
+  },
+  {
+   "head": "AppLocker is an allow list. As soon as a collection enforces, every program that",
+   "len": 716
+  },
+  {
+   "head": "' + esc(e.time || '') + ' event ' + e.id + ' ' + esc(e.message || '') + '",
+   "len": 73
+  },
+  {
+   "head": "a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.p",
+   "len": 140
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

@@ -1,0 +1,424 @@
+        // ---------- software restriction policies and AppLocker of one device (v6.5.0, issue #21) ----------
+        //
+        // Two branches of the Manage dialog, like every other engine: the legacy Software Restriction Policies and
+        // AppLocker. No page, no device drop-down. Windows only - on a Linux device both branches are listed with
+        // the reason, because neither mechanism exists there.
+        //
+        // Three measured facts shape everything below. (1) AppLocker is an ALLOW LIST: as soon as a collection
+        // enforces, every program not explicitly allowed is blocked - including the agent that is the only way
+        // back to the device. The device therefore tests every candidate policy against its own executable before
+        // applying it (Test-AppLockerPolicy, measured: it answers Denied plus the name of the matching rule) and
+        // refuses the change. (2) The local AppLocker policy needs administrator rights to read while the
+        // effective one does not, so the two are shown separately and "not readable" never looks like "empty".
+        // (3) A publisher or hash rule is built from what the device says about a FILE
+        // (Get-AppLockerFileInformation), never from something an admin typed - and AppLocker's own hash differs
+        // from Get-FileHash for the same file, so a typed hash would produce a rule that silently matches nothing.
+
+        /** @brief the note every branch of an offline device carries: reading works, acting does not. */
+        function srOfflineNote(device) {
+            return device.online ? '' : '<div class="hint">this device is offline - everything below is the last stored read.</div>';
+        }
+
+        /** @brief whether this agent may write at all - said once, in the header, instead of per button. */
+        function srRightsNote(d) {
+            if (!d) { return ''; }
+            var out = '';
+            if (d.admin === false) {
+                out += ' &middot; <b style="color:#a60" title="this agent runs as ' + esc(d.runAs || 'an ordinary account') + ' - reading works, changing a restriction policy does not">no administrator rights here</b>';
+            }
+            if (!d.agentPath) {
+                out += ' &middot; <b style="color:#a33" title="without the path of the agent executable this plugin cannot check whether a rule would lock it out of the device, so it refuses every change">agent executable unknown</b>';
+            }
+            return out;
+        }
+
+        /** @brief an SRP level as the word an admin reads. */
+        function srLevelWord(l) {
+            var s = String(l == null ? '' : l);
+            if (s === '0') { return '<b style="color:#a33">Disallowed</b>'; }
+            if (s === '131072') { return 'Basic user'; }
+            if (s === '262144') { return 'Unrestricted'; }
+            return s === '' ? '<span class="hint">not set</span>' : esc(s);
+        }
+
+        /** @brief the AppLocker enforcement mode, coloured by what it means. */
+        function srModeWord(m) {
+            var s = String(m || '');
+            if (s === 'Enabled') { return '<b style="color:#a33">enforcing</b>'; }
+            if (s === 'AuditOnly') { return '<b style="color:#8a6d3b">audit only</b>'; }
+            if (s === 'NotConfigured') { return '<span class="hint">not configured</span>'; }
+            return s === '' ? '<span class="hint">unknown</span>' : esc(s);
+        }
+
+        /** @brief the identity a rule is written for, as a SID with the well-known names beside it. */
+        function srSidText(sid) {
+            var s = String(sid || '');
+            var known = {
+                'S-1-1-0': 'Everyone', 'S-1-5-32-545': 'Users', 'S-1-5-32-544': 'Administrators',
+                'S-1-5-32-546': 'Guests', 'S-1-5-11': 'Authenticated users', 'S-1-5-18': 'SYSTEM',
+                'S-1-5-19': 'Local service', 'S-1-5-20': 'Network service'
+            };
+            return '<span title="' + esc(s) + '">' + esc(known[s] || s) + '</span>';
+        }
+
+        /**
+         * @brief The "would these programs run?" box. It appears in BOTH branches because one run answers for both
+         * mechanisms, and its results come from the stored record like everything else in this dialog.
+         */
+        function srTestBox(d, id, off) {
+            var h = '<div class="mbar" style="margin-top:8px"><span class="hint">would these programs run?</span>'
+                + '<input class="sr-files filter-input" type="text" style="min-width:420px" placeholder="absolute paths on that device, comma separated (max 12)" data-help="sr.testfiles">'
+                + '<button class="small" data-dlact="srtest" data-id="' + id + '" data-help="sr.test"' + off + '>Test on the device</button></div>';
+            var t = (d && d.tests) || [];
+            if (t.length) {
+                h += '<div class="hint">tested ' + esc(fmtLocal(d.testTime || '')) + ' - the AppLocker verdict comes from the device itself, the SRP verdict is computed from its rules and is an indication, not a guarantee.</div>';
+                h += '<div class="mlist" style="max-height:180px"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">File</th><th style="cursor:default">AppLocker</th>'
+                    + '<th style="cursor:default">Software restriction policy</th></tr></thead><tbody>';
+                for (var i = 0; i < t.length; i++) {
+                    var x = t[i];
+                    var al = x.alDecision || '';
+                    var alBad = /^denied/i.test(al);
+                    var sr = x.srpDecision || '';
+                    var srBad = /^blocked/i.test(sr);
+                    h += '<tr><td style="overflow-wrap:anywhere;max-width:300px">' + esc(x.file)
+                        + (x.exists === false ? ' <span class="hint" title="the verdict does not need the file to exist - a rule matches a path">(not on the device)</span>' : '')
+                        + (x.sha256 ? '<div class="hint" title="' + esc(x.sha256) + '">SHA256 ' + esc(String(x.sha256).substring(0, 12)) + '&hellip;</div>' : '') + '</td>'
+                        + '<td>' + (x.alError ? '<span class="hint">' + esc(x.alError) + '</span>'
+                            : (al ? ((alBad ? '<b style="color:#a33">' : '<b style="color:#1d7a3a">') + esc(al) + '</b>' + (x.alRule ? (' <span class="hint">by "' + esc(x.alRule) + '"</span>') : '')) : '<span class="hint">no verdict</span>')) + '</td>'
+                        + '<td>' + (sr ? ((srBad ? '<b style="color:#a33">' : '<b style="color:#1d7a3a">') + esc(sr) + '</b>' + (x.srpRule ? (' <span class="hint">by "' + esc(x.srpRule) + '"</span>') : '')) : '<span class="hint">-</span>') + '</td></tr>';
+                }
+                h += '</tbody></table></div>';
+            }
+            return h;
+        }
+
+        /** @brief Branch one: the Software Restriction Policies of this device. */
+        function srSrpPane(device, sr) {
+            var d = sr && sr.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Software restriction policies (SRP)</h4>' + srOfflineNote(device);
+            if (!d) {
+                return h + '<div class="hint">never read - nothing about this device\'s restrictions is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="srread" data-id="' + id + '" data-help="sr.read"' + off + '>Read the restrictions now</button>'
+                    + '<span class="hint">about two seconds; it reads the registry, the AppLocker policy and the event logs, and changes nothing.</span></div></div>';
+            }
+            var root = d.srpRoot || {};
+            h += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || ''))
+                + ' &middot; ' + (d.srpCount || 0) + ' SRP rule(s)' + ((d.srpCount || 0) > 0 ? (' &middot; default level ' + srLevelWord(root.defaultLevel)) : '')
+                + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '')
+                + srRightsNote(d) + '</span>'
+                + '<button class="rowbtn" data-dlact="srread" data-id="' + id + '" data-help="sr.read"' + off + '>Read again</button>'
+                + '<input class="sr-q filter-input" type="text" style="min-width:190px" placeholder="filter these rules..." data-help="sr.filter"></div>';
+
+            if (d.srpExists !== true) {
+                h += '<div class="hint">this device has no software restriction policy at all. Creating a rule creates the policy with it - and note that a policy whose default level is <b>Disallowed</b> blocks every program no rule allows, so the device refuses a default level that would block its own agent.</div>';
+            } else {
+                h += '<div class="hint">default level ' + srLevelWord(root.defaultLevel)
+                    + ' &middot; policy scope ' + esc(root.policyScope || '') + ' (0 = this machine only, 1 = including child accounts)'
+                    + ' &middot; enforcement ' + esc(root.transparentEnabled || '') + ' &middot; Authenticode check ' + esc(root.authenticodeEnabled || '')
+                    + ' &middot; ' + ((root.executableTypes || '').split(' ').filter(function (x) { return x !== ''; }).length) + ' executable type(s) covered</div>';
+            }
+
+            var groups = [];
+            var rules = d.srpRules || {};
+            Object.keys(rules).forEach(function (k) { if ((rules[k] || []).length) { groups.push(k); } });
+            groups.sort();
+            if (!groups.length) {
+                h += '<div class="hint">no rule is configured.</div>';
+            } else {
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Level</th><th style="cursor:default">Rule</th>'
+                    + '<th style="cursor:default">Description</th><th style="cursor:default">Changed</th>'
+                    + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                for (var g = 0; g < groups.length; g++) {
+                    var parts = groups[g].split('|');
+                    var list = rules[groups[g]] || [];
+                    for (var i = 0; i < list.length; i++) {
+                        var r = list[i];
+                        var isHash = (parts[1] === 'Hashes');
+                        var search = ((r.itemData || '') + ' ' + (r.description || '') + ' ' + (r.guid || '') + ' ' + parts[0] + ' ' + parts[1]).toLowerCase();
+                        h += '<tr data-srrow="' + esc(search) + '">'
+                            + '<td>' + srLevelWord(parts[0]) + '<div class="hint">' + esc(parts[1]) + '</div></td>'
+                            + '<td style="max-width:340px;overflow-wrap:anywhere">' + (isHash
+                                ? ('<span title="' + esc(r.itemData || '') + ' - the SHA1 hash Windows stores as the rule itself">' + esc(String(r.itemData || '').substring(0, 24)) + '&hellip;</span>'
+                                    + (r.sha256 ? '<div class="hint" title="' + esc(r.sha256) + ' - the SHA256 subkey Windows 7 and later write beside it">' + esc(String(r.sha256).substring(0, 24)) + '&hellip;</div>' : '')
+                                    + (r.friendlyName ? '<div class="hint">' + esc(r.friendlyName).replace(/\r?\n/g, '<br>') + '</div>' : '')
+                                    + (r.itemSize ? '<div class="hint">' + esc(r.itemSize) + ' bytes</div>' : ''))
+                                : ('<b>' + esc(r.itemData || '') + '</b>'))
+                            + '<div class="hint" title="' + esc(r.guid || '') + '">' + esc(String(r.guid || '').substring(0, 13)) + '&hellip;</div></td>'
+                            + '<td class="hint" style="max-width:220px">' + esc(r.description || '') + '</td>'
+                            + '<td class="hint">' + esc(r.lastModified || '') + '</td>'
+                            + '<td><button class="small" data-dlact="srpdel" data-id="' + id + '" data-level="' + esc(parts[0]) + '" data-kind="' + esc(String(parts[1]).toLowerCase()) + '" data-guid="' + esc(r.guid || '') + '" data-item="' + esc(r.itemData || '') + '" data-help="srp.del"' + off + '>Remove</button></td></tr>';
+                    }
+                }
+                h += '</tbody></table></div>';
+            }
+
+            // the forms: a path rule, a hash rule, the default level and the three flags
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">new path rule:</span>'
+                + '<select class="sr-plevel filter-select" data-help="srp.level"><option value="0">Disallowed (block)</option><option value="262144">Unrestricted (allow)</option><option value="131072">Basic user</option></select>'
+                + '<input class="sr-ppath filter-input" type="text" style="min-width:330px" placeholder="C:\\Tools\\* or \\\\server\\share\\* or app.exe or %SYSTEM32%\\*" data-help="srp.path">'
+                + '<input class="sr-pdesc filter-input" type="text" style="min-width:180px" placeholder="description (optional)">'
+                + '<button class="small" data-dlact="srpaddpath" data-id="' + id + '" data-help="srp.addpath"' + off + '>Add path rule</button></div>';
+            h += '<div class="mbar"><span class="hint">new hash rule:</span>'
+                + '<select class="sr-hlevel filter-select" data-help="srp.level"><option value="0">Disallowed (block)</option><option value="262144">Unrestricted (allow)</option><option value="131072">Basic user</option></select>'
+                + '<input class="sr-hfile filter-input" type="text" style="min-width:330px" placeholder="absolute path of a file ON that device, e.g. C:\\Tools\\app.exe" data-help="srp.file">'
+                + '<input class="sr-hdesc filter-input" type="text" style="min-width:180px" placeholder="description (optional)">'
+                + '<button class="small" data-dlact="srpaddhash" data-id="' + id + '" data-help="srp.addhash"' + off + '>Add hash rule</button></div>';
+            h += '<div class="mbar"><span class="hint">default level:</span>'
+                + '<select class="sr-deflevel filter-select" data-help="srp.default"><option value="262144">Unrestricted - programs run unless a rule blocks them</option><option value="0">Disallowed - nothing runs unless a rule allows it</option><option value="131072">Basic user</option></select>'
+                + '<button class="small" data-dlact="srpdefault" data-id="' + id + '" data-help="srp.setdefault"' + off + '>Set default level</button>'
+                + '<span class="hint">flags:</span>'
+                + '<select class="sr-flagname filter-select" data-help="srp.flag"><option value="transparentenabled">enforcement (TransparentEnabled)</option><option value="authenticodeenabled">Authenticode check</option><option value="policyscope">policy scope (applies to child accounts)</option></select>'
+                + '<select class="sr-flagvalue filter-select" data-help="srp.flagvalue"><option value="1">1 (on)</option><option value="0">0 (off)</option><option value="2">2</option></select>'
+                + '<button class="small" data-dlact="srpflag" data-id="' + id + '" data-help="srp.setflag"' + off + '>Set flag</button></div>';
+
+            h += srTestBox(d, id, off);
+
+            h += '<div class="hint" style="margin-top:6px">SRP is the older of the two mechanisms and Microsoft\'s own guidance is to prefer AppLocker (or WDAC) on current Windows; it still works, and many hardened machines carry it - the three Disallowed rules on a typical setup are the folders a standard user can write to. A rule is created or removed as a whole: only the rule subkey changes, never another part of the registry. <b>A Disallowed rule that covers the agent, a Disallowed hash of the agent, or a default level of Disallowed that no Unrestricted rule covers are refused</b> - on the server and again on the device - because that would cut the only way back.</div>';
+
+            var res = d.results || [];
+            if (res.length) {
+                h += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:170px">'
+                    + res.map(function (r) {
+                        return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                            + ' ' + esc(r.op || '') + ' <b style="overflow-wrap:anywhere">' + esc(r.target || '') + '</b>'
+                            + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                            + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                    }).join('') + '</div>';
+            }
+            if (sr && sr.pending) {
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh when the device answered.</div>';
+            }
+            return h + '</div>';
+        }
+
+        /** @brief Branch two: AppLocker on this device. */
+        function srAlPane(device, sr) {
+            var d = sr && sr.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>AppLocker</h4>' + srOfflineNote(device);
+            if (!d) {
+                return h + '<div class="hint">never read - nothing about this device\'s restrictions is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="srread" data-id="' + id + '" data-help="sr.read"' + off + '>Read the restrictions now</button></div></div>';
+            }
+            var ap = d.appid || {};
+            h += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || ''))
+                + ' &middot; ' + ((d.alRules || []).length) + ' AppLocker rule(s)'
+                + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '')
+                + srRightsNote(d) + '</span>'
+                + '<button class="rowbtn" data-dlact="srread" data-id="' + id + '" data-help="sr.read"' + off + '>Read again</button>'
+                + '<input class="sr-q filter-input" type="text" style="min-width:190px" placeholder="filter these rules..." data-help="sr.filter"></div>';
+
+            // the service that enforces AppLocker, and the honest consequence when it is not running
+            if (ap.state && String(ap.state).toLowerCase() !== 'running') {
+                h += '<div class="hint" style="color:#a33">the <b>' + esc(ap.name || 'AppID') + '</b> service is <b>' + esc(ap.state) + '</b> ('
+                    + esc(ap.startMode || '') + ') - AppLocker rules are <b>not enforced</b> while it is not running. Starting it is a service change, which is done in the Services branch.</div>';
+            } else if (ap.state) {
+                h += '<div class="hint">the ' + esc(ap.name || 'AppID') + ' service is running as ' + esc(ap.startName || '') + ' - AppLocker rules are enforced.</div>';
+            }
+            if (d.alLocalError) {
+                h += '<div class="hint" style="color:#a60" title="' + esc(d.alLocalError) + '">the LOCAL policy could not be read (' + esc(d.alLocalError) + ') - what is shown below is the EFFECTIVE policy. A change needs the local one, because replacing rules this plugin has not seen would be a guess.</div>';
+            }
+            if (d.alEffectiveError) { h += '<div class="hint" style="color:#a60">' + esc(d.alEffectiveError) + '</div>'; }
+
+            var cols = d.alCollections || [];
+            if (cols.length) {
+                h += '<div class="mbar"><span class="hint">collections:</span>';
+                for (var c = 0; c < cols.length; c++) {
+                    h += '<span style="margin-right:10px">' + esc(cols[c].type) + ': ' + srModeWord(cols[c].mode) + ' <span class="hint">(' + (cols[c].count || 0) + ' rule(s))</span></span>';
+                }
+                h += '</div>';
+            }
+
+            var rl = d.alRules || [];
+            if (!rl.length) {
+                h += '<div class="hint">no AppLocker rule is configured - every program may run as far as AppLocker is concerned.</div>';
+            } else {
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Collection</th><th style="cursor:default">Rule</th>'
+                    + '<th style="cursor:default">Who</th><th style="cursor:default">Condition</th>'
+                    + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                for (var i = 0; i < rl.length; i++) {
+                    var r = rl[i];
+                    var search = ((r.name || '') + ' ' + (r.condition || '') + ' ' + (r.collection || '') + ' ' + (r.action || '') + ' ' + (r.sid || '')).toLowerCase();
+                    h += '<tr data-srrow="' + esc(search) + '">'
+                        + '<td>' + esc(r.collection || '') + '<div class="hint">' + srModeWord(r.mode) + '</div></td>'
+                        + '<td style="max-width:260px">' + (String(r.action || '').toLowerCase() === 'deny' ? '<b style="color:#a33">deny</b> ' : '<b style="color:#1d7a3a">allow</b> ')
+                        + '<b>' + esc(r.name || '') + '</b><div class="hint">' + esc(r.ruleType || '') + '</div>'
+                        + (r.description ? '<div class="hint">' + esc(r.description) + '</div>' : '')
+                        + '<div class="hint" title="' + esc(r.id || '') + '">' + esc(String(r.id || '').substring(0, 13)) + '&hellip;</div></td>'
+                        + '<td>' + srSidText(r.sid) + '</td>'
+                        + '<td class="hint" style="max-width:300px;overflow-wrap:anywhere">' + esc(r.condition || '') + '</td>'
+                        + '<td><button class="small" data-dlact="aldel" data-id="' + id + '" data-collection="' + esc(r.collection || '') + '" data-ruleid="' + esc(r.id || '') + '" data-name="' + esc(r.name || '') + '" data-help="al.del"' + off + '>Remove</button></td></tr>';
+                }
+                h += '</tbody></table></div>';
+            }
+
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">new rule:</span>'
+                + '<select class="al-col filter-select" data-help="al.collection"><option value="exe">Exe (programs)</option><option value="dll">Dll (libraries)</option><option value="msi">Msi (installers)</option><option value="script">Script</option><option value="appx">Packaged app</option></select>'
+                + '<select class="al-action filter-select" data-help="al.action"><option value="allow">allow</option><option value="deny">deny</option></select>'
+                + '<select class="al-sid filter-select" data-help="al.sid"><option value="S-1-1-0">Everyone (S-1-1-0)</option><option value="S-1-5-32-545">Users (S-1-5-32-545)</option><option value="S-1-5-32-544">Administrators (S-1-5-32-544)</option><option value="S-1-5-11">Authenticated users (S-1-5-11)</option><option value="S-1-5-18">SYSTEM (S-1-5-18)</option></select>'
+                + '<input class="al-name filter-input" type="text" style="min-width:170px" placeholder="rule name" data-help="al.name"></div>';
+            h += '<div class="mbar"><span class="hint">by path:</span>'
+                + '<input class="al-path filter-input" type="text" style="min-width:330px" placeholder="%OSDRIVE%\\Tools\\* or %PROGRAMFILES%\\App\\app.exe" data-help="al.path">'
+                + '<button class="small" data-dlact="aladdpath" data-id="' + id + '" data-help="al.addpath"' + off + '>Add path rule</button>'
+                + '<span class="hint">by file (the device reads publisher and hash from it):</span>'
+                + '<input class="al-file filter-input" type="text" style="min-width:280px" placeholder="absolute path of a file ON that device" data-help="al.file">'
+                + '<button class="small" data-dlact="aladdpub" data-id="' + id + '" data-help="al.addpub"' + off + '>Add publisher rule</button>'
+                + '<button class="small" data-dlact="aladdhash" data-id="' + id + '" data-help="al.addhash"' + off + '>Add hash rule</button></div>';
+            h += '<div class="mbar"><span class="hint">enforcement:</span>'
+                + '<select class="al-modecol filter-select" data-help="al.collection"><option value="exe">Exe</option><option value="dll">Dll</option><option value="msi">Msi</option><option value="script">Script</option><option value="appx">Packaged app</option></select>'
+                + '<select class="al-mode filter-select" data-help="al.mode"><option value="auditonly">Audit only (log, do not block)</option><option value="enabled">Enabled (block)</option><option value="notconfigured">Not configured (off)</option></select>'
+                + '<button class="small" data-dlact="almode" data-id="' + id + '" data-help="al.setmode"' + off + '>Set enforcement</button></div>';
+
+            h += srTestBox(d, id, off);
+
+            h += '<div class="hint" style="margin-top:6px"><b>AppLocker is an allow list.</b> As soon as a collection enforces, every program that no rule allows is blocked - measured on a real device as <code>DeniedByDefault</code>, and that includes the agent, which would cut the only way back to the device. So the device tests every candidate policy against its own executable before applying it and refuses a change that would block it; the usual order is an Allow rule for <code>%WINDIR%</code> and <code>%PROGRAMFILES%</code> (or for the agent itself) <b>first</b>, then the Deny rules. A publisher rule needs a signed file - an unsigned one is refused with that reason instead of producing a rule that matches nothing. Identities are always SIDs: <code>Everyone</code> as a name does not resolve on a localized Windows (measured).</div>';
+
+            var ev = d.events || [];
+            if (ev.length) {
+                h += '<h4 style="margin-top:10px">What the enforcement logged</h4><div class="mlist" style="max-height:150px">'
+                    + ev.map(function (e) {
+                        return '<div class="hint">' + esc(e.time || '') + ' <span title="' + esc(e.log || '') + '">event ' + e.id + '</span> '
+                            + esc(e.message || '') + '</div>';
+                    }).join('') + '</div>';
+            } else if (d.eventError) {
+                h += '<div class="hint">' + esc(d.eventError) + '</div>';
+            }
+            var res2 = d.results || [];
+            if (res2.length) {
+                h += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:170px">'
+                    + res2.map(function (r) {
+                        return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                            + ' ' + esc(r.op || '') + ' <b style="overflow-wrap:anywhere">' + esc(r.target || '') + '</b>'
+                            + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                            + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                    }).join('') + '</div>';
+            }
+            if (sr && sr.pending) {
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh when the device answered.</div>';
+            }
+            return h + '</div>';
+        }
+
+        /** @brief the filter box of both rule tables: client-side, no request per keystroke. */
+        function srFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('tr[data-srrow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                rows[i].style.display = (!needle || String(rows[i].getAttribute('data-srrow')).indexOf(needle) >= 0) ? '' : 'none';
+            }
+        }
+
+        /** @brief every button of the two restriction branches, against the six routes of this engine. */
+        function srAct(act, id, b) {
+            var scope = dlScopeOf(b);
+            var inp = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value.trim() : ''; };
+            var sel = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value : ''; };
+            var after = function (msg, err) {
+                if (err) { dlSay(msg, true); return; }
+                dlSay(msg, false);
+                if (dlApp.byId[id]) { dlApp.byId[id].srPending = { since: Date.now(), kind: 'run' }; }
+                dlLoadDlg(id, true);
+            };
+            var go = function (action, body, msg) {
+                body.nodeId = id;
+                post(action, body).then(function (r) {
+                    if (r.error) { after('<b>' + esc(msg) + '</b> ' + esc(r.error), true); return; }
+                    after(esc(msg), false);
+                }).catch(function (e) { after('Request failed: ' + esc(e.message || e), true); });
+            };
+            // every mutation names the device: a restriction rule decides what may run at all
+            var runOps = function (ops, label) {
+                var t = window.prompt('Type the device name to confirm: ' + label + String.fromCharCode(10) + String.fromCharCode(10) + 'The device checks first whether this would block the agent that is the only way back to it, and refuses if so.');
+                if (t == null || t === '') { return; }
+                post('sr_apply', { nodeId: id, ops: JSON.stringify(ops), confirm: t }).then(function (r) {
+                    if (r.error) { dlSay('<b>' + esc(label) + '</b> ' + esc(r.error), true); return; }
+                    dlSay(esc(label) + ' - the device checks the candidate against its own agent before it applies anything.', false);
+                    if (dlApp.byId[id]) { dlApp.byId[id].srPending = { since: Date.now(), kind: 'apply' }; }
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { dlSay('Request failed: ' + esc(e.message || e), true); });
+            };
+
+            if (act === 'srread') { go('sr_list', {}, 'Reading the restrictions of this device...'); return; }
+            if (act === 'srtest') {
+                var files = inp('sr-files');
+                if (!files) { dlSay('Name at least one absolute path of a file on that device.', true); return; }
+                go('sr_test', { files: files }, 'Testing these programs against the policy of the device...');
+                return;
+            }
+            if (act === 'srpaddpath') {
+                var p = inp('sr-ppath');
+                if (!p) { dlSay('A path rule needs a pattern.', true); return; }
+                var o1 = { op: 'srp_add_path', level: sel('sr-plevel') || '0', path: p };
+                var d1 = inp('sr-pdesc'); if (d1) { o1.description = d1; }
+                runOps([o1], 'add the SRP path rule ' + p);
+                return;
+            }
+            if (act === 'srpaddhash') {
+                var f = inp('sr-hfile');
+                if (!f) { dlSay('A hash rule needs the absolute path of a file on that device.', true); return; }
+                var o2 = { op: 'srp_add_hash', level: sel('sr-hlevel') || '0', file: f };
+                var d2 = inp('sr-hdesc'); if (d2) { o2.description = d2; }
+                runOps([o2], 'add an SRP hash rule for ' + f);
+                return;
+            }
+            if (act === 'srpdefault') {
+                var lv = sel('sr-deflevel');
+                if (lv === '0') {
+                    if (!window.confirm('Set the default level to DISALLOWED?\n\nThen nothing runs on this device unless an Unrestricted rule allows it. The device refuses this change when no rule covers its own agent, because that would cut the only way back.')) { return; }
+                }
+                runOps([{ op: 'srp_default', level: lv }], 'set the SRP default level to ' + lv);
+                return;
+            }
+            if (act === 'srpflag') {
+                runOps([{ op: 'srp_flag', name: sel('sr-flagname'), value: parseInt(sel('sr-flagvalue'), 10) }], 'set the SRP flag ' + sel('sr-flagname'));
+                return;
+            }
+            if (act === 'srpdel') {
+                runOps([{ op: 'srp_del', level: b.getAttribute('data-level'), kind: b.getAttribute('data-kind'), guid: b.getAttribute('data-guid') }],
+                    'remove the SRP rule for ' + (b.getAttribute('data-item') || b.getAttribute('data-guid')));
+                return;
+            }
+            if (act === 'aladdpath' || act === 'aladdpub' || act === 'aladdhash') {
+                var nm = inp('al-name');
+                if (!nm) { dlSay('A rule needs a name - it is what the device reports when the rule matches.', true); return; }
+                var o3 = {
+                    op: (act === 'aladdpath' ? 'al_add_path' : (act === 'aladdpub' ? 'al_add_publisher' : 'al_add_hash')),
+                    collection: sel('al-col') || 'exe', action: sel('al-action') || 'allow',
+                    sid: sel('al-sid') || 'S-1-1-0', name: nm
+                };
+                var ds = inp('al-desc'); if (ds) { o3.description = ds; }
+                if (act === 'aladdpath') {
+                    var ap = inp('al-path');
+                    if (!ap) { dlSay('A path rule needs a pattern, e.g. %OSDRIVE%\\Tools\\*.', true); return; }
+                    o3.path = ap;
+                    runOps([o3], 'add the AppLocker path rule ' + ap);
+                } else {
+                    var af = inp('al-file');
+                    if (!af) { dlSay('Name the absolute path of a file on that device - the publisher and the hash are read from the file itself.', true); return; }
+                    o3.file = af;
+                    runOps([o3], 'add an AppLocker ' + (act === 'aladdpub' ? 'publisher' : 'hash') + ' rule for ' + af);
+                }
+                return;
+            }
+            if (act === 'aldel') {
+                runOps([{ op: 'al_del', collection: b.getAttribute('data-collection'), ruleId: b.getAttribute('data-ruleid') }],
+                    'remove the AppLocker rule "' + (b.getAttribute('data-name') || b.getAttribute('data-ruleid')) + '"');
+                return;
+            }
+            if (act === 'almode') {
+                var md = sel('al-mode'), mc = sel('al-modecol');
+                if (md === 'enabled' || md === 'auditonly') {
+                    if (!window.confirm('Set the ' + mc + ' collection to ' + (md === 'enabled' ? 'ENFORCING' : 'AUDIT ONLY') + '?\n\nAppLocker is an allow list: once a collection enforces, every program no rule allows is blocked - including the agent. The device tests the result against its own executable and refuses the change if it would be blocked.')) { return; }
+                }
+                runOps([{ op: 'al_mode', collection: mc, mode: md }], 'set the AppLocker enforcement of ' + mc + ' to ' + md);
+                return;
+            }
+            dlSay('Unknown restriction action: ' + esc(act), true);
+        }

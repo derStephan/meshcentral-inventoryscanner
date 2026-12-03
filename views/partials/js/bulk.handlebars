@@ -61,6 +61,12 @@
                     ]
                 },
                 {
+                    key: 'restrict', label: 'Software restrictions', items: [
+                        { key: 'srlist', label: 'Read restriction policies', help: 'bk.srlist', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' },
+                        { key: 'srset', label: 'Add one restriction rule', help: 'bk.srset', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' }
+                    ]
+                },
+                {
                     key: 'policy', label: 'Group policy', items: [
                         { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
@@ -170,6 +176,25 @@
                     + '<select id="bkGpType" class="filter-select" data-help="bk.gptype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable (REG_EXPAND_SZ)</option><option value="multistring">text list (REG_MULTI_SZ)</option></select>'
                     + '<input id="bkGpValue" type="text" class="filter-input" style="min-width:150px" placeholder="value" data-help="bk.gpvalue"></div>'
                     + '<div class="hint">The path must be under <code>SOFTWARE\\Policies</code> or <code>SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies</code> - 3514 of the 3560 policy definitions of a real Windows 11 live there, and the other 46 (services, drivers, shell) are refused with the reason. The exact key and value name of any policy can be read off the device itself in its Manage dialog (Group policy &gt; Policy values &gt; search the definitions). Offline, non-Windows and busy devices are reported as skipped, never queued.</div>';
+            } else if (key === 'srset') {
+                extra = '<div class="mbar"><span class="hint">One rule for every selected device:</span>'
+                    + '<select id="bkSrKind" class="filter-select" data-help="bk.srkind">'
+                    + '<option value="srp_add_path">SRP: path rule (a pattern)</option>'
+                    + '<option value="srp_add_hash">SRP: hash rule (from a file on the device)</option>'
+                    + '<option value="srp_default">SRP: default level</option>'
+                    + '<option value="al_add_path">AppLocker: path rule</option>'
+                    + '<option value="al_add_publisher">AppLocker: publisher rule (from a signed file)</option>'
+                    + '<option value="al_add_hash">AppLocker: hash rule (from a file)</option>'
+                    + '<option value="al_mode">AppLocker: enforcement mode</option></select>'
+                    + '<select id="bkSrLevel" class="filter-select" data-help="bk.srlevel"><option value="0">Disallowed (block)</option><option value="262144">Unrestricted (allow)</option><option value="131072">Basic user</option></select>'
+                    + '<select id="bkSrCol" class="filter-select" data-help="bk.srcol"><option value="exe">Exe</option><option value="dll">Dll</option><option value="msi">Msi</option><option value="script">Script</option><option value="appx">Packaged app</option></select>'
+                    + '<select id="bkSrAction" class="filter-select" data-help="bk.sraction"><option value="allow">allow</option><option value="deny">deny</option></select>'
+                    + '<select id="bkSrSid" class="filter-select" data-help="bk.srsid"><option value="S-1-1-0">Everyone (S-1-1-0)</option><option value="S-1-5-32-545">Users (S-1-5-32-545)</option><option value="S-1-5-32-544">Administrators (S-1-5-32-544)</option><option value="S-1-5-11">Authenticated users (S-1-5-11)</option><option value="S-1-5-18">SYSTEM (S-1-5-18)</option></select>'
+                    + '<select id="bkSrMode" class="filter-select" data-help="bk.srmode"><option value="auditonly">Audit only</option><option value="enabled">Enabled (block)</option><option value="notconfigured">Not configured</option></select></div>'
+                    + '<div class="mbar"><input id="bkSrPath" type="text" class="filter-input" style="min-width:330px" placeholder="pattern (C:\\Tools\\*, %SYSTEM32%\\*) or absolute file path on the device" data-help="bk.srpath">'
+                    + '<input id="bkSrName" type="text" class="filter-input" style="min-width:170px" placeholder="rule name (AppLocker)" data-help="bk.srname">'
+                    + '<input id="bkSrDesc" type="text" class="filter-input" style="min-width:170px" placeholder="description (optional)"></div>'
+                    + '<div class="hint">Only the fields of the chosen kind are sent. A publisher or hash rule is built from the FILE on each device - AppLocker computes its own digest, which is not the same value a file hash tool reports, and an unsigned file is refused with that reason instead of producing a rule that matches nothing. Every device tests the candidate against its own agent executable first and refuses a rule that would block it.</div>';
             } else if (key === 'gpforce') {
                 extra = '<div class="hint">One <code>gpupdate /force</code> per device, started in parallel. Measured at about 75 seconds per device on a domain member - the page keeps polling while runs are in flight. It writes no value of its own, but it applies the policy the domain and the local machine define.</div>';
             } else if (key === 'syslogs') {
@@ -213,7 +238,9 @@
                 case 'tsklist': return 'Runs the READ-ONLY listing of scheduled tasks (Windows) or cron jobs and systemd timers (Linux). Creating or changing a task is per device in the Manage dialog.';
                 case 'stalist': return 'Runs the READ-ONLY listing of what starts automatically: the Windows Run keys, the Startup folders and their enabled/disabled state, or the XDG autostart entries on Linux. Enabling or disabling one entry is per device in the Manage dialog.';
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
-                case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
+                case 'srlist': return 'Runs the READ-ONLY listing on every selected online Windows device and stores one answer per device: the software restriction policy with every rule (level, pattern or hash, description, when it was changed), the AppLocker policy with its rules and enforcement modes, the state of the AppID service that enforces AppLocker, and the recent enforcement events. About two seconds per device. Nothing is changed.';
+            case 'srset': return 'Writes ONE restriction rule to every selected online Windows device, one run per device. Choose the kind of rule, fill the fields it needs, and the run asks for an explicit acknowledgement naming the number of devices. EVERY device still checks the candidate against its own agent executable before applying anything, and refuses a rule that would block it - a bulk run is not a way around that guard. Offline, non-Windows and busy devices are reported as skipped, never queued. AppLocker is an allow list: as soon as a collection enforces, every program no rule allows is blocked, so an Allow rule for the agent or for Windows usually has to exist first.';
+            case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
             case 'gpset': return 'Writes ONE policy value to every selected online Windows device, one run per device - the same shape as setting one administrator password on many devices. Only a VALUE under the two group-policy roots is ever written, never a key and never anything outside those roots; the device re-checks the root itself. The result per device names the value that was there before, so the change can be undone. A domain policy overwrites a local value at the next refresh, so on a domain member the change may not stick.';
             case 'gpforce': return 'Runs gpupdate /force on every selected online Windows device, one run per device, so each device re-reads the policy it already has. Measured at about 75 seconds per device on a domain member; the runs happen in parallel, one per agent. It writes no value of its own, but it DOES apply whatever the domain and the local machine define - including a local value you set here. Offline, non-Windows and busy devices are reported as skipped, never queued.';
             case 'shlist': return 'Runs the READ-ONLY listing of the shares this device offers: the folder behind each share, who the share permissions let in (identities are keyed by SID, so a localized Windows reads them correctly), the permissions of the folder itself, whether the folder is still there and who has files open. On Linux it lists the Samba sections and the NFS exports. Nothing is changed, and the devices you tick are the devices it reads.';
@@ -284,6 +311,39 @@
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
+            if (key === 'srset') {
+                var sk = ($('bkSrKind') || {}).value || 'srp_add_path';
+                var sp = (($('bkSrPath') || {}).value || '').trim();
+                var sn = (($('bkSrName') || {}).value || '').trim();
+                var sd = (($('bkSrDesc') || {}).value || '').trim();
+                var op = { op: sk };
+                if (sk === 'srp_add_path') { op.level = ($('bkSrLevel') || {}).value || '0'; op.path = sp; }
+                else if (sk === 'srp_add_hash') { op.level = ($('bkSrLevel') || {}).value || '0'; op.file = sp; }
+                else if (sk === 'srp_default') { op.level = ($('bkSrLevel') || {}).value || '262144'; }
+                else if (sk === 'al_mode') { op.collection = ($('bkSrCol') || {}).value || 'exe'; op.mode = ($('bkSrMode') || {}).value || 'auditonly'; }
+                else {
+                    op.collection = ($('bkSrCol') || {}).value || 'exe';
+                    op.action = ($('bkSrAction') || {}).value || 'allow';
+                    op.sid = ($('bkSrSid') || {}).value || 'S-1-1-0';
+                    op.name = sn;
+                    if (sk === 'al_add_path') { op.path = sp; } else { op.file = sp; }
+                }
+                if (sd) { op.description = sd; }
+                var miss = '';
+                if ((sk === 'srp_add_path' || sk === 'al_add_path') && !sp) { miss = 'a path rule needs a pattern'; }
+                if ((sk === 'srp_add_hash' || sk === 'al_add_hash' || sk === 'al_add_publisher') && !sp) { miss = 'a hash or publisher rule needs the absolute path of a file on the device'; }
+                if ((sk === 'al_add_path' || sk === 'al_add_hash' || sk === 'al_add_publisher') && !sn) { miss = 'an AppLocker rule needs a name - it is what the device reports when the rule matches'; }
+                if (miss) { showMsg('bkMsg', miss, false); return; }
+                var txt = sk + (op.path ? (' ' + op.path) : '') + (op.file ? (' ' + op.file) : '') + (op.level ? (' level ' + op.level) : '') + (op.mode ? (' mode ' + op.mode) : '');
+                if (!window.confirm('Write this restriction rule to ' + ids.length + ' selected online device(s)?' + String.fromCharCode(10) + String.fromCharCode(10) + txt + String.fromCharCode(10) + String.fromCharCode(10) + 'One run per device. Each device checks the rule against its own agent executable first and refuses it when it would be locked out. A restriction decides which programs may run at all.')) { return; }
+                post('sr_bulk_apply', { nodeIds: csv, riskAck: 'true', op: JSON.stringify(op) }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var skp = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    showMsg('bkMsg', 'Restriction rule started on ' + d.started + ' device(s).' + (skp ? ' Skipped: ' + skp : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
             if (key === 'gpset') {
                 var gh = ($('bkGpHive') || {}).value || 'hklm';
                 var gpa = (($('bkGpPath') || {}).value || '').trim();
@@ -320,7 +380,7 @@
                 return;
             }
             if (key === 'syslogs' && !window.confirm('Read the error/warning events of ' + ids.length + ' selected device(s)? This is read-only on every device.')) { return; }
-            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', gplist: 'gp_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
+            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', gplist: 'gp_list', srlist: 'sr_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
             if (!route) { showMsg('bkMsg', 'This option has no batch run.', false); return; }
             Promise.all(ids.map(function (id) { return post(route, { nodeId: id }); })).then(function (rs) {
                 var errs = rs.filter(function (r) { return r && r.error; });

@@ -23,8 +23,8 @@ Sub-folders INSIDE the repository (views/, tools/, lib/) are unpacked as-is and 
   views/partials/panels/*.handlebars  one file per panel (assessment, asset, bulk, cpe, deploy, devicelist,
                                license, nvd, settings, swlist, syslog, updates) - included as {{> panels/<name> }}
   views/partials/js/*.handlebars      one file per JS area (asset, bulk, core, cpe, deploy, devicelist, devpicker,
-                               filters, findings, help, init, license, locations, nav, netsettings, os, prelude,
-                               reset, scan, services, settings, startup, state, swlist, syslog, tasksched,
+                               filters, findings, grouppolicy, help, init, license, locations, nav, netsettings, os, prelude,
+                               reset, scan, services, settings, shares, softrestrict, startup, state, swlist, syslog, tasksched,
                                winget) - included
                                INSIDE the shell's IIFE, so the closure and all
                                its helpers stay exactly as they were; each fragment holds complete declarations
@@ -163,6 +163,7 @@ Consequences an agent must respect:
 | `lib/services.js` | services of a device (issue #16, v6.2.0): READ-ONLY listing (`svc_list`/`svc_get`) of every service - Windows `Win32_Service` (name, display name, state, start mode incl. the delayed-automatic flag, account, binary path, description, pid, exit code, dependent count) and Linux the systemd service units (`systemctl list-units` joined with `list-unit-files`: runtime state, enablement, description, and whether the unit file is the administrator's own). Mutations (`svc_apply`) as a DATA-ONLY op list validated by `svcSanitizeOp`/`svcSanitizeOps`: start, stop, restart, enable, disable, change, create - **no delete**, because a service registration this plugin removed could not be restored (account, dependencies and recovery actions are not all recoverable from a listing). Windows writes through `Set-Service`/`Start-Service`/`Stop-Service`/`Restart-Service`/`New-Service` and `sc.exe` for the delayed-automatic flag and the binary path (measured: `sc.exe` REJECTS option and value in one argv, so every argument is its own argv element - which also makes injection impossible); Linux writes a unit file ONLY into `/etc/systemd/system` (a package unit is refused, a distribution update would undo the edit) plus `systemctl daemon-reload`. **THREE refusals, each checked server-side AND again on the device:** the service that runs the agent (stopping it would cut the only way back - detected by walking the script's own process ancestry and comparing process ids and normalized binary paths), a service whose configuration Windows will not show (`StartMode = Unknown`, measured on four services), and a `create` for a name that already exists. Kernel drivers (`Win32_SystemDriver`, the Boot/System start types) are deliberately NOT listed. No credential is ever handled: a new service runs as LocalSystem, and changing the logon account is not offered because it needs a password. Stop/restart/disable/change/create need the typed device name (re-checked server-side); start and enable need a plain confirmation. Sessions `invscanner-svc-`, marker `@@INVSVC@@`, `svcPending` in every pump and dispatch, state `services.json`, log `services.log` (operation, service name, actor, confirmation - never a binary path or a description), client transcript `invscanner-services.log`. No switch, no interval, no sweep. |
 | `lib/shares.js` | shared folders of a device (issue #17, v6.3.0): READ-ONLY listing (`sh_list`/`sh_get`) of what a device shares - Windows `Get-SmbShare` (with `Win32_Share` as the fallback) and its `SecurityDescriptor` parsed by `RawSecurityDescriptor`, the folder's own NTFS ACL via `Get-Acl`, whether the folder still exists, `Get-SmbOpenFile` for who has files open, and the persisted network drives of every LOADED hive (`Registry::HKEY_USERS\<sid>\Network`, a hive is never mounted); Linux the Samba sections from `testparm -s` (the RUNNING configuration, so a registry backend is read correctly too) and the NFS exports from `exportfs -v` with `/var/lib/nfs/etab` as the fallback, each marked with the file that defines it. Mutations (`sh_apply`) as a DATA-ONLY op list validated by `shSanitizeOp`/`shSanitizeOps`: create, change, delete, grant, revoke, block, unblock - **share permissions only**: no script this engine builds contains `Set-Acl`, `icacls`, `setfacl` or a recursive `chmod`/`chown` (asserted), so the folder's own permissions stay read-only. **Identity is ALWAYS the SID** the listing reported; nothing in the module ever turns a name into a SID (measured: 42 s and then a failure on a German domain member, while SID→name answers in 0-8 ms), and the name lookup is bounded by a well-known SID table (every entry measured), a 10 s budget (`SH_NAME_BUDGET_MS`) and two never-asked SID families (`shSidNeverTranslate`: app containers with a SID history - measured at 42 s - and integrity labels). Windows writes through the seven `*-SmbShare*` cmdlets with hashtable splatting and mandatory `-Force`; Linux writes ONLY `/etc/exports.d/invscanner-<name>.exports` (root:root 0644, name re-validated on the device) plus `exportfs -r`, never `/etc/exports`. **Refusals, each checked server-side AND again on the device:** the built-in administrative shares (`C$`, `ADMIN$`, `IPC$`), a clustered share, a Samba share (its `smb.conf` is never rewritten), an NFS export another file defines, a `create` for an existing name, a missing folder, and an identity with no entry in that share. Delete IS offered (a share is name+path+description+permissions, all captured by one read, so the result names what to create again; folder and data are never touched). Create/change/delete/grant need the typed device name (re-checked server-side); revoke/block/unblock need a plain confirmation. Whether the agent may write at all is MEASURED (`IsInRole(Administrator)`, 110 ms; `id -u` on Linux) and reported as `admin`/`runAs`, and the gate sits AT the write (`$invMustWrite` / `inv_must_write`) so a run without rights still gets every structural refusal. Sessions `invscanner-sh-`, marker `@@INVSHR@@`, `shPending` in every pump and dispatch, state `shared-folders.json`, log `shared-folders.log` (operation, share name, actor, confirmation - never a folder path, an account name or a SID), client transcript `invscanner-shares.log`, watchdog `SH_TIMEOUT_MS` for a listing and `shApplyTimeoutMs(ops)` for a run. No switch, no interval, no sweep. |
 | `lib/grouppolicy.js` | group policies of a WINDOWS device (issue #20, v6.4.0): READ-ONLY listing (`gp_list`/`gp_get`) of every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it (`C:\Windows\PolicyDefinitions`: 224 ADMX files, 3560 definitions, 351 ms to index - measured), plus the local `Registry.pol`/`gpt.ini`, the domain membership and the last policy processing from the event log (reported as unreadable when it is, never as "never applied"). Two SLOW runs of their own: `gp_gpo` (`gpresult /x /scope:computer` into the ACL-protected folder, parsed by local element names and deleted again - 45-84 s measured) and `gp_update` (`gpupdate /force`, 75 s measured, its localized text reported verbatim and never parsed, the pending reboot read from the two standard registry keys). `gp_admx` searches the device's own definitions (name, display name resolved from the ADML of a language folder that EXISTS there, key, value names, and for booleans/enums the values that mean enabled or disabled) - that is where the form's suggestions come from, so nothing is curated on the server. Mutations (`gp_apply`) are a DATA-ONLY op list validated by `gpSanitizeOp`/`gpSanitizeOps`: **set and remove only** - a value is written or deleted, a key is created when needed and never removed. The writable roots are `SOFTWARE\Policies` and `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies` (3514 of the 3560 definitions; the other 46 - services, drivers, EventLog, shell - are refused with the reason) and are re-checked ON the device. Every result names the previous kind and value so a change can be undone, and repeats that a domain policy overwrites a local value. `gpupdate /force` is the one action that needs no typed name (it writes no value of its own). **Both writes exist per device AND in bulk**: `gp_bulk_apply` pushes ONE definition to every selected online Windows device (explicit `riskAck`, the `lu_setpw` pattern) and `gp_bulk_update` runs gpupdate on each; offline, non-Windows and busy devices are reported as skipped, never queued. Sessions `invscanner-gp-`, marker `@@INVGP@@`, `gpPending` in every pump and dispatch, state `group-policies.json`, log `group-policies.log` (run kind, value NAME, actor - never a value, a path or a search text), client transcript `invscanner-grouppolicy.log`, watchdogs `GP_TIMEOUT_MS` (3 min) and `GP_SLOW_TIMEOUT_MS` (10 min) by run kind. Linux is refused with the reason - there is no group policy outside Windows. No switch, no interval, no sweep. |
+| `lib/softrestrict.js` | software restriction policies and AppLocker of a WINDOWS device (issue #21, v6.5.0): READ-ONLY listing (`sr_list`/`sr_get`) of the SRP root (`DefaultLevel`, `PolicyScope`, `TransparentEnabled`, `authenticodeEnabled`, `ExecutableTypes`) and every rule under `<level>\Paths` and `<level>\Hashes` (ItemData, Description, SaferFlags, the FILETIME `LastModified`, and for a hash rule FriendlyName/ItemSize/HashAlg plus its `SHA256` SUBKEY), the AppLocker policy read TWICE - `-Effective` (works without rights, 113 ms) and `-Local` (throws `E_ACCESSDENIED` for a standard account) - with its rules, per-collection enforcement modes, the AppID service under both its names (`AppID`/`AppIDSvc`) and the enforcement event logs verbatim. `sr_test` asks the device whether given programs would run: the AppLocker verdict from `Test-AppLockerPolicy` (authoritative - the same code path Windows uses) and the SRP verdict COMPUTED from its rules (an indication, and labelled as one). Mutations (`sr_apply`) are a DATA-ONLY op list validated by `srSanitizeOp`/`srSanitizeOps` with TEN operations: `srp_default`, `srp_add_path`, `srp_add_hash`, `srp_del`, `srp_flag`, `al_add_path`, `al_add_publisher`, `al_add_hash`, `al_del`, `al_mode`. **THE AGENT MUST NOT BE LOCKED OUT** - the engine's taboo: AppLocker exactly (the candidate policy is tested against the agent's own executable and any `Denied*` verdict refuses, naming the matching rule), SRP computed on the device (a Disallowed path rule covering the agent, a Disallowed hash of it, a Disallowed default level with no Unrestricted cover, and removing the rule that was its only cover), and **ALL mutations refused when the agent path is unknown**. A publisher or hash rule is derived from the FILE via `Get-AppLockerFileInformation` (AppLocker's own digest differs from `Get-FileHash` for the same file - measured; and `PublisherName` must hold only the certificate subject, the whole string matches nothing), identities are always SIDs (`-User 'Everyone'` fails on a localized Windows), and the candidate XML lives only in the ACL-protected folder, deleted in a `finally`. `sr_bulk_apply` pushes ONE definition to every selected online Windows device (explicit `riskAck`), every device still running its own guard; deleting is per device only. Sessions `invscanner-sr-`, marker `@@INVSRP@@`, `srPending` in every pump and dispatch, state `software-restrictions.json`, log `software-restrictions.log` (run kind, op names, actor, counts - never a pattern, a path or a SID), client transcript `invscanner-softrestrict.log`, watchdogs `SR_TIMEOUT_MS` (3 min list) and `SR_SLOW_TIMEOUT_MS` (5 min test/apply - the first `Test-AppLockerPolicy` of a session costs ~43 s). Linux refused with the reason. No switch, no interval, no sweep. |
 | `lib/fleetindex.js` | READ-ONLY fleet index for the two unified views (v4.9.5, issue #8): `buildFleetIndex` walks `obj.collectNodeInventory` **via `obj.pacedEach`** (v5.4.2 - a bare loop hogged the event loop and unrelated requests died at the proxy with 502) and **coalesces parallel builds** (`_fleetIndexWaiters`, v5.4.2) so two views opening at once walk the fleet once; joins `wgResults` (updatable) + `licenseMapForNode`; `swFleetHandler` (POST `sw_fleet`, 60 s in-memory cache, `?refresh=1`). Since v5.4.0 it also owns the two on-demand detail routes `devDetailsHandler` (`dev_details`) and `swDetailsHandler` (`sw_details`, own 60 s cache per name) - both read-only, both built on `collectNodeInventory`, both reporting license COUNTS/presence and never a value. Per-software CVE attribution uses the software findings only (OS-level findings belong to the device, not to a program); the device badge counts `uniqueFindingIds` = the same distinct ids the CSV/report show. No agent command, no outbound request. |
 | `lib/assetmgmt.js` | OPTIONAL outbound asset-management connector (v5.0.0, issue #5): `assetConfig`, `asBuildRequests` (generic JSON body template with `{{placeholders}}` + Jira and Snipe-IT presets, create-or-update via a stored external id), `asExternalId`, `assetHttp` (https-only, injectable), `asCollectDeviceRecord` (since v5.1.0 a thin shaping of `obj.collectNodeInventory` - the push therefore carries the SAME findings/hardware/software as the CSV: `vulnerabilities` = every finding with an id, `coverage` = the blind-spot rows), `asSendDevice`/`asPushHandler`/`asTestHandler`, `asStatusHandler`, `asGetConfigHandler`/`asSaveConfigHandler` (own `assetManagement` settings section, secrets masked + blank-keeps + `__AS_CLEAR__`), `asLog` (status only, never a payload/secret), `scheduleAssetSync` (off unless enabled AND interval > 0), `asset-sync.json` + `asset-sync.log` |
 | `lib/swstore.js` | deploy foundation: installer library index/folders, resumable upload parts, task store load/save/prune, staging into `<filespath>/tmp`, `swDownloadCookie` (agentdownload), name/args/extension sanitizers, `swEnsureStaged` |
@@ -301,6 +302,22 @@ sub-domain admins of a multi-tenant server are refused since v3.0.1):
     acknowledgement), because the issue asks for enforcement in bulk for machines without a domain controller.
     Windows only. The two slow runs (gpresult 45-84 s, gpupdate 75 s) are hand-started buttons with their own
     watchdog, never part of a listing, a column or a sweep. No schedule, no sweep, nothing runs automatically.
+ 20. **Software restrictions per device and in bulk** (two branches of the Manage dialog, two options under Bulk
+    operations; v6.5.0, issue #21): list what a Windows device may execute at all - the legacy Software Restriction
+    Policies with every rule (level, pattern or hash, description, when it changed) and AppLocker with its rules,
+    the enforcement mode of each collection, the AppID service that enforces them and what the enforcement logged -
+    ask the device **whether given programs would run**, and create, change or delete a rule, per device AND in bulk
+    (ONE definition to many devices, explicit acknowledgement). This is the engine that can make a machine
+    unreachable for good, so its taboo is the agent itself: every candidate is checked against the agent's own
+    executable before it is written - AppLocker exactly (`Test-AppLockerPolicy`, which names the matching rule),
+    SRP computed on the device - and **all mutations are refused when that executable cannot be determined**.
+    Publisher and hash rules are derived from the file (`Get-AppLockerFileInformation`), never typed, because
+    AppLocker's own digest is not what a file-hash tool reports and a whole publisher string matches nothing;
+    identities are always SIDs. The effective and the local AppLocker policy are separate facts, so an unreadable
+    local policy never looks like an empty one, and a stopped AppID service is named as "rules are not enforced".
+    Windows only. The test run is slow by nature (the first `Test-AppLockerPolicy` of a session costs ~43 s) and is
+    a button with its own watchdog, never part of a listing, a column or a sweep. No schedule, no sweep, nothing
+    runs automatically.
 
 ## Verified API facts (do not guess)
 
@@ -437,7 +454,7 @@ POST body `action=`:
     failed packages additionally get one `FAILED` line per package in `winget-update.log`, and upgraded
      packages that match (exactly or as substring) an ignore entry raise a `WARNING` line there |
 | `wg_programs` | â€” | the PACKAGES view (v3.0.0): aggregates `wgResults` per package id -> `{packages:[{id,name,ready,ok,failed,skipped,devices:[{node,label,state,from,to,time,dry}]}],note}` (â‰¤400 packages, â‰¤200 devices each, sorted by ready+failed). `label` = admin given name first, then host name, then id; results of deleted devices are dropped; `not-installed` counts into `skipped` |
-| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup\|services\|shares\|policies | whitelisted log tail (last 300 lines) |
+| `get_log` | `type` = nvd\|winget\|os\|deploy\|reset\|wu\|reboot\|license\|asset\|users\|syslog\|net\|tasks\|startup\|services\|shares\|policies\|restrictions | whitelisted log tail (last 300 lines) |
 | `sw_files` | â€” | installer library `{files:[{id,name,ext,size,sha256,time,by}], parts:[{uploadId,bytes}], limits:{chunkBytes,maxBytes,exts}, note}` |
 | `sw_upload` | `uploadId` (hex 8..40), `name`, `index`, `data` (base64url â‰¤ `chunkBytes` raw), `last` | chunked upload into `software/parts/<id>.part`; `{ok,next}`, order-error `{error,next,have}` or `{done,file}` (hash computed, committed as immutable `<newid>.<ext>`) |
 | `sw_delete_file` | `fileId` | removes an unused library entry + its file; refused (error) while a NOT-done task references it |
@@ -503,6 +520,12 @@ POST body `action=`:
 | `gp_update` | `nodeId` | (v6.4.0) forces ONE device to re-read its policy (`gpupdate /force`, 75 s measured). Needs no typed name because it writes no value of its own. Answers `{started,slow:true}`; the stored result carries the exit code, the duration, the device text verbatim and `rebootPending` from the two standard registry keys |
 | `gp_bulk_apply` | `nodeIds` (csv, 1-200), `riskAck` (`true`), `hive`, `path`, `name`, `type`, `value` | (v6.4.0) writes ONE policy definition to every selected online Windows device, one run each (the `lu_setpw` pattern). Refused without `riskAck` and with an unusable definition - for the WHOLE fleet, not per device. Answers immediately `{started,devices,skipped:[{node,reason}],background:true}`; offline, non-Windows and busy devices are skipped with a reason, never queued |
 | `gp_bulk_update` | `nodeIds` (csv, 1-200) | (v6.4.0) runs `gpupdate /force` on every selected online Windows device, one run each, in parallel. Answers immediately `{started,devices,skipped,background:true,slow:true}` |
+| `sr_status` | — | (v6.5.0, issue #21) every WINDOWS device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,srpExists,srpCount,srpDisallowed,srpUnrestricted,srpDefault,alRules,alDeny,alMode,alLocalError,appidState,agentKnown,admin,runAs,testTime,ops,error}|null,pending}], running}` - `srpDisallowed`/`alDeny` count the rules that BLOCK programs, `alMode` lists the enforcing collections, `agentKnown:false` means no change can be checked and every mutation will be refused |
+| `sr_list` | `nodeId` | (v6.5.0) dispatches the READ-ONLY listing on one Windows device (`invscanner-sr-` session, type 1); refused offline, on Linux and while any engine holds the device. Stored in `software-restrictions.json` with its own `listTime`. Measured: 2.0 s for twelve SRP rules plus the AppLocker policy, the service and the events |
+| `sr_get` | `nodeId` | (v6.5.0) the STORED state of one device (`{data:{...,srpRoot,srpRules,alRules,alCollections,alLocalError,appid,events,tests,results,...}, pending}`); no device traffic - this is what both Manage-dialog branches render |
+| `sr_test` | `nodeId`, `files` (array or comma/newline text, 1-12 absolute paths, no wildcards) | (v6.5.0) asks the device whether those programs would be allowed to run: `{tests:[{file,exists,alDecision,alRule,alError,srpDecision,srpRule,srpLevel,sha1,sha256}]}`. READ-ONLY, needs no typed name, answers `{started,files,slow:true}` - the first `Test-AppLockerPolicy` of a session costs ~43 s |
+| `sr_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name) | (v6.5.0) runs a validated DATA-ONLY op list on ONE device: the ten operations (≤ 20 per run, one unusable op refuses the whole list). `confirm` is re-checked against the device name; the device determines its own agent executable and REFUSES every mutation when it cannot, tests every AppLocker candidate against it before applying, and computes the SRP lock-out cases itself. Only a rule subkey is ever created or removed |
+| `sr_bulk_apply` | `nodeIds` (csv, 1-200), `riskAck` (`true`), `op` (JSON object) | (v6.5.0) writes ONE rule definition to every selected online Windows device, one run each (the `gp_bulk_apply` pattern). Refused without `riskAck` and with an unusable definition - for the WHOLE fleet, not per device. Every device still runs its own lock-out guard. Answers immediately `{started,devices,skipped:[{node,reason}],background:true}`; deleting a rule is deliberately not bulk-capable |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -607,23 +630,23 @@ for counting (`effectiveSeverity`); `WINDOWS-UPDATES` occurrences count like nor
 1. **Devices > Device list is INFORMATION.** One row per device with the stored facts (findings, licenses,
    accounts, events, network, tasks, startup entries, services, update state, OS state) and exactly ONE button:
    *Manage*. No checkboxes, no per-row action buttons, no bulk bar, no logs at the bottom of the page. The columns
-   are sortable, the filter is client-side, and eight column headers carry a fleet total (`dlUsersTotal`,
-   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`, `dlSvcTotal`, `dlShTotal`, `dlGpTotal`) summed over
+   are sortable, the filter is client-side, and nine column headers carry a fleet total (`dlUsersTotal`,
+   `dlEventsTotal`, `dlNetTotal`, `dlTskTotal`, `dlStaTotal`, `dlSvcTotal`, `dlShTotal`, `dlGpTotal`, `dlSrTotal`) summed over
    ALL devices - never over the filtered view.
 2. **The Manage dialog is the per-device workplace.** `dlOpenManage(id)` opens `#invModal` and renders a TREE
-   (`dlTree()`: 10 groups, 25 branches) on the left and ONE branch pane on the right - "one branch open at a
-   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The nine stored
+   (`dlTree()`: 11 groups, 27 branches) on the left and ONE branch pane on the right - "one branch open at a
+   time" is the requirement, both for groups (`dlApp.group`) and for the pane (`dlApp.branch`). The ten stored
    answers behind it (`dev_details`, `lu_get`, `sy_get`, `net_get`, `tsk_get`, `sta_get`, `svc_get`, `sh_get`,
-   `gp_get`) are fetched in ONE `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status
+   `gp_get`, `sr_get`) are fetched in ONE `Promise.all` and cached in `dlApp.details[id]`, so switching branches is instant and a status
    poll cannot refetch.
    A branch that does not apply to the device is STILL LISTED (marked `n/a`) and its pane explains why -
    hiding it would read like a bug. Branch renderers live with their engine: `netIfPane`/`netRoutesPane`/
    `netWlanPane` (js/netsettings), `tskWinPane`/`tskCronPane`/`tskTimersPane` (js/tasksched), `staPane`
    (js/startup), `svcWinPane`/`svcSysdPane` (js/services), `shWinPane`/`shNixPane` (js/shares),
-   `gpLocalPane`/`gpGpoPane` (js/grouppolicy), the rest in
+   `gpLocalPane`/`gpGpoPane` (js/grouppolicy), `srSrpPane`/`srAlPane` (js/softrestrict), the rest in
    js/devicelist (`dlBrOverview`, `dlBrFindings`, `dlBrSoftware`, `dlBrWinget`, `dlBrOs`, `dlBrWu`,
    `dlBrRestart`, `dlBrReset`, `dlBrUsers`, `dlBrLicense`, `dlBrEvents`, `dlBrDevLogs`).
-   The *Logs of this device* branch tails ALL sixteen plugin logs (`DL_DEVLOGS`) and filters them to the lines
+   The *Logs of this device* branch tails ALL seventeen plugin logs (`DL_DEVLOGS`) and filters them to the lines
    of this device client-side - every log line starts with the node id.
 3. **Devices > Bulk operations is the fleet workplace.** `bkTree()` lists every option that can run on several
    devices, in the SAME group order as the dialog tree, one option open at a time. Each pane shows the
@@ -651,7 +674,7 @@ in the shell (`#globalMsgs`) so an action started in one register can report int
 restructure needed them): check.js fails when the composed panel script CALLS a function that is not defined
 anywhere in it (a rename across partials leaves a caller behind, and nothing else notices), and test-views
 fails when an element the script binds a listener to does not exist in the rendered page (one missing id and
-the whole panel dies at load). test-views additionally names all 77 per-device actions and all 17 bulk
+the whole panel dies at load). test-views additionally names all 89 per-device actions and all 19 bulk
 operations and demands every one of them is still reachable.
 
 - **View composition (v5.3.0, counts and shell content updated in v6.0.0):** the panel is no longer one
@@ -659,7 +682,7 @@ operations and demands every one of them is still reachable.
   `.mtwrap`/`.mtree`/`.mpane` and the dialog `.modal*` rules), the two-layer nav, the container, the global
   message strip `#globalMsgs` (`#dlMsg`, `#osMsg`), the Manage dialog shell `#invModal`, the toast `#invFloat`,
   the hover help box `#helpBox`, and the `(function () { â€¦ })();` brackets. It includes 12 panel partials
-  and 25 JS partials. The JS fragments are included **inside** the IIFE, so there is still exactly ONE closure
+  and 26 JS partials. The JS fragments are included **inside** the IIFE, so there is still exactly ONE closure
   and every helper (`$`, `esc`, `post`, `showMsg`, `selectSub`, â€¦) resolves exactly as before - no
   namespace object, no global leak, no reordering.
   Rules for editing: a JS fragment must contain **complete declarations only** (never an unbalanced brace - the
@@ -891,6 +914,8 @@ operations and demands every one of them is still reachable.
 <plugins/inventoryscanner>/shared-folders.log    share audit log, rotated at ~5 MB (never a folder path or a SID)
 <plugins/inventoryscanner>/group-policies.json     last policy state per device (v6.4.0)
 <plugins/inventoryscanner>/group-policies.log      policy audit log, rotated at ~5 MB (never a value or a path)
+<plugins/inventoryscanner>/software-restrictions.json  last restriction state per device (v6.5.0)
+<plugins/inventoryscanner>/software-restrictions.log   restriction audit log, rotated at ~5 MB (never a pattern, a path or a SID)
 <datapath>/../meshcentral-files/tmp/invsw-*.ext   staging for the agent wget (MeshCentral's own temp area;
                                   swept after task close and >24 h; NOT under the plugin folder, because
                                   agentdownload.ashx serves exclusively from <filespath>/tmp)
@@ -1013,6 +1038,15 @@ policy value on many devices is the `lu_setpw` pattern - ONE definition, an expl
 device count, one run per device, and offline/unsupported/busy devices reported as skipped rather than queued. A
 bulk run never carries a LIST of definitions, so one wrong line cannot reach a whole fleet at once. Its `select`s
 choose a hive and a registry kind of the value being set - properties of that value, not a device selection.
+The software-restriction engine (v6.5.0, issue #21) is the same shape with TWO Windows-only branches (restriction
+policies, AppLocker) and TWO bulk options, and it is the second engine whose MUTATION can be batched: a *Restrictions*
+column whose red number counts the rules that BLOCK programs and which names a Disallowed default level as "locked
+down", one "would these programs run?" box shared by both branches (one run answers for both mechanisms), and a
+create-or-change form per mechanism. Its `select`s choose an SRP level, a rule kind, an AppLocker collection, an
+action, a SID and an enforcement mode - properties of the rule being written, not a device selection. It is the only
+engine whose column reports a fact that gates EVERY mutation (`agent unknown`): without the path of the agent
+executable no rule can be checked for whether it would lock the plugin out, so the device refuses all of them.
+Deleting a rule is per device only, because a rule identifier means nothing on another machine.
 The shared-folders engine (v6.3.0, issue #17) follows the same shape with TWO branches (Windows file shares,
 Samba & NFS): a *Shares* column whose red number counts the shares that are open to Everyone/Anonymous/Guests and
 those whose folder is gone, one create-or-change form per branch with a permission list you fill before creating,
@@ -1637,7 +1671,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 1195 behavioral assertions at v6.4.0 (114 steps; 1195 PASS + 10 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 1266 behavioral assertions at v6.5.0 (115 steps; 1266 PASS + 10 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
@@ -1685,7 +1719,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   family: `show_cpe` is a **GET** action (posting it answers an error, not a list - call `obj.showCustomCpe` directly),
   and the license rules travel in a **plain base64** blob INSIDE the script while `wgTransport` gzips the whole script,
   so reading the rule values back needs two decode steps, not one.
-- `tools/test-panel.js`: 147 assertions at v6.4.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 25 branches for a Windows AND a Linux device from mock answers shaped like the real ones (the share mocks are the measured answer of the audit machine, German names included), asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all sixteen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), that the service branch marks the agent's own service and an unreadable configuration instead of offering buttons for them, that a service which is automatic but not running is flagged, that the benign 1077 exit code is not shown as noise, that the share branch gives buttons ONLY to the one editable share while the built-in ones carry their reason, that Everyone with full control is the red number, that every permission row shows its SID, that an agent without administrator rights is named in the branch header, that a Samba section is read-only while an export of ours is not, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
+- `tools/test-panel.js`: 178 assertions at v6.5.0 - the panel script RUNS (in `vm`, with a DOM stub that only knows the ids the markup really has), which is the check neither a syntax check nor a render test can do: a load-time TypeError from one removed element would leave the admin with a dead page, and a branch renderer that reads a field the engine never sends only fails when that branch is opened. It renders all 27 branches for a Windows AND a Linux device from mock answers shaped like the real ones (the share and restriction mocks are the measured answers of the audit machine, German names included; the AppLocker RULE rows are constructed and the file says so, because that machine has no AppLocker rule and its local policy is unreadable without rights), asserts that a branch which does not apply still renders and carries its reason, that only ONE branch pane is in the DOM at a time, that the PC reset branch shows the stored probe and both reset buttons, that the log branch offers all seventeen logs, that an operating-system task is marked protected instead of getting buttons, that the startup branch offers exactly the reversible pair (a RunOnce entry gets none, a package-managed autostart file is read-only, the measured state byte 4 is shown as enabled WITH its raw value, and an operation carries the `appr`/`wow` the listing reported), that the service branch marks the agent's own service and an unreadable configuration instead of offering buttons for them, that a service which is automatic but not running is flagged, that the benign 1077 exit code is not shown as noise, that the share branch gives buttons ONLY to the one editable share while the built-in ones carry their reason, that Everyone with full control is the red number, that every permission row shows its SID, that an agent without administrator rights is named in the branch header, that a Samba section is read-only while an export of ours is not, that the restriction branches render all four rule shapes of a real machine (a UNC path with an administrative share, a bare file name, a hash with its SHA256 subkey and a German description), name a stopped AppID service as "not enforced", keep an unreadable LOCAL policy apart from the effective one, state the allow-list behaviour where the enforcement button is, show every identity by its well-known name with the SID in the tooltip, and name an agent whose executable is unknown because then every change is refused, and that the shared picker omits unusable devices in bulk mode while showing them disabled in deploy mode and expands a ticked location into node ids.
 - `tools/test-views.js`: compiles all three views and renders them with mock data **and empty data**;
  without
   handlebars it SKIPs locally but FAILS when the `CI` environment variable is set (v4.3.0). Since v5.3.0 it
@@ -3313,3 +3347,107 @@ v6.4.0 (this release): issue #20 - manage the group policies of a Windows device
   route contracts, the log whitelist, the file list, feature 19, the panel-structure counts, the
   device-selection note and this history). No settings key was added: the engine has nothing to configure.
 - Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.3.1 -> 6.4.0.
+v6.5.0 (this release): issue #21 - manage the software restriction policies and AppLocker settings of a Windows
+device, per device AND in bulk.
+- **New module `lib/softrestrict.js`, no new page.** Windows only - neither mechanism exists elsewhere, and both
+  branches are listed for a Linux device with that reason. Reading is one read-only script per device (2.0 s
+  measured on a machine with a REAL configured SRP): the SRP root with its default level, policy scope,
+  enforcement and Authenticode flags and the executable types it covers, every rule under `<level>\Paths` and
+  `<level>\Hashes` (pattern or hash, description, SaferFlags, the FILETIME `LastModified`, and for a hash rule the
+  file name and size Windows stored plus its `SHA256` subkey), the AppLocker policy read TWICE (`-Effective` works
+  without rights in 113 ms, `-Local` throws `E_ACCESSDENIED` for a standard account) with its rules and the
+  enforcement mode of each of the five collections, the AppID service under both names it is reachable by, and the
+  enforcement event logs verbatim. `sr_test` asks the device whether given programs would run - the AppLocker
+  verdict from `Test-AppLockerPolicy` (authoritative, it names the matching rule) and the SRP verdict COMPUTED from
+  its rules (an indication, and labelled as one in the pane). Changing is a DATA-ONLY op list with TEN operations
+  (`srp_default`, `srp_add_path`, `srp_add_hash`, `srp_del`, `srp_flag`, `al_add_path`, `al_add_publisher`,
+  `al_add_hash`, `al_del`, `al_mode`). Routes `sr_status`/`sr_list`/`sr_get`/`sr_test`/`sr_apply`/`sr_bulk_apply`,
+  sessions `invscanner-sr-`, marker `@@INVSRP@@`, state `software-restrictions.json`, log
+  `software-restrictions.log`, `get_log` type `restrictions`, and `srPending` joined the
+  one-runcommands-session-per-agent rule in the sixteen other engines.
+- **The taboo of this engine is the agent itself.** A rule that blocks `MeshAgent.exe` cuts the only way back to a
+  device and no remote action could undo it, so every candidate is checked BEFORE it is written: AppLocker exactly
+  (the device builds the candidate policy, runs `Test-AppLockerPolicy -XmlPolicy <candidate> -Path <agent> -User
+  S-1-1-0` and refuses on any `Denied*` verdict, naming the rule that matched; a candidate that cannot be tested is
+  refused too), SRP computed on the device (a Disallowed path rule covering the agent, a Disallowed hash equal to
+  the agent's SHA1 or SHA256, a Disallowed default level that no Unrestricted rule covers, and removing the rule
+  that was the agent's only cover). **When the agent executable cannot be determined, ALL mutations are refused** -
+  fail-safe rather than hopeful. Both halves were proven by EXECUTING the generated script: on the real machine
+  (this account is not an administrator, so nothing could be written) the SRP guards refused a Disallowed rule for
+  `C:\Program Files\*` and a Disallowed hash of `MeshAgent.exe` while harmless operations reached the rights gate,
+  and in a sandbox that substituted only the unreadable local policy and the protected folder all four
+  agent-blocking AppLocker candidates were refused - including a Deny hash rule on the agent and an EMPTY enforcing
+  collection, which answers `DeniedByDefault` because AppLocker is an allow list. No candidate file was left
+  behind, which needed the cleanup moved into a `finally` block: the rights gate throws, and the throw skipped it.
+- **Four defects found by executing the scripts and by measuring the schema, two of them security-critical.**
+  (1) AppLocker's hash is NOT `Get-FileHash`: for the same file `Get-AppLockerFileInformation` answers
+  `0x2C486E04...` where `Get-FileHash` answers `0x2D0B3948...` (AppLocker forms its own digest). A rule built from
+  a file-hash tool would have been schema-valid and matched NOTHING forever - and the lock-out guard would not have
+  seen it either. (2) `PublisherName` must hold only the certificate SUBJECT: the publisher string has the form
+  `<subject>\<product>\<binary>,<version>`, and the variant carrying the whole string is accepted by the validator
+  and decides `DeniedByDefault`, i.e. silently matches nothing - only the split form answers `Allowed` with the
+  rule as the hit. Both were settled by `New-AppLockerPolicy`/`Test-AppLockerPolicy` on a real signed file rather
+  than from documentation memory, together with the schema facts that `FileHashCondition` needs a `<FileHash>`
+  CHILD with a `0x`-prefixed full-length digest and that `FilePublisherCondition` needs `ProductName` and a
+  `BinaryVersionRange`. (3) Three validators refused REAL data: `%SYSTEM32%` (a letters-only environment-variable
+  pattern), the `$` of a UNC administrative share (`\\10.0.0.17\tfserv$\TeleForm`) and a bare-name pattern
+  (`TIF-stempeler.exe`, `*.exe`) - all three occur in the machine's own twelve rules. (4) `-notimatch` does not
+  exist in PowerShell: the v4.0.0 bug a second time, in this engine's own builder, caught by the operator inventory
+  that is now asserted over all three scripts.
+- **Two defects the new tests caught before shipping.** (1) `sr_bulk_apply` refused EVERY definition: the panel
+  posts the rule as JSON TEXT (like every other engine's `ops` field) while the handler only accepted an object, so
+  it fell back to the request body and found no operation - the whole bulk half of the issue would have been dead.
+  (2) An answer that could not be parsed WIPED the stored listing (twelve measured rules reported as "nothing is
+  configured"), because the carry-over rule only applied to a run of a different kind; a garbled reply now keeps
+  the last good read and says why, exactly like the watchdog does.
+- **A gap the two previous engines left is closed here:** `lib/shares.js` (v6.3.0) and `lib/grouppolicy.js`
+  (v6.4.0) were never added to the v5.8.1 transport dictionaries, so the line-by-line guard "every marker line of
+  every script carries the base64 encoding" did not cover nine of their builders. All three engines join it now
+  (27 PowerShell + 13 shell builders, and `SH_MARKER`/`GP_MARKER`/`SR_MARKER` join the marker list) - checked, and
+  none of the twelve scripts of these engines emits a plain answer line.
+- UI, in the device list only: a sortable *Restrictions* column whose red number counts the rules that BLOCK
+  programs, which names a Disallowed default level as "locked down", warns when the AppID service is not running
+  (rules are not enforced) and reports `agent unknown` / `no admin rights`; a new *Software restrictions* group in
+  the Manage dialog with two branches (Restriction policies, AppLocker - 11 groups / 27 branches now, ten stored
+  answers in one `Promise.all`); one "would these programs run?" box in BOTH branches, because one run answers for
+  both mechanisms; a client-side filter; two bulk options (read the restrictions, write ONE rule to many devices -
+  deleting is deliberately not bulk-capable, because a rule identifier means nothing on another machine); and the
+  log in the device's log branch (seventeen logs now). 40 new help keys, each stating the measured fact behind the
+  rule it describes.
+- Tests: +1 step / +71 assertions (1266 PASS + 10 SKIP / 115 steps): the validation matrix (the ten operations, the
+  three levels, the four measured pattern forms and what is refused, absolute file paths without wildcards, the
+  braced/unbraced GUID normalization, SIDs and never a name, the flag and mode vocabularies, the optional version
+  range, a TYPED publisher or hash being dropped rather than accepted, the whole-list refusal and the caps), the
+  read-only list script (no registry write, no policy write, no service change, no hive mounted, no reboot, no ACL
+  write outside the plugin's own folder, the SRP root and every rule subkey, generic value-name mapping so a field
+  Windows adds is not lost, the FILETIME formatting, the two AppLocker policies with separate errors, the service
+  under both names, the events verbatim and capped, the measured rights without `SecurityOperator`, the agent path
+  with its three fallbacks), the test script (read-only, `Test-AppLockerPolicy` with a SID, the computed SRP
+  verdict, the policy written only into the protected folder and deleted, a file that is not there still answered,
+  the file list base64 and absent from the script text), the apply script (all ten branches plus the structural
+  fallback, no user text outside the blob which decodes back to the ten sanitized operations, the unknown-agent
+  fail-safe, all four SRP lock-out cases, the exact AppLocker guard, the candidate built from the LOCAL policy and
+  deleted in a `finally`, the AppLocker digest with its `0x` prefix and `FileHash` child, the publisher split with
+  its version range, `ToString('D')` for a rule Id and `ToString('B')` for an SRP subkey, only rule subkeys written,
+  the rights gate at two write sites, no reboot and no service change), the PowerShell parser over all three
+  scripts, the operator inventory, one statement per line, the dispatch gates (Linux, offline, malformed and
+  unknown id), an answer stored with the UNC rule, the bare name, the German description, the hash with its SHA256
+  subkey, the unreadable local policy, the stopped service and the missing rights intact, the state-file round trip
+  plus a corrupt file being ignored, `sr_get` without device traffic, `sr_status` counts, the test-run refusals, a
+  TEST keeping the listing and an APPLY keeping both, an unparsable reply keeping the last read, `srShape` caps and
+  the rule-group key whitelist, the apply confirmations (given name, host name only for a device without one, wrong
+  name, unusable list), mutual exclusion in both directions, the timeout that does not erase, both bulk refusals
+  (acknowledgement, definition) and the fleet-wide skip report with reasons, the bulk cap and the node-id parsing
+  (a mesh id is dropped, never expanded by the location parser), the `srPending` wiring in every other engine, the
+  no-automation policy guard, the no-name-to-SID scope, the log's secrecy (never a pattern, a path, a description or
+  a SID) and the `get_log` route. +18 render assertions in tools/test-views.js (189 PASS, including the widened
+  column-consistency guard: 17 header keys, both colspans 18, 18 body cells, and `d.srTime` in the order marks) and
+  +31 in tools/test-panel.js (178 PASS). Panel inventory regenerated (251 ids, 183 help texts, 5 links, 12 panels).
+  A completeness audit against v6.4.0 shows nothing lost and everything added: 88 -> 92 literal `post()` routes,
+  247 -> 287 help keys, 76 -> 88 dialog actions, 17 -> 19 bulk options, 16 -> 17 device logs, 16 -> 17 columns,
+  25 -> 27 branches, 895 -> 950 lib members, 241 -> 251 static ids, 156 -> 183 prose blocks, no file removed.
+- Docs: README (feature bullet, the two panel rows, four safety bullets with the measurements), SECURITY.md (the
+  eleven-rule threat model, the input-validation list, the defaults table), AGENTS.md (module row, six route
+  contracts, the log whitelist, the file list, feature 20, the panel-structure counts, the device-selection note
+  and this history). No settings key was added: the engine has nothing to configure.
+- Version bumped in config.json, package.json and the inventoryscanner.js @version header. Version 6.4.0 -> 6.5.0.
