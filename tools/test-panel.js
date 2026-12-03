@@ -55,7 +55,9 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'netIfaceOptions', 'tskHex', 'syRenderEvents',
     'dtApp', 'dtSkeleton', 'DT_SKELETONS', 'dtEditorHtml', 'dtApplyHtml', 'dtFitWl',
     'prQueuePane', 'prPortsPane', 'prWhyNot', 'prStateText', 'prConfigText', 'prRightsNote', 'prFilterRows',
-    'icPane', 'icAct', 'icLabel', 'icStateWord', 'icStateHtml', 'icStateTable', 'icFillBulk', 'icRenderIncludes', 'icIncludeField'];
+    'icPane', 'icAct', 'icLabel', 'icStateWord', 'icStateHtml', 'icStateTable', 'icFillBulk', 'icRenderIncludes', 'icIncludeField',
+    'bnApp', 'bnSourcesOf', 'bnFiltered', 'bnDiffCell', 'bnIdNoteHtml', 'bnCountText', 'bnNamesHtml', 'bnNotByHtml',
+    'bnExtraFields', 'bnOpBar', 'bnDevicesHtml', 'bnDetailsHtml', 'BN_BRANCH_NOTE', 'BN_SOURCE_LABELS'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -2147,7 +2149,8 @@ try {
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'printers'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'collections'; }).length === 1 &&
-        inv.DL_DEVLOGS.length === 20);
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'byname'; }).length === 1 &&
+        inv.DL_DEVLOGS.length === 21);
 
 // ---------- v6.8.0 (issue #19): the information-collection branch, executed on both platforms ----------
 const icPrevDlg = inv.dlApp.dlg, icPrevModal = inv.dlApp.modalId;
@@ -2225,7 +2228,7 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 23 && bt.length === 14, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 31 && bt.length === 15, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -2557,6 +2560,187 @@ check('the Network column sorts an IPv4 address as a NUMBER, so 10.0.0.9 stays b
 check('the interface picker lists the adapters of the open device and marks the one with the default route',
     inv.netIfaceOptions([{ name: 'Ethernet', isDefault: true, dhcp: true }, { name: 'WLAN', status: 'Disconnected' }]).indexOf('Ethernet (default route) - DHCP') >= 0);
 check('the reset check facts render from a stored probe', inv.drCheckText({ hasProbe: true, probe: details.reset.probe }).indexOf('BitLocker off') >= 0);
+
+// ---------- 8. by name: the flipped view (v6.9.0, issue #23) ----------
+// The pane is built from PURE functions over the answer of `bn_index` / `bn_details`, so every one of them is
+// executed here with a mock shaped like the real answer. What these assertions pin is the three rules of the
+// area: a name is NOT the same object on every device (so the differing facts are named), the devices of a
+// name are a RESULT and not a selection, and what the view refuses to offer says why.
+try {
+    const BN_SRC = {
+        key: 'accounts', label: 'Local accounts', noun: 'account', eng: 'lu', win: true, nix: true,
+        readonly: false, readonlyWhy: '', identity: 'the SID on Windows and the uid on Linux',
+        facts: ['sid', 'enabled', 'admin', 'builtin', 'fullName', 'lastLogon', 'pwLastSet'],
+        factLabels: { sid: 'SID / uid', enabled: 'enabled', admin: 'administrator', builtin: 'built-in administrator', fullName: 'full name', lastLogon: 'last logon', pwLastSet: 'password last set' },
+        ops: [
+            { op: 'enable', label: 'Enable it on every device that has it', pw: false, destructive: false, start: false, who: false, servers: false, shareName: false, gpValue: false, win: true, nix: true },
+            { op: 'delete', label: 'DELETE the account on every device that has it', pw: false, destructive: true, start: false, who: false, servers: false, shareName: false, gpValue: false, win: true, nix: true }
+        ],
+        who: [{ sid: 'S-1-1-0', label: 'Everyone (S-1-1-0)' }], startTypes: ['automatic', 'manual'], gpTypes: ['dword', 'string']
+    };
+    const BN_IDX = {
+        source: BN_SRC,
+        names: [{
+            name: 'smith', label: 'smith', sub: 'administrator', devices: 3, online: 2, rows: 3, blocked: 1,
+            varied: ['sid', 'enabled'],
+            diff: { sid: { values: ['S-1-5-21-1111-500', 'S-1-5-21-2222-501', 'S-1-5-21-3333-502'], more: 2 }, enabled: { values: ['yes', 'no'], more: 0 } },
+            sample: { sid: 'S-1-5-21-1111-500', enabled: 'yes' }
+        }],
+        namesTotal: 1, truncated: false, devices: 5, listed: 3, neverListed: 2, maxDevices: 200, maxNames: 600,
+        notBy: [{ area: 'PC reset, force restart', actions: 'dr_reset, reboot_now', reason: 'never a fleet action, by design' }],
+        generated: '2026-12-03T10:00:00.000Z'
+    };
+    const BN_DET = {
+        source: BN_SRC, name: 'smith', deviceCount: 3, neverListed: 2, held: 1, notBy: BN_IDX.notBy,
+        devices: [
+            { id: 'node//a1', host: 'PC-1', given: 'Office 1', group: 'HQ', platform: 'windows', online: true, listTime: '2026-12-01 08:00', heldBy: '', moreRows: 0,
+              rows: [{ label: 'smith', sub: 'administrator', note: '', mutable: true, why: '', facts: { sid: 'S-1-5-21-1111-500', enabled: 'yes', admin: 'yes', builtin: 'no', fullName: '', lastLogon: '', pwLastSet: '' } }] },
+            { id: 'node//a2', host: 'PC-2', given: '', group: 'HQ', platform: 'windows', online: false, listTime: '', heldBy: 'luPending', moreRows: 3,
+              rows: [{ label: 'smith', sub: '', note: '', mutable: false, why: 'the built-in administrator account is never deleted', facts: { sid: 'S-1-5-21-2222-501', builtin: 'yes' } }] },
+            { id: 'node//a3', host: 'ubu-1', given: 'Ubuntu lab', group: 'Lab', platform: 'linux', online: true, listTime: '2026-12-02 09:00', heldBy: '', moreRows: 0,
+              rows: [{ label: 'smith', sub: '', note: '', mutable: true, why: '', facts: { sid: 'lu-linux-uid-1001', enabled: 'no' } }] }
+        ]
+    };
+
+    check('v6.9.0 the bulk tree gained ONE group for the flipped view, at the third position, so the information collection stays second',
+        inv.bkTree()[1].key === 'collection' && inv.bkTree()[2].key === 'byname' && inv.bkTree()[2].items.length === 8 &&
+        inv.bkTree()[2].items.every(function (i) { return /^bn/.test(i.key) && Array.isArray(i.bn) && i.bn.length > 0 && i.online === false; }));
+    check('v6.9.0 every branch names the groupings it flips, and each of them is a grouping the server knows',
+        (function () {
+            const g = inv.bkTree()[2];
+            const all = [];
+            g.items.forEach(function (i) { i.bn.forEach(function (k) { all.push(k); }); });
+            return all.length === 11 && (new Set(all)).size === 11 &&
+                ['accounts', 'profiles', 'startup', 'services', 'tasks', 'shares', 'printers', 'netif', 'netroute', 'policies', 'restrictions']
+                    .every(function (k) { return all.indexOf(k) >= 0 && inv.BN_SOURCE_LABELS[k]; });
+        })());
+    check('v6.9.0 a branch with two groupings renders a select of WHAT TO GROUP BY - a property of the view, never a device selection',
+        inv.bnSourcesOf('bnaccounts').join(',') === 'accounts,profiles' && inv.bnSourcesOf('bnnetwork').join(',') === 'netif,netroute' &&
+        inv.bnSourcesOf('bnpolicy').join(',') === 'policies,restrictions' && inv.bnSourcesOf('bnstartup').join(',') === 'startup' &&
+        inv.bnSourcesOf('icall').length === 0);
+    check('v6.9.0 the eight branches share ONE explanation, and it names the three rules: the flipped view, that a name is not one object, and that the run is addressed by each device\'s own identity',
+        (function () {
+            const keys = ['bnaccounts', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy'];
+            return keys.every(function (k) {
+                const e = inv.bkExplain(k) || '';
+                return e.indexOf('FLIPPED') >= 0 && e.indexOf('not the same object') >= 0 &&
+                    e.indexOf('NEVER by the name that was clicked') >= 0 && e.indexOf('sends no agent command') >= 0;
+            });
+        })());
+
+    check('v6.9.0 a group row names the facts that DIFFER between the devices, by their LABEL, with the values - the versionVaried rule applied to every listing',
+        (function () {
+            const c = inv.bnDiffCell(BN_SRC, BN_IDX.names[0]);
+            return c.indexOf('SID / uid') >= 0 && c.indexOf('S-1-5-21-1111-500') >= 0 && c.indexOf('S-1-5-21-3333-502') >= 0 &&
+                c.indexOf('(+2 more)') >= 0 && c.indexOf('enabled') >= 0 && c.indexOf('yes') >= 0 && c.indexOf('no') >= 0;
+        })());
+    check('v6.9.0 a group whose facts are all the same says so in green instead of leaving the cell empty',
+        inv.bnDiffCell(BN_SRC, { varied: [], diff: {} }).indexOf('identical on every device') >= 0 &&
+        inv.bnDiffCell(BN_SRC, {}).indexOf('identical on every device') >= 0);
+    check('v6.9.0 the count line separates "no device has that name" from "no device was ever asked" - an empty list must never read as a clean fleet',
+        (function () {
+            const t = inv.bnCountText(BN_IDX);
+            return t.indexOf('1 distinct name(s)') >= 0 && t.indexOf('3 of 5') >= 0 && t.indexOf('2 of them were NEVER listed') >= 0;
+        })());
+    check('v6.9.0 an index over devices that were never listed says so in the table itself, and names where to read them',
+        inv.bnNamesHtml({ source: BN_SRC, names: [], namesTotal: 0, listed: 0, devices: 5, neverListed: 5 }).indexOf('never asked') >= 0);
+    check('v6.9.0 the name table row carries the name ESCAPED in its data attribute, so a name with a quote cannot break out of it',
+        (function () {
+            inv.bnApp.index = { source: BN_SRC, names: [{ name: 'a"onmouseover=alert(1)', label: 'a"onmouseover', sub: '', devices: 1, online: 1, rows: 1, blocked: 0, varied: [], diff: {} }], listed: 1 };
+            inv.bnApp.filter = '';
+            const h = inv.bnNamesHtml(inv.bnApp.index);
+            return h.indexOf('&quot;') >= 0 && h.indexOf('\"onmouseover') < 0 && h.indexOf('data-bnact=\"name\"') >= 0;
+        })());
+    check('v6.9.0 the filter narrows the table client-side over the label AND the sub-label, case-insensitively, and sends nothing',
+        (function () {
+            inv.bnApp.index = BN_IDX;
+            inv.bnApp.filter = 'SMI'; const a = inv.bnFiltered().length;
+            inv.bnApp.filter = 'zzz'; const b = inv.bnFiltered().length;
+            inv.bnApp.filter = ''; const c = inv.bnFiltered().length;
+            return a === 1 && b === 0 && c === 1;
+        })());
+    check('v6.9.0 the exclusion list is rendered from the server\'s own answer, with every area and its reason - an omission nobody wrote down is indistinguishable from an oversight',
+        (function () {
+            const h = inv.bnNotByHtml(BN_IDX);
+            return h.indexOf('PC reset, force restart') >= 0 && h.indexOf('dr_reset, reboot_now') >= 0 &&
+                h.indexOf('never a fleet action, by design') >= 0 && h.indexOf('bnNotByBody') >= 0;
+        })());
+    check('v6.9.0 the identity sentence says what a row is and that building the view sends no agent command',
+        inv.bnIdNoteHtml(BN_SRC).indexOf('STORED listing') >= 0 && inv.bnIdNoteHtml(BN_SRC).indexOf('no agent command') >= 0 &&
+        inv.bnIdNoteHtml(BN_SRC).indexOf('the SID on Windows and the uid on Linux') >= 0 && inv.bnIdNoteHtml({}).indexOf('this area') >= 0);
+
+    check('v6.9.0 an operation that DESTROYS something renders the field the NAME is typed into, with the name as its placeholder - the device count alone is not enough for a fleet-wide delete',
+        (function () {
+            inv.bnApp.name = 'smith'; inv.bnApp.op = 'delete';
+            const h = inv.bnOpBar(BN_SRC, 3);
+            return h.indexOf('id=\"bnConfirm\"') >= 0 && h.indexOf('placeholder=\"smith\"') >= 0 && h.indexOf('id=\"bnAck\"') >= 0 &&
+                h.indexOf('3 device(s)') >= 0 && h.indexOf('data-bnact=\"run\"') >= 0;
+        })());
+    check('v6.9.0 a reversible operation asks for the acknowledgement but NOT for a typed name, and renders no field it does not need',
+        (function () {
+            inv.bnApp.name = 'smith'; inv.bnApp.op = 'enable';
+            const h = inv.bnOpBar(BN_SRC, 3);
+            return h.indexOf('id=\"bnAck\"') >= 0 && h.indexOf('bnConfirm') < 0 && h.indexOf('bnPw1') < 0 &&
+                h.indexOf('bnServers') < 0 && h.indexOf('bnWho') < 0 && h.indexOf('bnGpValue') < 0 && h.indexOf('bnStart') < 0;
+        })());
+    check('v6.9.0 the fields of an operation are rendered from the server\'s descriptor: password, DNS servers, well-known identity, share name, policy kind and value, service start type - each ONLY for the operation that needs it',
+        (function () {
+            const f = function (od) { return inv.bnExtraFields(BN_SRC, od); };
+            return f({ pw: true }).indexOf('bnPw1') >= 0 && f({ pw: true }).indexOf('autocomplete=\"new-password\"') >= 0 &&
+                f({ servers: true }).indexOf('bnServers') >= 0 && f({ who: true }).indexOf('S-1-1-0') >= 0 &&
+                f({ shareName: true }).indexOf('bnShareName') >= 0 &&
+                f({ gpValue: true }).indexOf('bnGpType') >= 0 && f({ gpValue: true }).indexOf('multistring') < 0 &&
+                f({ gpValue: true }).indexOf('dword') >= 0 && f({ start: true }).indexOf('automaticdelayed') < 0 &&
+                f({ start: true }).indexOf('automatic') >= 0 && f({}) === '' && f(null) === '';
+        })());
+    check('v6.9.0 a READ-ONLY grouping shows the server\'s reason where the run button would be, and offers no operation at all',
+        (function () {
+            const ro = { key: 'restrictions', readonly: true, readonlyWhy: 'AppLocker is an allow list - deleting a rule stays per device.', ops: [] };
+            const h = inv.bnOpBar(ro, 4);
+            return h.indexOf('AppLocker is an allow list') >= 0 && h.indexOf('data-bnact=\"run\"') < 0 && h.indexOf('bnAck') < 0 &&
+                inv.bnOpBar({ readonly: false, ops: [] }, 4) === '' && inv.bnOpBar(null, 4) === '';
+        })());
+    check('v6.9.0 an operation that exists on NEITHER platform is never offered - the list comes from the server, so the pane cannot invent one',
+        inv.bnOpBar({ readonly: false, ops: [{ op: 'x', label: 'no', win: false, nix: false }] }, 3) === '');
+
+    check('v6.9.0 the detail block states the rule that makes the view safe: the run is addressed by each device\'s own identity and the pane never sends one to the server',
+        (function () {
+            const h = inv.bnDetailsHtml(BN_DET);
+            return h.indexOf('A name is not the same object on every device') >= 0 &&
+                h.indexOf('never by the name you clicked') >= 0 && h.indexOf('re-reads each device') >= 0 &&
+                h.indexOf('3 device(s), 2 online') >= 0;
+        })());
+    check('v6.9.0 a device shows the identity IT reported, a busy device names the map that holds it, and an offline one is red - never hidden',
+        (function () {
+            const h = inv.bnDevicesHtml(BN_DET);
+            return h.indexOf('S-1-5-21-1111-500') >= 0 && h.indexOf('lu-linux-uid-1001') >= 0 &&
+                h.indexOf('busy (luPending)') >= 0 && h.indexOf('offline') >= 0 && h.indexOf('never listed') >= 0 &&
+                h.indexOf('Office 1') >= 0 && h.indexOf('PC-2') >= 0;
+        })());
+    check('v6.9.0 a row that cannot be changed says WHY in the row, in the warning colour - a refusal that is not written down looks like a bug',
+        (function () {
+            const h = inv.bnDevicesHtml(BN_DET);
+            return h.indexOf('the built-in administrator account is never deleted') >= 0 && h.indexOf('#a57b00') >= 0;
+        })());
+    check('v6.9.0 a device with more rows of the same name than one run touches says how many were left alone',
+        inv.bnDevicesHtml(BN_DET).indexOf('and 3 more row(s) of this name') >= 0);
+    check('v6.9.0 an empty detail answer is a sentence, not a blank pane',
+        inv.bnDevicesHtml({ devices: [] }) === '' && inv.bnDevicesHtml(null) === '' && inv.bnDetailsHtml(null) === '' &&
+        inv.bnNamesHtml(null) === '' && inv.bnNotByHtml(null) === '' && inv.bnCountText(null) === '' &&
+        inv.bnDetailsHtml({ name: 'x', deviceCount: 0, devices: [], source: BN_SRC }).indexOf('No device reports this name any more') >= 0);
+    check('v6.9.0 every branch of the flipped view has its own sentence in the pane, so an admin knows what the grouping is before the table loads',
+        Object.keys(inv.BN_BRANCH_NOTE).length === 8 && inv.bnSourcesOf &&
+        ['bnaccounts', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy']
+            .every(function (k) { return String(inv.BN_BRANCH_NOTE[k] || '').length > 60; }));
+    check('v6.9.0 the OneDrive case the issue names is reachable: startup by name, and only the reversible pair',
+        (function () {
+            const it = inv.bkTree()[2].items.filter(function (x) { return x.key === 'bnstartup'; })[0];
+            return !!it && it.bn.join(',') === 'startup' && it.help === 'bk.bnstartup' &&
+                inv.BN_BRANCH_NOTE.bnstartup.indexOf('OneDrive') >= 0 &&
+                inv.BN_BRANCH_NOTE.bnstartup.indexOf('reversible pair') >= 0;
+        })());
+    inv.bnApp.index = null; inv.bnApp.filter = ''; inv.bnApp.name = ''; inv.bnApp.op = '';
+} catch (e) { check('v6.9.0 by-name branches', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

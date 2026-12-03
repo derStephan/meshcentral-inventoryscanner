@@ -16,6 +16,9 @@
 
         var bkApp = { branch: '', group: 'updates' };
 
+        /** @brief The branches of the flipped view (v6.9.0, issue #23) - they share one explanation. */
+        var BN_BYNAME_BRANCHES = { bnaccounts: true, bnstartup: true, bnservices: true, bntasks: true, bnshares: true, bnprinters: true, bnnetwork: true, bnpolicy: true };
+
         /**
          * @brief The tree of bulk options. `fit` decides which devices an option can use (devices that fail it
          * are left out of the picker), `online` whether the run needs the device to be reachable now.
@@ -38,6 +41,26 @@
                     // as the branch of the Manage dialog - one place to look, whichever way an admin came.
                     key: 'collection', label: 'Information collection', items: [
                         { key: 'icall', label: 'Read everything now', help: 'bk.icall', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
+                    // v6.9.0 (issue #23): the FLIPPED view. Not "pick devices, then an action" but "pick a NAME,
+                    // then the devices that have it" - one row per distinct name of a stored listing, with the
+                    // operations the device's Manage dialog offers for that name, offered for all of them at once.
+                    // The devices of a name are a RESULT of the search, so these are the only branches of this
+                    // register that never render the shared picker - the plugin still has exactly one device
+                    // selection, and no `select` of machines appears here either. All eight branches render the
+                    // same pane (js/byname.handlebars) over what `bn_index` says, so a grouping the server adds
+                    // later appears without a second copy of the panel.
+                    key: 'byname', label: 'By name (the flipped view)', items: [
+                        { key: 'bnaccounts', label: 'Local accounts & profiles by name', help: 'bk.bnaccounts', fit: wl, online: false, why: '', bn: ['accounts', 'profiles'] },
+                        { key: 'bnstartup', label: 'Startup programs by name', help: 'bk.bnstartup', fit: wl, online: false, why: '', bn: ['startup'] },
+                        { key: 'bnservices', label: 'Services by name', help: 'bk.bnservices', fit: wl, online: false, why: '', bn: ['services'] },
+                        { key: 'bntasks', label: 'Scheduled tasks & cron jobs by name', help: 'bk.bntasks', fit: wl, online: false, why: '', bn: ['tasks'] },
+                        { key: 'bnshares', label: 'Shared folders by name', help: 'bk.bnshares', fit: win, online: false, why: '', bn: ['shares'] },
+                        { key: 'bnprinters', label: 'Printers by name', help: 'bk.bnprinters', fit: wl, online: false, why: '', bn: ['printers'] },
+                        { key: 'bnnetwork', label: 'Network settings by name', help: 'bk.bnnetwork', fit: wl, online: false, why: '', bn: ['netif', 'netroute'] },
+                        { key: 'bnpolicy', label: 'Group policy & restrictions by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] }
                     ]
                 },
                 {
@@ -166,6 +189,10 @@
             bkRenderTree();
             var pane = $('bkPane');
             if (!pane) { return; }
+            // v6.9.0 (issue #23): a by-name branch renders the flipped view (js/byname.handlebars) and NOT the
+            // picker skeleton below - the devices of a name are what the search found, not what an admin ticked,
+            // so there is nothing to pick and no second device selection appears in this plugin.
+            if (item.bn) { bnOpen(pane, item); return; }
             var extra = '';
             if (key === 'appupdates') {
                 extra = '<div class="mbar"><label class="dlselall" data-help="bk.dry"><input type="checkbox" id="bkDry"> dry run - list what would be updated and change nothing</label></div>'
@@ -290,6 +317,11 @@
 
         /** @brief One sentence per option: what it does to the selected devices and what it never does. */
         function bkExplain(key) {
+            // v6.9.0 (issue #23): the eight by-name branches share one explanation - the pane itself renders what
+            // the server says about the grouping, so nothing here can drift from what `bn_apply` accepts.
+            if (BN_BYNAME_BRANCHES[key] === true) {
+                return 'The FLIPPED view of the device list: instead of picking devices and then an action, this groups the STORED listings of the whole fleet by NAME - one row per distinct name with how many devices reported it, how many of those are online, and WHICH FACTS DIFFER between the devices, because a name is not the same object on every device ("smith" on three machines are three accounts with three SIDs, one startup entry "OneDrive" has another path and another bitness on each, one share "data" points at another folder). Clicking a name lists every device that reported it with the identity that device gave it, and offers the operations the device\'s own Manage dialog offers for that name - for all of them at once, one run per device, through the engine that owns it, so every device-side guard still runs and a device that trips one reports a refusal instead of stopping the others. A run is addressed by the identity each device\'s own listing reported (a SID, a path, an approval subkey, a hive, a next hop), NEVER by the name that was clicked, and the server re-reads that listing at dispatch time. This view sends no agent command: it reads what the engines already stored, so a device that was never listed cannot appear - the count above says how many were. An operation that destroys something additionally needs the NAME typed, and every run needs the acknowledgement that names the device count.';
+            }
             switch (key) {
                 case 'icall': return 'Runs the information collection on every selected online device now, once: ONE run per device that walks the collections selected under Settings &gt; General one at a time, each through the engine that owns it with that engine\'s own script, session, marker and store - so on the wire this is indistinguishable from pressing Read in each of those branches. Every collection runs at a LOWERED PROCESS PRIORITY on the device, two devices are collected at a time, and offline, unsupported and busy devices are reported as skipped with a reason, never queued. The list below is the server\'s own answer, so this pane cannot drift from what a run really does - including the six runs that are deliberately never automatic. Nothing is written on any device, so no name is typed and nothing is acknowledged.';
                 case 'appupdates': return 'Runs the winget update on the selected ONLINE Windows devices: every pending package except the ones on the ignore list. Nothing reboots a device; a pending restart is only reported.';

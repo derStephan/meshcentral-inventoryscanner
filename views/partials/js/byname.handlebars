@@ -1,0 +1,424 @@
+        // ---------- by name: the flipped view (v6.9.0, issue #23) ----------
+        //
+        // "Why not list all local accounts by name. If we have smith on 3 devices, show user smith with its 3
+        // devices. And then all the options of the devices tab for user smith on all devices."
+        //
+        // This area renders the eight "by name" branches of the Bulk operations tree. Everything is ONE pane over
+        // a server answer, built from PURE html functions the way every other panel area of this plugin is
+        // (icStateTable, prQueuePane, dlBranchHtml, srFilterRows) - so tools/test-panel.js can call them with a
+        // mock answer, because a renderer that reads a field the route never sends only fails when an
+        // administrator opens exactly that pane. A grouping the server adds later appears without a second copy
+        // of this file: `bn_index` says which facts a grouping compares, which operations it offers and what it
+        // refuses to offer by name, and the pane renders exactly that.
+        //
+        // THREE rules this pane has to keep, because they are the difference to a device picker:
+        //  - the devices of a name are a RESULT of the search, not a selection. That is why these branches are
+        //    the only ones of the register that never render the shared picker, and why the plugin still has
+        //    exactly one device selection and no `select` of machines here either;
+        //  - a NAME IS NOT THE SAME OBJECT ON EVERY DEVICE, so a group row names the facts that DIFFER between
+        //    the devices (like `versionVaried` in the findings table) and the detail names the identity each
+        //    device reported - a SID, a directory, an `appr` subkey, a hive, a next hop;
+        //  - nothing here sends an identity to the server. `bn_apply` re-reads the stored listing of every
+        //    device and builds the operation from THAT, so a stale or a forged row cannot become a target.
+
+        var bnApp = { branch: '', source: '', filter: '', index: null, name: '', details: null, op: '', notByOpen: false };
+
+        /** @brief One sentence per branch, shown above the pane - what the flipped view changes about it. */
+        var BN_BRANCH_NOTE = {
+            bnaccounts: 'Find one account name (or one profile directory) across the fleet and do what the device\'s own Manage dialog does - for every device that reported it. The issue\'s own example: "if we have smith on 3 devices, show user smith with its 3 devices".',
+            bnstartup: 'Find one startup entry across the fleet and enable or disable it everywhere it exists - the OneDrive case the issue names. Only the reversible pair is offered, exactly as per device.',
+            bnservices: 'Find one service (or systemd unit) across the fleet and start, stop, enable or disable it everywhere it exists. The agent\'s own service and a service whose configuration Windows will not show are refused per device, with the reason.',
+            bntasks: 'Find one scheduled task or cron job across the fleet and enable or disable it everywhere it exists. Running, changing, creating and deleting a task stay per device - see the list at the bottom of the pane.',
+            bnshares: 'Find one share name across the fleet and deny (or lift a deny for) ONE WELL-KNOWN identity - Everyone, Users, Guests, Authenticated users, Anonymous. A well-known SID means the same account on every device; a local account\'s SID does not, which is why grant and revoke are not here.',
+            bnprinters: 'Find one printer or CUPS queue name across the fleet and share or unshare it everywhere it exists. Everything that writes a DEFINITION (driver, port, configuration) is the bulk option under Printing, because a driver and a port are per-device facts.',
+            bnnetwork: 'Find one adapter or one route across the fleet and set its DNS servers, switch it back to DHCP, or delete the route - the "set DNS or routes in bulk" the issue asks for. A static address is never a fleet write, and the default route is never deleted.',
+            bnpolicy: 'Find one policy value (by its full path and name) or one restriction rule across the fleet. Policy values can be set or removed everywhere they are declared; restriction rules are READ-ONLY here, with the reason in the pane.'
+        };
+
+        /** @brief The labels of the groupings, filled from the server's own answer as soon as it arrives. */
+        var BN_SOURCE_LABELS = {
+            accounts: 'local account name', profiles: 'profile directory', startup: 'startup entry name',
+            services: 'service / unit name', tasks: 'task or cron job name', shares: 'share name',
+            printers: 'printer / queue name', netif: 'network adapter name', netroute: 'route (destination/prefix)',
+            policies: 'policy value (path and name)', restrictions: 'restriction rule'
+        };
+
+        /** @brief The groupings one branch offers, read off the bulk tree - one definition, in bkTree(). */
+        function bnSourcesOf(branch) {
+            var it = bkItem(branch);
+            return (it && it.bn) ? it.bn : [];
+        }
+
+        /**
+         * @brief Open a by-name branch: paint the skeleton, then load the index of its first grouping.
+         * @param {object} pane - the #bkPane element.
+         * @param {object} item - the bkTree() item of the branch.
+         */
+        function bnOpen(pane, item) {
+            var srcs = bnSourcesOf(item.key);
+            bnApp.branch = item.key;
+            bnApp.name = '';
+            bnApp.details = null;
+            bnApp.op = '';
+            bnApp.filter = '';
+            if (srcs.indexOf(bnApp.source) < 0) { bnApp.source = srcs[0] || ''; }
+            var sel = '';
+            if (srcs.length > 1) {
+                sel = '<div class="mbar"><label class="hint" for="bnSource">Group the stored listings by</label>'
+                    + '<select id="bnSource" class="filter-select" data-help="bn.source">'
+                    + srcs.map(function (k) { return '<option value="' + esc(k) + '"' + (k === bnApp.source ? ' selected' : '') + '>' + esc(BN_SOURCE_LABELS[k] || k) + '</option>'; }).join('')
+                    + '</select></div>';
+            }
+            pane.innerHTML = '<div class="msec wide"><h4>' + esc(item.label) + '</h4>'
+                + '<div class="hint" style="margin-bottom:6px">' + esc(BN_BRANCH_NOTE[item.key] || '') + '</div>'
+                + sel
+                + '<div class="mbar">'
+                + '<input id="bnFilter" type="text" class="filter-input" style="min-width:220px" placeholder="filter the names" data-help="bn.filter" value="' + esc(bnApp.filter) + '">'
+                + '<button class="small" data-bnact="reload" data-help="bn.reload">Rebuild from the stored listings</button>'
+                + '<span id="bnCount" class="hint"></span></div>'
+                + '<div id="bnIdNote" class="hint"></div>'
+                + '<div class="table-container" style="max-height:340px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default;width:320px">Name</th><th style="cursor:default;width:130px">Devices</th><th style="cursor:default">What differs between them</th></tr></thead>'
+                + '<tbody id="bnNames"><tr><td colspan="3" style="color:#888">Loading...</td></tr></tbody></table></div>'
+                + '<div id="bnDetail"></div>'
+                + '<div id="bnNotBy" style="margin-top:10px"></div>'
+                + '</div>';
+            bnLoad();
+        }
+
+        /** @brief Read the index of the current grouping. Sends NO agent command - it is the server's own store. */
+        function bnLoad() {
+            var host = $('bnNames');
+            if (host) { host.innerHTML = '<tr><td colspan="3" style="color:#888">Loading...</td></tr>'; }
+            bnApp.index = null;
+            bnApp.details = null;
+            bnApp.name = '';
+            post('bn_index', { source: bnApp.source }).then(function (d) {
+                if (!d || d.error) {
+                    bnApp.index = null;
+                    if (host) { host.innerHTML = '<tr><td colspan="3" style="color:#a33">' + esc((d && d.error) || 'The index could not be read.') + '</td></tr>'; }
+                    return;
+                }
+                bnApp.index = d;
+                if (d.source && d.source.key && d.source.label) { BN_SOURCE_LABELS[d.source.key] = d.source.label; }
+                bnRenderIndex();
+            }).catch(function (e) {
+                if (host) { host.innerHTML = '<tr><td colspan="3" style="color:#a33">' + esc(e.message) + '</td></tr>'; }
+            });
+        }
+
+        /** @brief The names the filter box leaves, in the server's order (most devices first). */
+        function bnFiltered() {
+            var idx = bnApp.index;
+            if (!idx || !idx.names) { return []; }
+            var f = String(bnApp.filter || '').trim().toLowerCase();
+            if (f === '') { return idx.names; }
+            return idx.names.filter(function (n) {
+                return String(n.label || '').toLowerCase().indexOf(f) >= 0 || String(n.sub || '').toLowerCase().indexOf(f) >= 0;
+            });
+        }
+
+        /** @brief One cell that says which values of one fact the devices disagree on - the honesty rule. */
+        function bnDiffCell(src, n) {
+            if (!n || !n.varied || n.varied.length === 0) {
+                return '<span style="color:#1d7a3a">identical on every device</span>';
+            }
+            var out = [];
+            n.varied.forEach(function (fk) {
+                var lab = ((src && src.factLabels && src.factLabels[fk]) ? src.factLabels[fk] : fk);
+                var d = (n.diff && n.diff[fk]) || { values: [], more: 0 };
+                var vals = (d.values || []).map(function (v) { return esc(v); }).join(' &middot; ');
+                if (d.more > 0) { vals += ' <span style="color:#888">(+' + d.more + ' more)</span>'; }
+                out.push('<div><strong>' + esc(lab) + ':</strong> ' + vals + '</div>');
+            });
+            return out.join('');
+        }
+
+        /** @brief The identity sentence above the table - what a row IS, and that building it sends no command. */
+        function bnIdNoteHtml(src) {
+            return '<strong>What a row is:</strong> every device whose STORED listing of '
+                + esc((src && src.label) || 'this area') + ' reported that name. Reading a device again is the Read button '
+                + 'in its Manage dialog, or Bulk operations &gt; the read of that engine - this view sends no agent command. '
+                + ((src && src.identity) ? ('<br><strong>Identity:</strong> ' + esc(src.identity) + '.') : '');
+        }
+
+        /**
+         * @brief The count line. It always says how many devices were EVER listed against how many exist, because
+         * "no device has that account" and "no device was ever asked" must not read the same.
+         */
+        function bnCountText(idx) {
+            if (!idx) { return ''; }
+            var neverTxt = (idx.neverListed > 0)
+                ? (' - ' + idx.neverListed + ' of them were NEVER listed, so they cannot appear here')
+                : '';
+            return idx.namesTotal + ' distinct name(s) over ' + idx.listed + ' of ' + idx.devices
+                + ' device(s) with a stored listing' + neverTxt
+                + (idx.truncated ? (' (the first ' + idx.maxNames + ' are shown)') : '');
+        }
+
+        /** @brief The rows of the name table, after the client-side filter. */
+        function bnNamesHtml(idx) {
+            if (!idx) { return ''; }
+            var src = idx.source || {};
+            var rows = bnFiltered();
+            if (rows.length === 0) {
+                return '<tr><td colspan="3" style="color:#888">'
+                    + ((idx.listed === 0)
+                        ? 'No device has a stored listing of this area yet - read it first (Bulk operations, or the Read button in a device\'s Manage dialog). An empty list here means "never asked", never "nothing there".'
+                        : 'No name matches' + (bnApp.filter ? (' "' + esc(bnApp.filter) + '"') : '') + '.') + '</td></tr>';
+            }
+            return rows.map(function (n) {
+                return '<tr><td><button class="rowbtn" data-bnact="name" data-bnname="' + esc(n.name) + '" data-help="bn.name">'
+                    + esc(n.label) + '</button>' + (n.sub ? ('<div class="hint">' + esc(n.sub) + '</div>') : '') + '</td>'
+                    + '<td>' + n.devices + ' <span class="hint">(' + n.online + ' online)</span>'
+                    + (n.blocked > 0 ? ('<div class="hint" style="color:#a57b00">' + n.blocked + ' row(s) cannot be changed</div>') : '')
+                    + '</td>'
+                    + '<td>' + bnDiffCell(src, n) + '</td></tr>';
+            }).join('');
+        }
+
+        /** @brief The exclusion list: every area the flipped view does NOT offer, with the server's own reason. */
+        function bnNotByHtml(idx) {
+            if (!idx || !idx.notBy) { return ''; }
+            return '<button class="small" data-bnact="notby" data-help="bn.notby">What is deliberately NOT offered by name ('
+                + idx.notBy.length + ' areas, with the reason)</button><div id="bnNotByBody" style="' + (bnApp.notByOpen ? '' : 'display:none;') + 'margin-top:6px">'
+                + idx.notBy.map(function (x) {
+                    return '<div style="margin-bottom:6px"><strong>' + esc(x.area) + '</strong> <span class="hint">('
+                        + esc(x.actions || '') + ')</span><div class="hint">' + esc(x.reason || '') + '</div></div>';
+                }).join('') + '</div>';
+        }
+
+        /** @brief Paint the name table, the identity sentence, the counts and the exclusion list. */
+        function bnRenderIndex() {
+            var idx = bnApp.index;
+            var host = $('bnNames');
+            if (!idx || !host) { return; }
+            var note = $('bnIdNote');
+            if (note) { note.innerHTML = bnIdNoteHtml(idx.source || {}); }
+            var cnt = $('bnCount');
+            if (cnt) { cnt.textContent = bnCountText(idx); }
+            host.innerHTML = bnNamesHtml(idx);
+            var nb = $('bnNotBy');
+            if (nb) { nb.innerHTML = bnNotByHtml(idx); }
+            var det = $('bnDetail');
+            if (det) { det.innerHTML = ''; }
+        }
+
+        /** @brief The fields one operation needs, rendered from the server's own operation descriptor. */
+        function bnExtraFields(src, od) {
+            var h = '';
+            if (!od) { return h; }
+            if (od.pw) {
+                h += '<div class="mbar"><span class="hint">One password for every device:</span>'
+                    + '<input id="bnPw1" type="password" class="filter-input" style="min-width:170px" placeholder="new password (8-120)" autocomplete="new-password" data-help="bn.pw">'
+                    + '<input id="bnPw2" type="password" class="filter-input" style="min-width:140px" placeholder="repeat" autocomplete="new-password"></div>';
+            }
+            if (od.servers) {
+                h += '<div class="mbar"><span class="hint">DNS servers (comma separated):</span>'
+                    + '<input id="bnServers" type="text" class="filter-input" style="min-width:280px" placeholder="10.0.0.1, 10.0.0.2" data-help="bn.servers"></div>';
+            }
+            if (od.who) {
+                h += '<div class="mbar"><span class="hint">Identity:</span><select id="bnWho" class="filter-select" data-help="bn.who">'
+                    + (((src && src.who) || []).map(function (w) { return '<option value="' + esc(w.sid) + '">' + esc(w.label) + '</option>'; }).join(''))
+                    + '</select></div>';
+            }
+            if (od.shareName) {
+                h += '<div class="mbar"><span class="hint">Share name:</span>'
+                    + '<input id="bnShareName" type="text" class="filter-input" style="min-width:200px" placeholder="the name clients see" data-help="bn.sharename"></div>';
+            }
+            if (od.gpValue) {
+                h += '<div class="mbar"><span class="hint">Value:</span>'
+                    + '<select id="bnGpType" class="filter-select" data-help="bn.gptype">'
+                    + (((src && src.gpTypes) || []).map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join(''))
+                    + '</select>'
+                    + '<input id="bnGpValue" type="text" class="filter-input" style="min-width:220px" placeholder="the value every device gets" data-help="bn.gpvalue"></div>';
+            }
+            if (od.start) {
+                h += '<div class="mbar"><span class="hint">Start type to restore:</span><select id="bnStart" class="filter-select" data-help="bn.start">'
+                    + (((src && src.startTypes) || []).map(function (t) { return '<option value="' + esc(t) + '">' + esc(t) + '</option>'; }).join(''))
+                    + '</select></div>';
+            }
+            return h;
+        }
+
+        /**
+         * @brief The operation bar of the open name: the select, the fields of the chosen operation, the
+         * acknowledgement and - for an operation that destroys something - the field the NAME is typed into.
+         * A read-only grouping shows the server's reason instead of a button, so it explains itself.
+         */
+        function bnOpBar(src, devCount) {
+            if (!src) { return ''; }
+            if (src.readonly) {
+                return '<div class="hint" style="margin-top:8px;color:#a57b00">' + esc(src.readonlyWhy || 'This grouping is read-only.') + '</div>';
+            }
+            var ops = (src.ops || []).filter(function (o) { return (o.win !== false) || (o.nix !== false); });
+            if (ops.length === 0) { return ''; }
+            var cur = null;
+            ops.forEach(function (o) { if (o.op === bnApp.op) { cur = o; } });
+            if (!cur) { cur = ops[0]; bnApp.op = cur.op; }
+            return '<div class="mbar" style="margin-top:10px"><span class="hint">Operation:</span>'
+                + '<select id="bnOp" class="filter-select" data-help="bn.op">'
+                + ops.map(function (o) { return '<option value="' + esc(o.op) + '"' + (o.op === cur.op ? ' selected' : '') + '>' + esc(o.label) + '</option>'; }).join('')
+                + '</select></div>'
+                + '<div id="bnExtra">' + bnExtraFields(src, cur) + '</div>'
+                + (cur.destructive
+                    ? '<div class="mbar"><span class="hint">This destroys something on every device that has it. Type the name to confirm:</span>'
+                    + '<input id="bnConfirm" type="text" class="filter-input" style="min-width:240px" placeholder="' + esc(bnApp.name) + '" data-help="bn.confirm"></div>'
+                    : '')
+                + '<div class="mbar"><label class="dlselall" data-help="bn.ack"><input type="checkbox" id="bnAck">'
+                + ' I understand that this runs on ' + devCount + ' device(s), one run each, and that a device which trips its own guard reports a refusal instead of stopping the others</label></div>'
+                + '<div class="controls"><button class="green" data-bnact="run" data-help="bn.run">Run "' + esc(cur.op) + '" on the devices that reported this name</button>'
+                + '<span id="bnRunInfo" class="hint"></span></div>';
+        }
+
+        /** @brief The per-device table of ONE name: what each device reported, and what it refuses. */
+        function bnDevicesHtml(d) {
+            if (!d || !d.devices || d.devices.length === 0) { return ''; }
+            var src = d.source || {};
+            return '<div class="table-container" style="max-height:300px;overflow:auto"><table><thead><tr>'
+                + '<th style="cursor:default">Device</th><th style="cursor:default">Location</th><th style="cursor:default">State</th>'
+                + '<th style="cursor:default">What that device reported</th></tr></thead><tbody>'
+                + d.devices.map(function (x) {
+                    var st = x.online ? '<span style="color:#1d7a3a">online</span>' : '<span style="color:#a33">offline</span>';
+                    if (x.heldBy) { st += '<div class="hint" style="color:#a57b00">busy (' + esc(x.heldBy) + ')</div>'; }
+                    if (!x.listTime) { st += '<div class="hint">never listed</div>'; }
+                    var rows = (x.rows || []).map(function (r) {
+                        var f = Object.keys(r.facts || {}).filter(function (k) { return String(r.facts[k]) !== ''; }).map(function (k) {
+                            var lab = ((src.factLabels && src.factLabels[k]) ? src.factLabels[k] : k);
+                            return esc(lab) + '=' + esc(String(r.facts[k]));
+                        }).join(', ');
+                        return '<div' + (r.mutable === false ? ' style="color:#a57b00"' : '') + '>'
+                            + esc(r.label) + (r.sub ? (' <span class="hint">(' + esc(r.sub) + ')</span>') : '')
+                            + (f ? ('<div class="hint">' + f + '</div>') : '')
+                            + (r.note ? ('<div class="hint" style="word-break:break-all">' + esc(r.note) + '</div>') : '')
+                            + (r.mutable === false ? ('<div class="hint">' + esc(r.why || '') + '</div>') : '')
+                            + '</div>';
+                    }).join('');
+                    if (x.moreRows > 0) { rows += '<div class="hint" style="color:#a57b00">and ' + x.moreRows + ' more row(s) of this name - only the first ones are touched</div>'; }
+                    return '<tr><td>' + esc(x.given || x.host || x.id) + '</td><td>' + esc(x.group || '') + '</td><td>' + st
+                        + '</td><td>' + rows + '</td></tr>';
+                }).join('') + '</tbody></table></div>';
+        }
+
+        /** @brief The whole detail block of one name: heading, honesty sentence, the devices and the run bar. */
+        function bnDetailsHtml(d) {
+            if (!d) { return ''; }
+            var src = d.source || {};
+            var online = (d.devices || []).filter(function (x) { return x.online; }).length;
+            var h = '<h4 style="margin-top:14px">' + esc(d.name) + ' &mdash; ' + d.deviceCount + ' device(s), ' + online + ' online</h4>'
+                + '<div class="hint">A name is not the same object on every device. Each row below is what THAT device reported; '
+                + 'the run addresses each device by its own identity, never by the name you clicked'
+                + (src.identity ? (': ' + esc(src.identity)) : '')
+                + '. This pane never sends an identity to the server - a run re-reads each device\'s own listing.</div>';
+            if (d.deviceCount === 0) {
+                h += '<div class="hint" style="color:#a57b00">No device reports this name any more - rebuild the list.</div>';
+            } else {
+                h += bnDevicesHtml(d);
+            }
+            return h + bnOpBar(src, d.deviceCount);
+        }
+
+        /** @brief Open one name: ask the server for every device that reported it. */
+        function bnOpenName(name) {
+            bnApp.name = name;
+            bnApp.op = '';
+            var host = $('bnDetail');
+            if (host) { host.innerHTML = '<div class="hint">Loading the devices of this name...</div>'; }
+            post('bn_details', { source: bnApp.source, name: name }).then(function (d) {
+                if (!d || d.error) { showMsg('bkMsg', (d && d.error) || 'The details could not be read.', false); return; }
+                bnApp.details = d;
+                bnRenderDetails();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Paint the detail block of the open name. */
+        function bnRenderDetails() {
+            var host = $('bnDetail');
+            var d = bnApp.details;
+            if (!host || !d) { return; }
+            host.innerHTML = bnDetailsHtml(d);
+        }
+
+        /** @brief Run the chosen operation over the devices that reported the open name. */
+        function bnRun() {
+            var d = bnApp.details;
+            if (!d || !d.source) { return; }
+            var src = d.source;
+            if (src.readonly) { showMsg('bkMsg', src.readonlyWhy || 'This grouping is read-only.', false); return; }
+            var od = null;
+            (src.ops || []).forEach(function (o) { if (o.op === bnApp.op) { od = o; } });
+            if (!od) { showMsg('bkMsg', 'Choose an operation first.', false); return; }
+            var ack = $('bnAck');
+            if (!ack || !ack.checked) { showMsg('bkMsg', 'Tick the acknowledgement - this runs on every device that reported the name.', false); return; }
+            var body = { source: bnApp.source, name: bnApp.name, op: od.op, riskAck: 'true' };
+            var g = function (id) { var e = $(id); return e ? String(e.value || '').trim() : ''; };
+            if (od.pw) { body.password = (($('bnPw1') || {}).value || ''); body.password2 = (($('bnPw2') || {}).value || ''); }
+            if (od.servers) { body.servers = g('bnServers'); }
+            if (od.who) { body.who = (($('bnWho') || {}).value || ''); }
+            if (od.shareName) { body.shareName = g('bnShareName'); }
+            if (od.gpValue) { body.type = (($('bnGpType') || {}).value || ''); body.value = (($('bnGpValue') || {}).value || ''); }
+            if (od.start) { body.start = (($('bnStart') || {}).value || ''); }
+            if (od.destructive) {
+                body.confirmName = g('bnConfirm');
+                if (body.confirmName.toLowerCase() !== String(bnApp.name).trim().toLowerCase()) {
+                    showMsg('bkMsg', 'Type the name exactly as it is listed (' + bnApp.name + ') - this operation destroys it on every device that has it.', false);
+                    return;
+                }
+            }
+            if (!window.confirm(od.label + ' - "' + bnApp.name + '" on ' + d.deviceCount + ' device(s)?' + String.fromCharCode(10) + String.fromCharCode(10)
+                + 'One run per device, through the engine that owns it. Every device still runs its own guards and reports its own refusal; a device that trips one never stops the others. Offline and busy devices are skipped, never queued.')) { return; }
+            var info = $('bnRunInfo');
+            if (info) { info.textContent = 'starting...'; }
+            post('bn_apply', body).then(function (r) {
+                var f1 = $('bnPw1'), f2 = $('bnPw2');
+                if (f1) { f1.value = ''; } if (f2) { f2.value = ''; }
+                if (!r || r.error) { showMsg('bkMsg', (r && r.error) || 'The run was refused.', false); if (info) { info.textContent = ''; } return; }
+                var sk = (r.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                var rf = (r.refused || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                showMsg('bkMsg', '"' + r.name + '": ' + r.op + ' started on ' + r.started + ' device(s).'
+                    + (rf ? (' Refused per device: ' + rf) : '') + (sk ? (' Skipped: ' + sk) : ''), true);
+                if (info) {
+                    info.textContent = 'started on ' + r.started + ' device(s)'
+                        + ((r.refused && r.refused.length) ? (', ' + r.refused.length + ' refused') : '')
+                        + ((r.skipped && r.skipped.length) ? (', ' + r.skipped.length + ' skipped') : '')
+                        + '. Each result lands in that engine\'s own store - open a device\'s Manage dialog to see it.';
+                }
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); if (info) { info.textContent = ''; } });
+        }
+
+        // one delegated handler for the pane of a by-name branch; it ignores everything without data-bnact, so the
+        // bulk register's own handler (data-bkact) keeps working beside it
+        $('bkPane').addEventListener('click', function (e) {
+            var b = e.target;
+            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bnact'))) { b = b.parentNode; }
+            if (!b || b === this) { return; }
+            var act = b.getAttribute('data-bnact');
+            if (act === 'reload') { bnLoad(); }
+            else if (act === 'name') { bnOpenName(b.getAttribute('data-bnname') || ''); }
+            else if (act === 'run') { bnRun(); }
+            else if (act === 'notby') {
+                bnApp.notByOpen = !bnApp.notByOpen;
+                var body = $('bnNotByBody');
+                if (body) { body.style.display = bnApp.notByOpen ? '' : 'none'; }
+            }
+        });
+        // the filter box re-renders only the name table, never the whole branch, and keeps the caret at the end
+        $('bkPane').addEventListener('input', function (e) {
+            if (!e.target || e.target.id !== 'bnFilter') { return; }
+            bnApp.filter = e.target.value || '';
+            var host = $('bnNames');
+            if (host && bnApp.index) { host.innerHTML = bnNamesHtml(bnApp.index); }
+            var f = $('bnFilter');
+            if (f && f.focus) { f.focus(); try { f.setSelectionRange(f.value.length, f.value.length); } catch (err) { } }
+        });
+        $('bkPane').addEventListener('change', function (e) {
+            if (!e.target) { return; }
+            if (e.target.id === 'bnSource') {
+                bnApp.source = e.target.value || '';
+                bnOpen($('bkPane'), bkItem(bnApp.branch) || { key: bnApp.branch, label: bnApp.branch });
+                return;
+            }
+            if (e.target.id !== 'bnOp') { return; }
+            bnApp.op = e.target.value || '';
+            bnRenderDetails();
+        });

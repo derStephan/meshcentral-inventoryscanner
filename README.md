@@ -108,6 +108,26 @@ apply refuse, naming it - a template never silently installs less than it says.
   (gpresult, the AppLocker test, gpupdate, the Windows Update diagnose, the PC reset check and the core
   software inventory, which has its own interval) are listed with their reasons in the panel.
 
+- **Everything the device dialog does, flipped** (v6.9.0): a new **By name** group under **Devices >
+  Bulk operations** turns the fleet around - instead of picking devices and then an action, you pick a
+  NAME and get the devices that have it. "If we have smith on 3 devices, show user smith with its 3
+  devices, and then all the options of the devices tab for user smith on all devices." Eleven listings
+  are grouped this way: local accounts, profile directories, startup entries (the OneDrive case),
+  services, scheduled tasks and cron jobs, shares, printers, network adapters, routes, group-policy
+  values and restriction rules. Each row says how many devices reported that name, how many are online,
+  and **which facts differ between them** - because a name is never the same object twice: `smith` on
+  three machines are three accounts with three SIDs, one startup entry has another path and another
+  bitness on each, one share points at another folder. A run addresses every device by the identity ITS
+  OWN listing reported, never by the name you clicked, and it goes through the engine that owns the
+  operation - so every device-side guard still runs, and a device that trips one reports a refusal
+  instead of stopping the others. Building the view sends nothing to any agent: it reads what the
+  engines already stored, and it says how many devices were never listed at all. An operation that
+  destroys something (deleting an account or a profile, removing a route or a policy value) needs the
+  NAME typed in addition to the acknowledgement. What is deliberately NOT offered by name is listed in
+  the pane with its reason - a share delete, because one name is five different folders; a task `run`,
+  because it starts one program on every device at the same moment; a static address, because it belongs
+  to exactly one machine.
+
 ## How the panel is organised
 
 Open it with **My Server → Plugins → Inventory & Vulnerability Scanner**, or with the *Vulnerability Assessment*
@@ -118,7 +138,7 @@ labour:
 |---|---|
 | **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, policy values, restriction rules, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
 | **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, group policies, software restriction policies and AppLocker, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
-| **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. |
+| **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. **By name** (its eight branches) is the exception: it has no picker, because the devices there are what a search for a NAME found. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
 | **Vulnerabilities** | Assessment (the findings table with ratings), the printable report, the CPE mapping table, the NVD database. |

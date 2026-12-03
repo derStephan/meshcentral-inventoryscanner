@@ -2096,3 +2096,134 @@ v6.8.0 (this release): automate every read-only collection - one interval, one s
   panel-structure and testing counts, an automation paragraph in the device-selection section - and a warning at
   the entry file, which is at 297 of the 300 lines check.js allows).
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.7.0 -> 6.8.0).
+
+---
+
+v6.9.0: bulk operations the other way round - group the fleet's stored listings by NAME and offer the device dialog's actions for that name on every device that has it (issue #23) (this release)
+
+- The issue asks for a flipped view: "if we have smith on 3 devices, show user smith with its 3 devices. And
+  then all the options of the devices tab for user smith on all devices." New module lib/byname.js, one new
+  group of the Bulk operations tree with eight branches, and no new page, no new register and no device
+  drop-down. Eleven stored listings are grouped by name: local accounts, profile directories, startup entries,
+  services, scheduled tasks and cron jobs, shares, printers, network adapters, routes, group-policy values and
+  restriction rules. Routes bn_index (the fleet grouped by name), bn_details (every device that reported one
+  name) and bn_apply (one operation of one name over all of them).
+
+- A NAME IS NOT THE SAME OBJECT ON EVERY DEVICE, so the view says so instead of pretending. Every group row
+  reports WHICH FACTS DIFFER between the devices, with up to five of the differing values - "smith" is three
+  accounts with three SIDs and one of them is an administrator while another is disabled, one startup entry
+  "OneDrive" has another path and another bitness per machine, one policy value sits in HKLM on one device and
+  in HKCU on another. This is the versionVaried honesty rule of the findings table applied to every listing.
+  The per-device detail then names the identity each device reported (SID, profile path, appr subkey and
+  bitness, hive and registry path, next hop, driver and port) beside the name.
+
+- A MUTATION IS ADDRESSED BY THE IDENTITY THE DEVICE'S OWN LISTING REPORTED, never by the text an admin
+  clicked. bn_details deliberately does not answer those identities at all, so nothing has to travel to a
+  browser and back and a stale or forged row cannot become a target: bn_apply re-reads the stored listing of
+  every device at dispatch time and builds the operation from it. Pinned by a test that runs two devices with
+  the same profile directory and asserts each script carries its own SID and never the other one.
+
+- THIS MODULE OWNS NO CHANNEL, exactly like lib/devtemplates.js and lib/infocollection.js: no session prefix,
+  no marker, no script, no agent command and no pending map. Every operation is sanitized by the OWNING
+  engine's sanitizer with THAT device's platform, checked by that engine's per-device guards, built by its
+  builder and sent by its dispatch - so a by-name run is indistinguishable on the wire from pressing the same
+  button in each device's dialog, every device-side refusal still runs (never the last enabled administrator,
+  never the built-in one, never a loaded profile, never the service that runs the agent, never a clustered or
+  built-in share, never an operating-system task), and none of the seventeen busy checks had to be extended.
+  To keep that at ONE definition, the three members that drive another engine were extracted from
+  dtPrepareSection/dtDispatchSection into obj.dtGuardOps, obj.dtBuildScript and obj.dtDispatchEng; the
+  template runner now calls them, and so does the by-name runner. dtBuildScript additionally learned the
+  local-users signature (a template never carries an account), which is the only widening.
+
+- Confirmation follows the established bulk shape and adds one gate. The typed DEVICE name a single-device
+  mutation asks for is replaced by an explicit riskAck naming the device count - the substitution
+  gp_bulk_apply, sr_bulk_apply, pr_bulk_apply and dt_apply already make. An operation that DESTROYS something
+  (delete an account, delete a profile, delete a route, remove a policy value) ADDITIONALLY needs the NAME
+  typed and compares it case-insensitively on the server: a device name would prove you know which machine,
+  the name proves you read what is about to be gone from all of them. One operation per run, never a list, so
+  one wrong line cannot reach a whole fleet; at most 200 devices and at most 8 rows of one name per device,
+  the rest reported rather than touched; an unusable field refuses the whole run before any device is
+  contacted. Offline and busy devices are SKIPPED with a reason (a busy one names the pending map holding it)
+  and are never queued, and a device that trips a guard is REFUSED with that engine's own words without
+  stopping the others - every refusal is reported per device.
+
+- The network branch draws one deliberate line: setting the DNS servers of the adapter that carries the
+  default route is allowed (the run carries the acknowledgement the device re-checks, and the device stays
+  reachable as long as the servers answer), while switching THAT adapter to DHCP is refused per device with
+  the reason - it hands the address to infrastructure this plugin cannot see. The default route is never
+  deleted in bulk, and a route without a next hop is not one this engine deletes. A share permission may only
+  be changed for one of five WELL-KNOWN SIDs, because a well-known SID means the same account on every device
+  while a local account's SID exists only on the machine it was read from; nothing in the module resolves a
+  name to a SID (that direction measured 42 s and then failed on a German domain member in v6.3.0).
+
+- Restriction rules are READ-ONLY in this view and say why, as data the panel renders: writing a rule already
+  exists as ONE definition to many devices, which is the right shape for a rule an administrator authors, and
+  DELETING one stays per device because AppLocker is an allow list - a rule that was the only cover for the
+  agent's own executable locks that machine out for good, and the guard that proves otherwise runs against
+  that one device's policy. What the flipped view adds for restrictions is the question a write cannot
+  answer: which devices already have the rule, and do the definitions differ?
+
+- The issue says "there will be options that simply make no sense in bulk", so BN_NOT_BY_NAME carries every
+  area of the Manage dialog that is deliberately NOT flipped, each with its reason, and the pane renders that
+  list from the server's answer - there is no second copy in the view, so it cannot drift from what bn_apply
+  accepts. Among them: a share DELETE (one name is five different folders, so removing all five is one click
+  too many), a task RUN (one program started on every device at the same moment, outside its schedule), a
+  service RESTART (an outage, not a maintenance run - stop and start are separate here on purpose), a static
+  ADDRESS (it belongs to exactly one machine and can drop it off the network), an account RENAME (it changes
+  the identity the view groups by, so the row would point at nothing afterwards), WLAN connect/disconnect
+  (200 devices joined to or cut from one network at once), and both rebooting features (never a fleet action,
+  by design and since v4.5.0/v4.7.0).
+
+- The issue also claims v6.8.0 makes the bulk READS obsolete, and they were kept: "read this now" and "read
+  this every N hours" are two different questions, and a run button an administrator presses while looking at
+  one group of machines is not a schedule. The pane says so in the exclusion list rather than leaving the
+  question open.
+
+- Building the view sends NO agent command at all - bn_index and bn_details read what the engines already
+  stored, through the canonical store map of v6.8.0 (obj.icResultsMap). Because of that the count line always
+  states how many devices have a stored listing against how many exist: "no device has that account" and "no
+  device was ever asked" must not look the same, and an empty view says "never asked" and names where to read
+  the devices.
+
+- The eight branches are the ONE part of the register with no device picker, and that is the rule rather than
+  a breach of it: the devices of a name are the RESULT of a search, so there is nothing to tick and nothing to
+  drop down. bkSelect hands the pane over before the picker skeleton is built; the area never calls
+  dpLoad/dpRender/dpSelection and contains no select of machines (asserted). Its only selects choose what to
+  group by, which operation to run and which well-known identity to use - properties of the view and of the
+  write. The plugin still has exactly one device selection.
+
+- No state file: the module stores nothing of its own, which is also why the entry file only grew by two lines
+  (it is at 299 of the 300 check.js allows - a module name in the modules list costs no line at all when the
+  line it joins is not yet full). The audit log by-name.log gets one fleet line plus one node-id-PREFIXED line
+  per device touched, so it works as a device log and is the twenty-first one the Manage dialog offers; a run
+  through this module never passes an owning engine's handler, so without those lines a device's own log would
+  not know it was changed from here. It never contains a password or a SID, and it contains the group name
+  only where that name is a label - a profile directory, an IP prefix, a registry path and a rule pattern are
+  left out, exactly as the owning engines' logs leave them out.
+
+- Fixed on the way, found by this view because it is the first surface that groups every stored name of a
+  fleet in one place: the two name-keyed maps of shUnknownTarget/shProtectedTarget in lib/shares.js were plain
+  objects, so for a share literally named __proto__ the assignment names[name] = true set the PROTOTYPE
+  instead of a key and the lookup answered "not a share this listing reported" - the share could be listed but
+  never changed. Both maps are Object.create(null) now. Same class as the v5.5.1 fleet-index fix, and pinned by
+  a test that blocks Everyone on a share called __proto__.
+
+- Tests: 104 new assertions - tools/test-plugin.js now 1542 PASS + 11 SKIP over 119 steps, tools/test-views.js
+  230, tools/test-panel.js 259, tools/check.js 361 (383 help keys, 24 of them new). The plugin step drives the
+  real module against a mocked fleet of six devices (two Windows with listings, one Linux, one offline, one
+  macOS, one never listed) and asserts the variance reporting, that no target leaves the server, that each
+  script carries its own device's identity, that the agent's own service and an unreadable configuration are
+  refused per device without stopping the others, that the default route and a DHCP switch on the default
+  adapter are refused while a DNS write is allowed, that a policy value keeps its own hive per device, that a
+  mutation keeps the normal process priority (the v6.8.0 rule lowers it for reads only), and that a password
+  travels base64 with no transcript on the device. The panel tests EXECUTE the pure builders with answers
+  shaped like the real ones, so a renderer that reads a field the route never sends is caught here rather than
+  by an administrator. The frozen panel inventory was regenerated in the same commit: 315 ids, 226 help texts.
+
+- Docs: README (the feature, the eleven groupings, the variance rule and the typed-name gate), SECURITY.md (a
+  section of its own: no new channel, the identity rule, the confirmation model, the blast-radius bounds, and
+  the shares.js fix), AGENTS.md (module row, the three route contracts, the extracted template members, the
+  shares row, feature 24, the log file, the bulk-tree and device-log counts, a paragraph in the
+  device-selection section, the entry-file budget and the testing counts).
+
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.8.0 -> 6.9.0).

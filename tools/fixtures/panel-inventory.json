@@ -92,6 +92,27 @@
   "bkSrSid",
   "bkTargetBody",
   "bkTree",
+  "bnAck",
+  "bnConfirm",
+  "bnCount",
+  "bnDetail",
+  "bnExtra",
+  "bnFilter",
+  "bnGpType",
+  "bnGpValue",
+  "bnIdNote",
+  "bnNames",
+  "bnNotBy",
+  "bnNotByBody",
+  "bnOp",
+  "bnPw1",
+  "bnPw2",
+  "bnRunInfo",
+  "bnServers",
+  "bnShareName",
+  "bnSource",
+  "bnStart",
+  "bnWho",
   "cpeFilter",
   "cpeLicenseType",
   "cpeMsg",
@@ -428,7 +449,7 @@
   },
   {
    "head": "Everything this plugin can run on several devices at once , as a tree - one opti",
-   "len": 720
+   "len": 1171
   },
   {
    "head": "Choose an option on the left.",
@@ -697,6 +718,42 @@
   {
    "head": "This is the only action that lets data LEAVE the server, and it works from what ",
    "len": 226
+  },
+  {
+   "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",
+   "len": 43
+  },
+  {
+   "head": "' + n.blocked + ' row(s) cannot be changed",
+   "len": 42
+  },
+  {
+   "head": "' + esc(x.reason || '') + '",
+   "len": 27
+  },
+  {
+   "head": "' + esc(src.readonlyWhy || 'This grouping is read-only.') + '",
+   "len": 61
+  },
+  {
+   "head": "busy (' + esc(x.heldBy) + ')",
+   "len": 28
+  },
+  {
+   "head": "and ' + x.moreRows + ' more row(s) of this name - only the first ones are touche",
+   "len": 81
+  },
+  {
+   "head": "A name is not the same object on every device. Each row below is what THAT devic",
+   "len": 327
+  },
+  {
+   "head": "No device reports this name any more - rebuild the list.",
+   "len": 56
+  },
+  {
+   "head": "Loading the devices of this name...",
+   "len": 35
   },
   {
    "head": "never read - nothing about this device\\'s network configuration is stored yet.",

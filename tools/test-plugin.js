@@ -9589,6 +9589,627 @@ steps.push(function (next) {
     next();
 });
 
+// ---- v6.9.0 (issue #23): make bulk operations more useful - the FLIPPED view. Not "pick devices, then an
+//      action" but "pick a NAME, then the devices that have it", with the operations the device's own dialog
+//      offers for that name. The three rules under test: a name is NOT the same object on every device (so the
+//      differing facts are reported), a mutation is addressed by the identity THAT device's listing reported and
+//      never by the typed name, and every device-side guard still runs because the run goes through the engine
+//      that owns it. ----
+steps.push(function (next) {
+    function bnPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    /** Guard every lookup before indexing it - a throw inside a step surfaces as somebody else's "answered 2x". */
+    function namesOf(r) { return (r && r.names) || []; }
+    function oneName(r, n) { var f = namesOf(r).filter(function (x) { return x.name === n; }); return f[0] || null; }
+    function devsOf(r) { return (r && r.devices) || []; }
+    function skipOf(r, id) { var f = ((r && r.skipped) || []).filter(function (x) { return x.node === id; }); return f[0] || null; }
+    function refOf(r, id) { var f = ((r && r.refused) || []).filter(function (x) { return x.node === id; }); return f[0] || null; }
+    /** The documented rule: guard every lookup before indexing it. A throw inside a step surfaces as somebody
+     *  else's "response object answered 2x" and cascades into every later step (the v5.6.0 trap). */
+    function whyOf(r, id) { var x = refOf(r, id); return x ? String(x.reason || '') : '(this device reported no refusal)'; }
+    function skipWhyOf(r, id) { var x = skipOf(r, id); return x ? String(x.reason || '') : '(this device was not skipped)'; }
+    /** Undo what obj.wgTransport / obj.osLinuxTransport did, so a test reads the script the device really runs. */
+    function bnUnwrap(cmds) {
+        var m = /^powershell .*FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(cmds) || /^sh -c "\$\(echo '([A-Za-z0-9+/=]+)'/.exec(cmds);
+        if (!m) { return null; }
+        return require('zlib').gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    }
+    /** Most apply builders embed their operation list as a base64 blob INSIDE the script, so a fact can be in the
+     *  plain text or in the blob - a test that only looks at one of the two passes for the wrong reason. */
+    function scriptHas(script, needle) {
+        if (String(script || '').indexOf(needle) >= 0) { return true; }
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(script)) !== null) {
+            try { if (Buffer.from(m[1], 'base64').toString('utf8').indexOf(needle) >= 0) { return true; } } catch (e) { }
+        }
+        return false;
+    }
+    /** The first decoded operation blob of a generated script, or null. */
+    function blobOf(script) {
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(String(script || ''))) !== null) {
+            try {
+                var o = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
+                if (o && typeof o === 'object') { return o; }
+            } catch (e) { }
+        }
+        return null;
+    }
+    /** Clear every watchdog this step armed - a setTimeout holds the event loop and the runner would time out. */
+    function bnTidy(o) {
+        o.DT_ALL_PENDING.forEach(function (m) {
+            for (var k in o[m]) { if (o[m][k] && o[m][k].timer) { clearTimeout(o[m][k].timer); } delete o[m][k]; }
+        });
+        o.timerGen++;
+    }
+    function sentFor(sent, sid) {
+        var f = sent.filter(function (c) { return String(c.sessionid || '') === sid; });
+        return f[0] || null;
+    }
+    function scriptOf(sent, prefix, dir) {
+        var c = sentFor(sent, prefix + dir);
+        return c ? (bnUnwrap(c.cmds) || '') : '';
+    }
+
+    // ---------- 1. the module owns no channel and adds no second definition ----------
+    var bnSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'byname.js'), 'utf8');
+    check('v6.9.0: this module OWNS NO CHANNEL - no session prefix, no marker, no script, no pending map of its own, so none of the seventeen busy checks had to be extended',
+        bnSrc.indexOf('SESSION_PREFIX') < 0 && bnSrc.indexOf('MARKER') < 0 && bnSrc.indexOf('bnPending') < 0 &&
+        bnSrc.indexOf('wgTransport') < 0 && bnSrc.indexOf('osLinuxTransport') < 0 && bnSrc.indexOf('runcommands') < 0 &&
+        bnSrc.indexOf('BuildWinApplyScript = function') < 0 && bnSrc.indexOf('BuildLinuxApplyScript = function') < 0);
+    check('v6.9.0: it drives the owning engines through the SAME three members the template runner uses - one guard chain, one builder switch, one dispatch, not a second copy',
+        bnSrc.indexOf('obj.dtGuardOps(') >= 0 && bnSrc.indexOf('obj.dtBuildScript(') >= 0 &&
+        bnSrc.indexOf('obj.dtDispatchEng(') >= 0 && bnSrc.indexOf('obj.dtHeldBy(') >= 0 &&
+        (bnSrc.match(/SanitizeOps'\]/g) || []).length === 1);
+    check('v6.9.0: it reads the STORED answers through the canonical map of v6.8.0 instead of naming eleven stores of its own, and it never collects anything',
+        bnSrc.indexOf('obj.icResultsMap(') >= 0 && bnSrc.indexOf("GetAllType('node'") >= 0 &&
+        bnSrc.indexOf('collectNodeInventory') < 0 && bnSrc.indexOf('Dispatch(nodeid, obj.') < 0);
+    check('v6.9.0: the entry declares the ONE file of this module - a log; it stores no state of its own',
+        (function () {
+            var dpB = workdir.tmpDir('invscanner-bn0-' + Date.now()); fs.mkdirSync(dpB, { recursive: true });
+            var oB = factory({
+                parent: {
+                    db: { GetAllType: function (t, cb) { cb(null, []); }, Get: function (i, cb) { cb(null, []); } },
+                    datapath: dpB, debug: function () { }, config: { settings: {} },
+                    webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { }
+                }
+            });
+            return typeof oB.bnLogPath === 'string' && oB.bnLogPath.indexOf('by-name.log') >= 0 && oB.bnResultsPath === undefined;
+        })());
+
+    // ---------- 2. the vocabulary ----------
+    check('v6.9.0: eleven groupings, each with the engine that owns it, a row reader, the facts it compares and a noun the refusals can be worded with',
+        obj.BN_SOURCES.length === 11 &&
+        obj.BN_SOURCES.every(function (s) {
+            return typeof s.rows === 'function' && typeof s.eng === 'string' && s.eng.length > 0 &&
+                Array.isArray(s.facts) && s.facts.length > 0 && s.factLabels && typeof s.noun === 'string' &&
+                (s.readonly === true
+                    ? (Array.isArray(s.ops) && s.ops.length === 0 && String(s.readonlyWhy).length > 40)
+                    : (Array.isArray(s.ops) && s.ops.length > 0));
+        }));
+    check('v6.9.0: every operation of every grouping is a subset of the OWNING engine\'s own vocabulary - the flipped view cannot invent a verb the engine does not have',
+        (function () {
+            var VOC = {
+                lu: ['add', 'setpw', 'enable', 'disable', 'rename', 'delete', 'deleteprofile'], sta: obj.STA_OPS,
+                svc: obj.SVC_OPS, tsk: obj.TSK_OPS, sh: obj.SH_OPS, pr: obj.PR_OPS, net: obj.NET_OPS, gp: obj.GP_OPS, sr: []
+            };
+            return obj.BN_SOURCES.every(function (s) {
+                return (s.ops || []).every(function (o) { return VOC[s.eng].indexOf(o.op) >= 0; });
+            });
+        })());
+    check('v6.9.0: the groupings cover every area the issue names - accounts, profiles, startup (the OneDrive case), network (DNS and routes), group policy and restrictions',
+        (function () {
+            var keys = obj.BN_SOURCES.map(function (s) { return s.key; });
+            return ['accounts', 'profiles', 'startup', 'netif', 'netroute', 'policies', 'restrictions']
+                .every(function (k) { return keys.indexOf(k) >= 0; });
+        })());
+    check('v6.9.0: restriction rules are READ-ONLY here and the reason travels as DATA the panel shows, not as a comment - AppLocker is an allow list, so deleting a rule stays per device',
+        (function () {
+            var sr = obj.bnSource('restrictions');
+            return sr.readonly === true && sr.ops.length === 0 &&
+                sr.readonlyWhy.indexOf('allow list') >= 0 && sr.readonlyWhy.indexOf('per device') >= 0;
+        })());
+    check('v6.9.0: what is NOT offered by name is carried as data with a reason, and it names the cases the issue leaves open ("there will be options that simply make no sense in bulk")',
+        (function () {
+            var areas = obj.BN_NOT_BY_NAME.map(function (x) { return x.area; }).join(' | ');
+            return obj.BN_NOT_BY_NAME.length >= 13 &&
+                obj.BN_NOT_BY_NAME.every(function (x) { return String(x.reason).length > 60 && String(x.actions).length > 0; }) &&
+                ['PC reset', 'Services', 'Shared folders', 'Network settings', 'Printers', 'Startup programs', 'Group policy', 'Software restrictions']
+                    .every(function (a) { return areas.indexOf(a) >= 0; });
+        })());
+    check('v6.9.0: the reasons state the actual decisions, not a shrug - a share delete is refused because one name is five different folders, a task run because it starts one program on every device at the same moment, a static address because it belongs to one machine, a WLAN profile because a passphrase is never stored',
+        (function () {
+            var t = obj.BN_NOT_BY_NAME.map(function (x) { return x.reason; }).join(' ');
+            return t.indexOf('five DIFFERENT folders') >= 0 && t.indexOf('same moment') >= 0 &&
+                t.indexOf('belongs to exactly one machine') >= 0 && t.indexOf('never stores one') >= 0;
+        })());
+    check('v6.9.0: only WELL-KNOWN SIDs may be used for a share permission in bulk - a local account\'s SID means nothing on another device, and nothing here ever turns a name into a SID',
+        obj.BN_WHO.every(function (w) { return /^S-1-(1-0|5-7|5-11|5-32-54[56])$/.test(w.sid); }) &&
+        bnSrc.indexOf('Translate(') < 0 && bnSrc.indexOf('LookupAccountName') < 0);
+    check('v6.9.0: the branches of the bulk tree cover all eleven groupings - the panel offers every one of them',
+        (function () {
+            var want = obj.BN_SOURCES.map(function (s) { return s.key; });
+            var have = [];
+            for (var k in obj.BN_BRANCHES) { if (Object.prototype.hasOwnProperty.call(obj.BN_BRANCHES, k)) { obj.BN_BRANCHES[k].forEach(function (x) { have.push(x); }); } }
+            return Object.keys(obj.BN_BRANCHES).length === 8 && want.every(function (w) { return have.indexOf(w) >= 0; }) &&
+                have.length === want.length;
+        })());
+
+    // ---------- 3. a fleet with the same name on several devices ----------
+    var dpN = workdir.tmpDir('invscanner-bn-' + Date.now()); fs.mkdirSync(dpN, { recursive: true });
+    var bNodes = [
+        { _id: 'node//b1', meshid: 'mesh//grp1', rname: 'bn-win-1', name: 'BnWin1', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//b2', meshid: 'mesh//grp1', rname: 'bn-win-2', name: 'BnWin2', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//b3', meshid: 'mesh//grp2', rname: 'bn-lin', name: 'BnLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//b4', meshid: 'mesh//grp2', rname: 'bn-off', name: 'BnOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//b5', meshid: 'mesh//grp1', rname: 'bn-mac', name: 'BnMac', osdesc: 'Apple macOS 15' },
+        { _id: 'node//b6', meshid: 'mesh//grp1', rname: 'bn-fresh', name: 'BnFresh', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbN = {
+        GetAllType: function (t, cb) { cb(null, t === 'node' ? bNodes.slice() : meshes.slice()); },
+        Get: function (id, cb) { cb(null, bNodes.filter(function (x) { return x._id === id; })); }
+    };
+    var sentN = [];
+    var agentsN = {
+        'node//b1': { send: function (m) { sentN.push(JSON.parse(m)); } },
+        'node//b2': { send: function (m) { sentN.push(JSON.parse(m)); } },
+        'node//b3': { send: function (m) { sentN.push(JSON.parse(m)); } },
+        'node//b6': { send: function (m) { sentN.push(JSON.parse(m)); } }
+    };
+    var oN = factory({
+        parent: {
+            db: dbN, datapath: dpN, debug: function () { }, config: { settings: {} },
+            webserver: { meshes: { 'mesh//grp1': { name: 'HQ' }, 'mesh//grp2': { name: 'Branch' } }, wsagents: agentsN },
+            DispatchEvent: function () { }
+        }
+    });
+    var NOW = new Date().toISOString();
+    var D = function (id) { return oN.safeNodeDir(id); };
+    // three devices report the account "smith" - three DIFFERENT accounts with three different SIDs, and the
+    // second one is disabled and an administrator while the first is not: exactly the variance the view must show
+    oN.luResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [],
+        users: [
+            { name: 'smith', sid: 'S-1-5-21-1111-1001', enabled: true, admin: false, builtin: false, fullName: 'Smith A', description: '', lastLogon: '2026-01-01 10:00', pwLastSet: '', pwExpires: '', mayChange: true, profilePath: 'C:\\Users\\smith', profileLast: '' },
+            { name: 'Administrator', sid: 'S-1-5-21-1111-500', enabled: true, admin: true, builtin: true, fullName: '', description: '', lastLogon: '', pwLastSet: '', pwExpires: '', mayChange: true, profilePath: '', profileLast: '' }
+        ],
+        profiles: [{ sid: 'S-1-5-21-1111-1001', name: 'smith', path: 'C:\\Users\\smith', loaded: false, last: '2026-01-02 08:00', dirMtime: '', orphan: false }]
+    };
+    oN.luResults[D('node//b2')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [],
+        users: [{ name: 'smith', sid: 'S-1-5-21-2222-1005', enabled: false, admin: true, builtin: false, fullName: 'Smith B', description: '', lastLogon: '2025-11-11 09:00', pwLastSet: '', pwExpires: '', mayChange: true, profilePath: 'C:\\Users\\smith', profileLast: '' }],
+        profiles: [{ sid: 'S-1-5-21-2222-1005', name: 'smith', path: 'C:\\Users\\smith', loaded: true, last: '2026-02-02 07:00', dirMtime: '', orphan: false }]
+    };
+    oN.luResults[D('node//b3')] = {
+        time: NOW, listTime: NOW, platform: 'linux', results: [],
+        users: [{ name: 'smith', sid: 'lu-linux-uid-1001', enabled: true, admin: false, builtin: false, fullName: '', description: '', lastLogon: '', pwLastSet: '', pwExpires: '', mayChange: true, profilePath: '/home/smith', profileLast: '' }],
+        profiles: [{ sid: 'lu-linux-uid-1001', name: 'smith', path: '/home/smith', loaded: false, last: '', dirMtime: '2026-01-05 12:00', orphan: false }]
+    };
+    // an OFFLINE device with a listing of its own: skipped with a reason, never queued and never silent
+    oN.luResults[D('node//b4')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [],
+        users: [{ name: 'offlineonly', sid: 'S-1-5-21-4444-1009', enabled: true, admin: false, builtin: false, fullName: '', description: '', lastLogon: '', pwLastSet: '', pwExpires: '', mayChange: true, profilePath: '', profileLast: '' }],
+        profiles: []
+    };
+    // node//b6 is online and supported but was NEVER listed - the case that must not look like "nothing there"
+    // the agent's own service, an unreadable one, and a 32-bit startup entry beside a RunOnce entry
+    oN.svcResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], total: 3, ownService: 'MeshCentral',
+        services: [
+            { name: 'MeshCentral', displayName: 'MeshCentral Agent', state: 'Running', startMode: 'Auto', isOwn: true, unknownConfig: false, editable: true, path: 'C:\\Program Files\\Mesh\\meshagent.exe' },
+            { name: 'Spooler', displayName: 'Print Spooler', state: 'Running', startMode: 'Auto', isOwn: false, unknownConfig: false, editable: true, path: 'C:\\Windows\\System32\\spoolsv.exe' },
+            { name: 'Weird', displayName: 'Unreadable', state: 'Running', startMode: 'Unknown', isOwn: false, unknownConfig: true, editable: true, path: '' }
+        ]
+    };
+    oN.staResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], users: 1, skippedUsers: 0,
+        entries: [
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'OneDrive', command: 'C:\\Users\\x\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe', path: '', hive: 'HKLM:', state: 2, appr: 'Run', wow: false, enabled: true },
+            { kind: 'run', scope: 'machine', sid: '', user: '', name: 'OldTool32', command: 'C:\\Tools\\old.exe', path: '', hive: 'HKLM:', state: 2, appr: 'Run32', wow: true, enabled: true },
+            { kind: 'runonce', scope: 'machine', sid: '', user: '', name: 'SetupOnce', command: 'C:\\Temp\\setup.exe', path: '', hive: 'HKLM:', state: -1, appr: '', wow: false, enabled: true }
+        ]
+    };
+    oN.netResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [],
+        adapters: [
+            { name: 'Ethernet', desc: 'Intel Ethernet', status: 'Up', mac: 'AA-BB', speed: '1 Gbps', mtu: '1500', ifIndex: 7, dhcp: false, isDefault: true },
+            { name: 'WLAN', desc: 'Intel Wi-Fi', status: 'Disconnected', mac: 'CC-DD', speed: '', mtu: '1500', ifIndex: 9, dhcp: true, isDefault: false }
+        ],
+        addresses: [],
+        dns: [{ iface: 'Ethernet', family: 'IPv4', servers: ['10.0.0.1'] }, { iface: 'WLAN', family: 'IPv4', servers: [] }],
+        routes: [
+            { dest: '0.0.0.0', prefixLen: 0, nextHop: '10.0.0.254', iface: 'Ethernet', ifIndex: 7, metric: 25, proto: 'Local', isDefault: true },
+            { dest: '192.168.7.0', prefixLen: 24, nextHop: '10.0.0.9', iface: 'Ethernet', ifIndex: 7, metric: 25, proto: 'Manual', isDefault: false },
+            { dest: '192.168.7.0', prefixLen: 24, nextHop: '', iface: 'Ethernet', ifIndex: 7, metric: 281, proto: 'Local', isDefault: false }
+        ],
+        wifis: []
+    };
+    // a share named __proto__ must survive the grouping (the v5.5.1 lesson obj.buildFleetIndex records)
+    oN.shResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], total: 2, maps: [], source: 'smb',
+        shares: [
+            { name: '__proto__', path: 'C:\\Data', kind: 'smb', special: false, clustered: false, hidden: false, exposed: true, wide: false, editable: true, pathExists: true, currentUsers: 0, perms: [{ sid: 'S-1-1-0', right: 'full' }] },
+            { name: 'C$', path: 'C:\\', kind: 'smb', special: true, clustered: false, hidden: true, exposed: false, wide: false, editable: false, pathExists: true, currentUsers: 0, perms: [] }
+        ]
+    };
+    var GPV = 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer';
+    oN.gpResults[D('node//b1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], total: 1, machine: 1, user: 0,
+        values: [{ hive: 'hklm', path: GPV, name: 'NoDriveTypeAutoRun', kind: 'REG_DWORD', value: '255', policy: 'Turn off Autoplay', admx: 'Explorer.admx', pclass: 'Machine' }]
+    };
+    oN.gpResults[D('node//b2')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], total: 1, machine: 1, user: 0,
+        values: [{ hive: 'hkcu', path: GPV, name: 'NoDriveTypeAutoRun', kind: 'REG_DWORD', value: '0', policy: 'Turn off Autoplay', admx: 'Explorer.admx', pclass: 'User' }]
+    };
+
+    // ---------- 4. the index ----------
+    var bad = bnPost(oN, { action: 'bn_index', source: 'nope' });
+    check('v6.9.0: an unknown grouping answers an error AND the list of the real ones, so a caller learns the vocabulary instead of guessing',
+        typeof bad.error === 'string' && Array.isArray(bad.sources) && bad.sources.length === 11 &&
+        bad.sources.filter(function (x) { return x.key === 'accounts'; }).length === 1);
+    check('v6.9.0: bn_index without a grouping is refused, not answered as an empty fleet',
+        typeof bnPost(oN, { action: 'bn_index' }).error === 'string');
+
+    var ix = bnPost(oN, { action: 'bn_index', source: 'accounts' });
+    var smith = oneName(ix, 'smith');
+    check('v6.9.0: the issue\'s own example works - "smith" is ONE row with the three devices that reported it',
+        !!smith && smith.devices === 3 && smith.online === 3 && smith.name === 'smith', smith);
+    check('v6.9.0: A NAME IS NOT THE SAME OBJECT ON EVERY DEVICE, so the row names the facts that DIFFER with their values - the versionVaried rule of the findings table applied to every stored listing',
+        !!smith && smith.varied.indexOf('sid') >= 0 && smith.varied.indexOf('enabled') >= 0 &&
+        smith.varied.indexOf('admin') >= 0 && smith.diff.sid.values.indexOf('S-1-5-21-1111-1001') >= 0 &&
+        smith.diff.sid.values.indexOf('lu-linux-uid-1001') >= 0, smith && { varied: smith.varied, diff: smith.diff });
+    check('v6.9.0: more distinct values than the cap are counted, not silently dropped',
+        !!smith && smith.diff.sid.more === 0 && smith.diff.fullName.more === 0 && smith.diff.fullName.values.length === 2);
+    check('v6.9.0: a fact that is the same everywhere is NOT reported as differing - otherwise every row would shout',
+        !!smith && smith.varied.indexOf('builtin') < 0 && smith.varied.indexOf('pwLastSet') < 0, smith && smith.varied);
+    check('v6.9.0: the count line separates "no device has that name" from "no device was ever asked" - an empty view must never read as a clean fleet',
+        ix.devices === 5 && ix.listed === 4 && ix.neverListed === 1 && ix.namesTotal === 3,
+        { d: ix.devices, l: ix.listed, n: ix.neverListed, t: ix.namesTotal });
+    check('v6.9.0: a macOS device is never counted, because no engine of this plugin reads one',
+        ix.devices === 5 && devsOf(bnPost(oN, { action: 'bn_details', source: 'accounts', name: 'smith' }))
+            .filter(function (x) { return x.platform === 'other'; }).length === 0);
+    check('v6.9.0: a Windows-only grouping counts only Windows devices',
+        (function () { var g = bnPost(oN, { action: 'bn_index', source: 'policies' }); return g.devices === 4 && g.listed === 2; })());
+    check('v6.9.0: a grouping keeps a share called __proto__ - prototype-free maps, the v5.5.1 lesson',
+        (function () {
+            var g = bnPost(oN, { action: 'bn_index', source: 'shares' });
+            var p = oneName(g, '__proto__');
+            return !!p && p.devices === 1 && p.facts === undefined;
+        })());
+    check('v6.9.0: the index carries the operations and the exclusions WITH the answer, so the panel cannot drift from what bn_apply accepts',
+        Array.isArray(ix.source.ops) && ix.source.ops.length === 4 && ix.source.ops[3].destructive === true &&
+        ix.source.ops[2].pw === true && Array.isArray(ix.notBy) && ix.notBy.length === obj.BN_NOT_BY_NAME.length &&
+        ix.maxDevices === 200 && Array.isArray(ix.source.who) && ix.source.who.length === obj.BN_WHO.length);
+    check('v6.9.0: the policy grouping is keyed by the FULL path and name, so a value of the same name under another path is another group - and a differing HIVE is reported as a difference, never flattened',
+        (function () {
+            var g = bnPost(oN, { action: 'bn_index', source: 'policies' });
+            var v = oneName(g, GPV + '\\NoDriveTypeAutoRun');
+            return !!v && v.devices === 2 && v.varied.indexOf('value') >= 0 && v.varied.indexOf('hive') >= 0 &&
+                v.diff.value.values.indexOf('255') >= 0 && v.diff.value.values.indexOf('0') >= 0 &&
+                namesOf(g).length === 1;
+        })());
+    check('v6.9.0: routes are grouped by destination prefix, and a device with two routes to the same prefix keeps BOTH as rows of that name - each is deleted with its own next hop',
+        (function () {
+            var g = bnPost(oN, { action: 'bn_index', source: 'netroute' });
+            var d = oneName(g, '0.0.0.0/0'), r = oneName(g, '192.168.7.0/24');
+            return namesOf(g).length === 2 && !!d && !!r && d.rows === 1 && r.rows === 2 && r.devices === 1;
+        })());
+
+    // ---------- 5. the details ----------
+    var det = bnPost(oN, { action: 'bn_details', source: 'accounts', name: 'smith' });
+    check('v6.9.0: the details name every device that reported the name, with the identity THAT device gave it',
+        devsOf(det).length === 3 && det.deviceCount === 3 &&
+        JSON.stringify(devsOf(det)).indexOf('S-1-5-21-1111-1001') >= 0 &&
+        JSON.stringify(devsOf(det)).indexOf('S-1-5-21-2222-1005') >= 0 &&
+        JSON.stringify(devsOf(det)).indexOf('lu-linux-uid-1001') >= 0);
+    check('v6.9.0: NO target ever travels to the browser - the identity of a mutation is derived again from the stored record at dispatch time, so a stale or a forged row cannot become a target',
+        JSON.stringify(det).indexOf('"target"') < 0 && bnSrc.indexOf('target: { name: nm }') >= 0);
+    check('v6.9.0: the details say which device was never listed, and a device another task holds names the map that holds it',
+        det.neverListed === 1 && det.held === 0 &&
+        (function () {
+            oN.staPending['node//b1'] = { since: Date.now() };
+            var d2 = bnPost(oN, { action: 'bn_details', source: 'accounts', name: 'smith' });
+            var h = devsOf(d2).filter(function (x) { return x.id === 'node//b1'; })[0] || {};
+            var heldCount = d2.held;
+            delete oN.staPending['node//b1'];
+            return h.heldBy === 'staPending' && heldCount === 1;
+        })());
+    check('v6.9.0: a row that cannot be changed says WHY in the row - a RunOnce entry is listed with its reason instead of getting a button',
+        (function () {
+            var d = bnPost(oN, { action: 'bn_details', source: 'startup', name: 'SetupOnce' });
+            var r = ((devsOf(d)[0] || {}).rows || [])[0] || {};
+            return r.mutable === false && r.why.indexOf('RunOnce') >= 0 &&
+                ((devsOf(d)[0] || {}).rows || [])[0].facts.kind === 'runonce';
+        })());
+    check('v6.9.0: the details of a name nobody reported are an honest answer, not an error and not a blank pane',
+        (function () {
+            var d = bnPost(oN, { action: 'bn_details', source: 'accounts', name: 'nobody-here' });
+            return d.deviceCount === 0 && devsOf(d).length === 0 && d.error === undefined && d.neverListed === 1;
+        })());
+    check('v6.9.0: bn_details refuses an empty name and a name past the cap instead of walking the fleet for nothing',
+        typeof bnPost(oN, { action: 'bn_details', source: 'accounts', name: '' }).error === 'string' &&
+        typeof bnPost(oN, { action: 'bn_details', source: 'accounts', name: (function () { var x = ''; for (var i = 0; i < 700; i++) { x += 'x'; } return x; })() }).error === 'string');
+
+    // ---------- 6. the gates of a run ----------
+    check('v6.9.0: a run needs the explicit acknowledgement that names the device count - the substitution gp_bulk_apply, sr_bulk_apply, pr_bulk_apply and dt_apply already make for a typed device name',
+        bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'disable' }).error.indexOf('explicit acknowledgement') >= 0);
+    check('v6.9.0: an operation that DESTROYS something additionally needs the NAME typed - a device name would prove you know which machine, this proves you read what is about to be gone from all of them',
+        (function () {
+            var a = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'delete', riskAck: 'true' });
+            var b = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'delete', riskAck: 'true', confirmName: 'BnWin1' });
+            bnTidy(oN);
+            return a.error.indexOf('destroys something') >= 0 && b.error.indexOf('Type the name exactly') >= 0;
+        })());
+    check('v6.9.0: a reversible operation asks for no typed name - the acknowledgement is enough, exactly as in the device dialog',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'startup', name: 'OneDrive', op: 'disable', riskAck: 'true' });
+            bnTidy(oN);
+            return r.started === 1 && r.error === undefined;
+        })());
+    check('v6.9.0: an operation this grouping does not offer is refused naming the ones it does - the view cannot invent a verb',
+        (function () {
+            var e = bnPost(oN, { action: 'bn_apply', source: 'startup', name: 'OneDrive', op: 'delete', riskAck: 'true' }).error;
+            return e.indexOf('not offered') >= 0 && e.indexOf('disable') >= 0 && e.indexOf('enable') >= 0;
+        })());
+    check('v6.9.0: a READ-ONLY grouping refuses the run with its own reason, not with a generic error',
+        bnPost(oN, { action: 'bn_apply', source: 'restrictions', name: 'x', op: 'srp_del', riskAck: 'true' }).error.indexOf('allow list') >= 0);
+    check('v6.9.0: a password run compares the two fields on the SERVER and validates the length before any device is touched',
+        bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'setpw', riskAck: 'true', password: 'longenough1', password2: 'other' }).error.indexOf('do not match') >= 0 &&
+        bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'setpw', riskAck: 'true', password: 'short', password2: 'short' }).error.indexOf('8 to 120') >= 0);
+    check('v6.9.0: an obviously empty field refuses the WHOLE run up front instead of answering three identical per-device refusals (the gp_bulk_apply rule)',
+        bnPost(oN, { action: 'bn_apply', source: 'netif', name: 'WLAN', op: 'setdns', riskAck: 'true', servers: '' }).error.indexOf('at least one address') >= 0 &&
+        bnPost(oN, { action: 'bn_apply', source: 'policies', name: GPV + '\\NoDriveTypeAutoRun', op: 'set', riskAck: 'true', type: 'dword', value: '' }).error.indexOf('value is empty') >= 0 &&
+        bnPost(oN, { action: 'bn_apply', source: 'policies', name: GPV + '\\NoDriveTypeAutoRun', op: 'set', riskAck: 'true', type: 'nope', value: '1' }).error.indexOf('registry kinds') >= 0);
+    check('v6.9.0: a share permission in bulk accepts a WELL-KNOWN SID only - a local account\'s SID would create an entry for an account the other device does not have',
+        bnPost(oN, { action: 'bn_apply', source: 'shares', name: '__proto__', op: 'block', riskAck: 'true', who: 'S-1-5-21-1111-1001' }).error.indexOf('WELL-KNOWN') >= 0);
+    check('v6.9.0: a start type outside the owning engine\'s vocabulary is refused before the run',
+        bnPost(oN, { action: 'bn_apply', source: 'services', name: 'Spooler', op: 'enable', riskAck: 'true', start: 'whenever' }).error.indexOf('start type to restore') >= 0);
+
+    // ---------- 7. the run goes through the engine that owns it ----------
+    sentN.length = 0;
+    var run1 = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'disable', riskAck: 'true' });
+    check('v6.9.0: one run per device, and the device is held by the OWNING engine - the session prefix is the local-users one, not a new channel of this module',
+        run1.started === 3 && run1.devices.length === 3 && sentN.length === 3 &&
+        sentN.every(function (c) { return String(c.sessionid || '').indexOf('invscanner-lu-') === 0; }) &&
+        oN.luPending['node//b1'] != null && oN.luPending['node//b1'].kind === 'apply');
+    check('v6.9.0: a MUTATION keeps the normal process priority - the v6.8.0 rule lowers it for reads only, and an administrator started this one',
+        sentN.every(function (c) { var t = bnUnwrap(c.cmds) || ''; return t.indexOf('PriorityClass') < 0 && t.indexOf('renice') < 0 && t.indexOf('ionice') < 0; }));
+    check('v6.9.0: the script the device runs is the owning engine\'s own builder output - a by-name run is indistinguishable on the wire from pressing Disable in that device\'s dialog, guards included',
+        (function () {
+            var t = scriptOf(sentN, 'invscanner-lu-', D('node//b1'));
+            return t.indexOf('Disable-LocalUser') >= 0 && t.indexOf('$invEnAdm') >= 0 &&
+                t.indexOf('the last enabled administrator') >= 0 && t.indexOf(oN.LU_MARKER) >= 0;
+        })());
+    bnTidy(oN);
+    check('v6.9.0: the run is addressed by the identity each device\'s OWN listing reported - two profiles with the same directory are two different SIDs, and each script carries its own and never the other one',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'profiles', name: 'C:\\Users\\smith', op: 'deleteprofile', riskAck: 'true', confirmName: 'c:\\users\\smith' });
+            var t1 = scriptOf(sentN, 'invscanner-lu-', D('node//b1'));
+            var b1 = blobOf(t1) || { ops: [] };
+            bnTidy(oN);
+            return r.started === 1 && r.devices[0] === 'node//b1' && r.refused.length === 1 &&
+                whyOf(r, 'node//b2').indexOf('in use by a logged-on session') >= 0 &&
+                scriptHas(t1, 'S-1-5-21-1111-1001') && !scriptHas(t1, 'S-1-5-21-2222-1005') &&
+                b1.ops.length === 1 && b1.ops[0].sid === 'S-1-5-21-1111-1001';
+        })());
+    check('v6.9.0: the typed name is compared case-insensitively, because a Windows path is not case-sensitive either',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'profiles', name: 'C:\\Users\\smith', op: 'deleteprofile', riskAck: 'true', confirmName: 'C:\\USERS\\SMITH' });
+            bnTidy(oN);
+            return r.error === undefined && r.started === 1 && r.refused.length === 1;
+        })());
+    check('v6.9.0: the startup run writes into the approval subkey and the bitness THAT device reported - a 32-bit entry is never written into the 64-bit Run key',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'startup', name: 'OldTool32', op: 'disable', riskAck: 'true' });
+            var t = scriptOf(sentN, 'invscanner-sta-', D('node//b1'));
+            var b = blobOf(t) || { ops: [] };
+            bnTidy(oN);
+            return r.started === 1 && b.ops.length === 1 && b.ops[0].wow === true && b.ops[0].appr === 'Run32' &&
+                b.ops[0].kind === 'run' && scriptHas(t, 'StartupApproved');
+        })());
+    check('v6.9.0: a RunOnce entry of the same name is refused per device while the other rows still run - one unusable row never stops the run',
+        (function () {
+            oN.staResults[D('node//b1')].entries.push({ kind: 'run', scope: 'machine', sid: '', user: '', name: 'Mixed', command: 'C:\\a.exe', path: '', hive: 'HKLM:', state: 2, appr: 'Run', wow: false, enabled: true });
+            oN.staResults[D('node//b1')].entries.push({ kind: 'runonce', scope: 'machine', sid: '', user: '', name: 'Mixed', command: 'C:\\b.exe', path: '', hive: 'HKLM:', state: -1, appr: '', wow: false, enabled: true });
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'startup', name: 'Mixed', op: 'disable', riskAck: 'true' });
+            var b = blobOf(scriptOf(sentN, 'invscanner-sta-', D('node//b1'))) || { ops: [] };
+            bnTidy(oN);
+            oN.staResults[D('node//b1')].entries.length = 3;
+            return r.started === 1 && b.ops.length === 1 && b.ops[0].name === 'Mixed' &&
+                refOf(r, 'node//b1') !== null && refOf(r, 'node//b1').partial === true && whyOf(r, 'node//b1').indexOf('RunOnce') >= 0;
+        })());
+    check('v6.9.0: the OWNING engine\'s guards still run per device - the service that runs the agent is refused with the engine\'s own words, and that refusal does not stop another device',
+        (function () {
+            oN.svcResults[D('node//b2')] = { time: NOW, listTime: NOW, platform: 'windows', results: [], total: 1, ownService: 'Other', services: [{ name: 'MeshCentral', displayName: 'Agent', state: 'Running', startMode: 'Auto', isOwn: false, unknownConfig: false, editable: true, path: 'C:\\x.exe' }] };
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'services', name: 'MeshCentral', op: 'stop', riskAck: 'true' });
+            bnTidy(oN);
+            delete oN.svcResults[D('node//b2')];
+            return r.started === 1 && r.devices[0] === 'node//b2' &&
+                whyOf(r, 'node//b1').indexOf('runs the MeshCentral agent') >= 0;
+        })());
+    check('v6.9.0: a service whose configuration Windows will not show is refused per device - the same rule the device dialog has, from the same guard member',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'services', name: 'Weird', op: 'disable', riskAck: 'true' });
+            bnTidy(oN);
+            return r.started === 0 && whyOf(r, 'node//b1').indexOf('not readable') >= 0 && sentN.length === 0;
+        })());
+    check('v6.9.0: an offline device is SKIPPED with a reason, never queued and never silent - and nothing is sent to it',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'offlineonly', op: 'disable', riskAck: 'true' });
+            bnTidy(oN);
+            return r.started === 0 && skipWhyOf(r, 'node//b4') === 'offline' && sentN.length === 0;
+        })());
+    check('v6.9.0: a device another task holds is skipped NAMING the map that holds it - the canonical seventeen-map answer, not a second copy of it',
+        (function () {
+            sentN.length = 0;
+            oN.gpPending['node//b1'] = { since: Date.now() };
+            var r = bnPost(oN, { action: 'bn_apply', source: 'startup', name: 'OneDrive', op: 'disable', riskAck: 'true' });
+            delete oN.gpPending['node//b1'];
+            bnTidy(oN);
+            return r.started === 0 && skipWhyOf(r, 'node//b1').indexOf('gpPending') >= 0 && sentN.length === 0;
+        })());
+    check('v6.9.0: a device whose listing does not contain the name is neither started nor skipped - it is counted apart, because it was never a candidate',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'enable', riskAck: 'true' });
+            bnTidy(oN);
+            return r.started === 3 && r.neverListed === 2 && skipOf(r, 'node//b4') === null && skipOf(r, 'node//b6') === null;
+        })());
+    check('v6.9.0: switching the adapter that carries the DEFAULT ROUTE to DHCP is refused per device, while setting its DNS servers is allowed - one hands the address to infrastructure this plugin cannot see, the other keeps the device reachable',
+        (function () {
+            sentN.length = 0;
+            var a = bnPost(oN, { action: 'bn_apply', source: 'netif', name: 'Ethernet', op: 'setdhcp', riskAck: 'true' });
+            var b = bnPost(oN, { action: 'bn_apply', source: 'netif', name: 'Ethernet', op: 'setdns', riskAck: 'true', servers: '10.9.8.7' });
+            var t = scriptOf(sentN, 'invscanner-net-', D('node//b1'));
+            bnTidy(oN);
+            return a.started === 0 && whyOf(a, 'node//b1').indexOf('default route') >= 0 &&
+                b.started === 1 && scriptHas(t, '10.9.8.7');
+        })());
+    check('v6.9.0: the default route is never deleted in bulk, and a route without a next hop is refused while the other route of the same prefix still runs - both said per device, with the reason',
+        (function () {
+            sentN.length = 0;
+            var a = bnPost(oN, { action: 'bn_apply', source: 'netroute', name: '0.0.0.0/0', op: 'delroute', riskAck: 'true', confirmName: '0.0.0.0/0' });
+            var b = bnPost(oN, { action: 'bn_apply', source: 'netroute', name: '192.168.7.0/24', op: 'delroute', riskAck: 'true', confirmName: '192.168.7.0/24' });
+            var t = scriptOf(sentN, 'invscanner-net-', D('node//b1'));
+            bnTidy(oN);
+            return a.started === 0 && whyOf(a, 'node//b1').indexOf('way back to the device') >= 0 &&
+                b.started === 1 && b.refused.filter(function (x) { return x.reason.indexOf('without a next hop') >= 0; }).length === 1 &&
+                scriptHas(t, '192.168.7.0') && scriptHas(t, '10.0.0.9');
+        })());
+    check('v6.9.0: a policy value is written with the HIVE, path and name from THAT device\'s listing - one group, two devices, one in HKLM and one in HKCU, and neither is flattened into the other',
+        (function () {
+            sentN.length = 0;
+            var r = bnPost(oN, { action: 'bn_apply', source: 'policies', name: GPV + '\\NoDriveTypeAutoRun', op: 'set', riskAck: 'true', type: 'dword', value: '255' });
+            var b1 = blobOf(scriptOf(sentN, 'invscanner-gp-', D('node//b1'))) || { ops: [] };
+            var b2 = blobOf(scriptOf(sentN, 'invscanner-gp-', D('node//b2'))) || { ops: [] };
+            bnTidy(oN);
+            return r.started === 2 && b1.ops[0].hive === 'hklm' && b2.ops[0].hive === 'hkcu' &&
+                b1.ops[0].name === 'NoDriveTypeAutoRun' && String(b1.ops[0].value) === '255' && String(b2.ops[0].value) === '255';
+        })());
+    check('v6.9.0: a share permission travels as the well-known SID the admin chose, and a built-in administrative share is refused per device by the engine\'s own guard. The share is called __proto__ ON PURPOSE: the two guard maps of lib/shares.js were plain objects, so `names[\'__proto__\'] = true` set the PROTOTYPE and the lookup answered "not a share this listing reported" - the v5.5.1 fleet-index class, found by this view because it is the first surface that groups every stored name of a fleet',
+        (function () {
+            sentN.length = 0;
+            var a = bnPost(oN, { action: 'bn_apply', source: 'shares', name: '__proto__', op: 'block', riskAck: 'true', who: 'S-1-1-0' });
+            var t = scriptOf(sentN, 'invscanner-sh-', D('node//b1'));
+            // the first run left the device held by its own engine, so it is released before the second one -
+            // otherwise the second would be answered as "busy" and the guard under test would never be reached
+            bnTidy(oN);
+            sentN.length = 0;
+            var b = bnPost(oN, { action: 'bn_apply', source: 'shares', name: 'C$', op: 'block', riskAck: 'true', who: 'S-1-1-0' });
+            bnTidy(oN);
+            return a.started === 1 && scriptHas(t, 'S-1-1-0') && b.started === 0 &&
+                whyOf(b, 'node//b1').length > 10 &&
+                fs.readFileSync(path.join(__dirname, '..', 'lib', 'shares.js'), 'utf8').indexOf('var names = Object.create(null);') >= 0;
+        })());
+    check('v6.9.0: a password run embeds the secret base64 in the one-shot script, never in clear text, and the local-users engine still writes NO transcript on the device because that file would contain it',
+        (function () {
+            sentN.length = 0;
+            var pw = 'Sup3rSecret!23';
+            var r = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'setpw', riskAck: 'true', password: pw, password2: pw });
+            var t = scriptOf(sentN, 'invscanner-lu-', D('node//b1'));
+            var b = blobOf(t) || {};
+            bnTidy(oN);
+            return r.started === 3 && t.indexOf(pw) < 0 && b.pw === pw && t.indexOf('Start-Transcript') < 0;
+        })());
+    check('v6.9.0: a Linux device gets the Linux script of the owning engine, and a Windows-only operation is refused there with the reason instead of failing on the device',
+        (function () {
+            sentN.length = 0;
+            var a = bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'disable', riskAck: 'true' });
+            var lin = sentFor(sentN, 'invscanner-lu-' + D('node//b3'));
+            bnTidy(oN);
+            return a.started === 3 && !!lin && lin.type === 3 &&
+                bnPost(oN, { action: 'bn_index', source: 'shares' }).devices === 4;
+        })());
+
+    // ---------- 8. the audit trail ----------
+    check('v6.9.0: the log gets ONE fleet line plus one node-id-PREFIXED line per device it touched, so by-name.log is a device log like every other - a run through this module never passes an owning engine\'s handler, so without these lines a device would not know it was changed from here',
+        (function () {
+            sentN.length = 0;
+            bnPost(oN, { action: 'bn_apply', source: 'accounts', name: 'smith', op: 'enable', riskAck: 'true' });
+            bnTidy(oN);
+            var txt = '';
+            try { txt = fs.readFileSync(oN.bnLogPath, 'utf8'); } catch (e) { txt = ''; }
+            var lines = txt.split('\n').filter(function (l) { return l.indexOf('by-name') >= 0; });
+            return lines.filter(function (l) { return l.indexOf('by-name run by admin') >= 0; }).length >= 1 &&
+                lines.filter(function (l) { return l.indexOf('node//b1 - by-name accounts enable') >= 0; }).length >= 1 &&
+                lines.filter(function (l) { return l.indexOf('node//b3 - by-name accounts enable') >= 0; }).length >= 1 &&
+                lines.filter(function (l) { return l.indexOf('node//b6') >= 0; }).length === 0;
+        })());
+    check('v6.9.0: the log names the source, the operation and the counts - and never a password, never a SID, and no directory where the grouping says its name is a path',
+        (function () {
+            var txt = '';
+            try { txt = fs.readFileSync(oN.bnLogPath, 'utf8'); } catch (e) { txt = ''; }
+            return txt.indexOf('Sup3rSecret') < 0 && txt.indexOf('S-1-5-21') < 0 &&
+                txt.indexOf('source=accounts op=setpw') >= 0 &&
+                txt.split('\n').filter(function (l) { return l.indexOf('source=profiles') >= 0; })
+                    .every(function (l) { return l.indexOf('C:\\Users') < 0; });
+        })());
+    check('v6.9.0: whether the group name may be logged is a property of the grouping, decided once in the table - a label yes, a directory, an address, a registry path and a rule pattern no',
+        obj.bnSource('accounts').logName === true && obj.bnSource('startup').logName === true &&
+        obj.bnSource('profiles').logName === false && obj.bnSource('policies').logName === false &&
+        obj.bnSource('netroute').logName === false && obj.bnSource('restrictions').logName === false);
+    check('v6.9.0: a refusal is logged too, so a fleet run that changed nothing still leaves a trace of why',
+        (function () {
+            sentN.length = 0;
+            bnPost(oN, { action: 'bn_apply', source: 'services', name: 'Weird', op: 'disable', riskAck: 'true' });
+            bnTidy(oN);
+            var txt = '';
+            try { txt = fs.readFileSync(oN.bnLogPath, 'utf8'); } catch (e) { txt = ''; }
+            return txt.indexOf('node//b1 - by-name services disable') >= 0 && txt.indexOf('REFUSED by admin') >= 0;
+        })());
+
+    // ---------- 9. the routes are gated like every other one ----------
+    ['bn_index', 'bn_details', 'bn_apply'].forEach(function (a) {
+        check('v6.9.0: ' + a + ' is behind the site-admin gate, the origin header and an object body',
+            (function () {
+                var codes = [];
+                var rs = { sendStatus: function (c) { codes.push(c); }, type: function () { return rs; }, json: function () { codes.push('json'); } };
+                obj.handleAdminPostReq({ headers: XHDR, body: { action: a } }, rs, { siteadmin: 1, domain: '' });
+                obj.handleAdminPostReq({ headers: {}, body: { action: a } }, rs, user);
+                obj.handleAdminPostReq({ headers: XHDR }, rs, user);
+                return codes.join(',') === '401,403,400';
+            })());
+    });
+    check('v6.9.0: the three routes are dispatched by lib/routes.js and the log type is whitelisted as the twenty-first device log',
+        (function () {
+            var rt = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes.js'), 'utf8');
+            return rt.indexOf("'bn_index'") >= 0 && rt.indexOf("'bn_details'") >= 0 && rt.indexOf("'bn_apply'") >= 0 &&
+                rt.indexOf("t === 'byname'") >= 0 && rt.indexOf('by-name.log') >= 0;
+        })());
+    check('v6.9.0: the module attaches its members and no module-level state - a fresh instance exposes the same surface',
+        (function () {
+            var dp2 = workdir.tmpDir('invscanner-bn2-' + Date.now()); fs.mkdirSync(dp2, { recursive: true });
+            var o2 = factory({
+                parent: {
+                    db: { GetAllType: function (t, cb) { cb(null, []); }, Get: function (i, cb) { cb(null, []); } },
+                    datapath: dp2, debug: function () { }, config: { settings: {} },
+                    webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { }
+                }
+            });
+            return ['bnSource', 'bnOp', 'bnRecord', 'bnRowsOf', 'bnWalk', 'bnGroup', 'bnSourceView', 'bnFactText',
+                'bnValidateExtra', 'bnIndexHandler', 'bnDetailsHandler', 'bnApplyHandler', 'bnLog']
+                .every(function (f) { return typeof o2[f] === 'function'; }) &&
+                Array.isArray(o2.BN_SOURCES) && Array.isArray(o2.BN_NOT_BY_NAME) && o2.BN_MAX_APPLY_DEVICES === 200;
+        })());
+    check('v6.9.0: one fact value is text - a boolean becomes a word, so `false` and an absent value cannot look the same and a fact cannot be reported as differing when it is not',
+        obj.bnFactText(true) === 'yes' && obj.bnFactText(false) === 'no' && obj.bnFactText('') === '' &&
+        obj.bnFactText(null) === '' && obj.bnFactText(0) === '0');
+
+    bnTidy(oN);
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

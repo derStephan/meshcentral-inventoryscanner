@@ -8,6 +8,12 @@
                 device never appears under winget, a Windows device never under cron). Offline devices stay listed
                 and flagged: read-only collections skip them, queued work waits for them.
                 <br><br>
+                <strong>By name</strong> is the flipped view of the device list: instead of picking devices and then
+                an action, it groups the <strong>stored listings</strong> of the whole fleet by name - one row per
+                distinct account, profile, startup entry, service, task, share, printer, adapter, route, policy
+                value or restriction rule, with the devices that reported it and the facts that DIFFER between
+                them. Those branches have no device picker on purpose: the devices are what the search found.
+                <br><br>
                 The two actions that <strong>restart</strong> a machine - a force restart and a PC reset - are
                 deliberately NOT here: they are per device, in the device's <em>Manage</em> dialog, and always ask
                 for the device name to be typed.

@@ -535,6 +535,58 @@ Please report security vulnerabilities by opening an issue.
   read-only runs that are NOT collections are excluded with a measured reason each, and the reasons travel
   with the status answer so the panel shows them instead of leaving an admin to guess what was forgotten.
 
+### The by-name view (v6.9.0, issue #23)
+
+  Grouping the stored listings of the fleet by name adds a bulk MUTATION surface over eleven engines at
+  once, so it adds no mechanism of its own - it reuses the ones that were already proven. `lib/byname.js`
+  **owns no channel**: no session prefix, no marker, no generated script and no pending map. Every
+  operation is sanitized by the OWNING engine's sanitizer with THAT device's platform, checked by the
+  owning engine's per-device guards (`dtGuardOps`), built by its builder (`dtBuildScript`) and sent by its
+  dispatch (`dtDispatchEng`) - the same three members a device-template run uses, extracted in this release
+  so there is one definition rather than two. A by-name run is therefore indistinguishable on the wire from
+  an administrator pressing the same button in each device's dialog, and every device-side refusal (never
+  the last enabled administrator, never the built-in one, never a loaded profile, never the service that
+  runs the agent, never a share with jobs, never a rule that would lock the agent out) still runs.
+
+  **A name is never turned into a target.** The browser sends only `{source, name, op}` plus the fields that
+  operation needs; `bn_apply` re-reads the stored listing of every device at dispatch time and builds the
+  operation from the identity THAT device reported - a SID, a profile path, an approval subkey and bitness, a
+  hive and registry path, a next hop. `bn_details` deliberately does not answer those identities, so there is
+  nothing for a caller to tamper with and nothing that has to travel back. No code path in the module
+  resolves a name to a SID (the direction that measured 42 s and then failed on a localized domain member),
+  and a share permission may only be changed for one of five WELL-KNOWN SIDs, because a local account's SID
+  means nothing on another machine.
+
+  **Confirmation.** The typed DEVICE name a single-device mutation asks for is replaced by an explicit
+  `riskAck` re-checked on the server - the substitution `gp_bulk_apply`, `sr_bulk_apply`, `pr_bulk_apply` and
+  `dt_apply` already make, because a run over many devices has no single device to name. An operation that
+  DESTROYS something (delete an account, delete a profile, delete a route, remove a policy value) additionally
+  requires the NAME to be typed and compares it case-insensitively on the server: a device name would prove
+  you know which machine, the name proves you read what is about to be gone from all of them. A password is
+  compared twice on the server, embedded base64 in the one-shot script, never stored, logged or answered, and
+  the local-users engine still writes no transcript on the device because that file would contain it.
+
+  **Blast radius.** At most `BN_MAX_APPLY_DEVICES` (200) devices per run; at most `BN_MAX_ROWS_PER_DEVICE` (8)
+  rows of one name per device, the rest reported rather than touched; one operation per run, never a list, so
+  one wrong line cannot reach a whole fleet; an unusable field refuses the WHOLE run before any device is
+  contacted. Offline and busy devices are SKIPPED with a reason (a busy one names the pending map that holds
+  it) and are never queued, and a device that trips a guard is REFUSED with that engine's own words without
+  stopping the others. Restriction rules are READ-ONLY here: writing one already exists as a single
+  definition, and deleting one stays per device because AppLocker is an allow list and the guard that proves a
+  rule was not the agent's only cover runs against that one device's policy.
+
+  **Reading the fleet is not new exposure.** `bn_index` and `bn_details` send no agent command and read only
+  what the engines already stored on this server, behind the same site-admin gate as every other route. The
+  audit log gets one fleet line plus one node-id-prefixed line per device touched, so `by-name.log` works as a
+  device log; it never contains a password or a SID, and it contains the group name only where that name is a
+  label - a profile directory, an IP prefix, a registry path and a rule pattern are left out, exactly as the
+  owning engines' logs leave them out.
+
+  One pre-existing defect was found and fixed while building this: the two name-keyed maps of
+  `shUnknownTarget`/`shProtectedTarget` were plain objects, so a share literally named `__proto__` could never
+  be changed (the assignment set the prototype, and the lookup answered "not a share this listing reported").
+  Both are prototype-free now - the same class as the v5.5.1 fleet-index fix.
+
 ### Input validation
 
 - **A device template stores no validation of its own (v6.6.0).** A template is a stored definition, so it
