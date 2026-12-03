@@ -55,6 +55,23 @@
   "bkMsg",
   "bkOsRef",
   "bkPane",
+  "bkPrCollate",
+  "bkPrColor",
+  "bkPrComment",
+  "bkPrDriver",
+  "bkPrDuplex",
+  "bkPrHost",
+  "bkPrKind",
+  "bkPrLoc",
+  "bkPrModel",
+  "bkPrName",
+  "bkPrNumber",
+  "bkPrOp",
+  "bkPrOpts",
+  "bkPrPaper",
+  "bkPrPort",
+  "bkPrShare",
+  "bkPrUri",
   "bkPw1",
   "bkPw2",
   "bkPwName",
@@ -90,6 +107,7 @@
   "dlNetTotal",
   "dlOsRefInfo",
   "dlPane",
+  "dlPrTotal",
   "dlRefreshBtn",
   "dlRunInfo",
   "dlShTotal",
@@ -520,6 +538,10 @@
    "len": 347
   },
   {
+   "head": "' + (d.prShared ? (d.prShared + ' shared') : 'none shared') + (d.prConns ? ' &mi",
+   "len": 251
+  },
+  {
    "head": "Loading what this server has stored about this device...",
    "len": 56
   },
@@ -646,6 +668,10 @@
   {
    "head": "Only the fields of the chosen kind are sent. A publisher or hash rule is built f",
    "len": 409
+  },
+  {
+   "head": "Only the fields of the chosen operation are sent, and the definition is validate",
+   "len": 631
   },
   {
    "head": "One gpupdate /force per device, started in parallel. Measured at about 75 second",
@@ -990,6 +1016,62 @@
   {
    "head": "a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.p",
    "len": 140
+  },
+  {
+   "head": "never read - nothing about this device\\'s printers is stored yet.",
+   "len": 65
+  },
+  {
+   "head": "this device reported no printer' + (isLinux ? ' queue' : '') + '.' + (isLinux ? ",
+   "len": 165
+  },
+  {
+   "head": "' + (isLinux ? 'A queue is written through lpadmin , lpoptions and cupsenable / ",
+   "len": 1111
+  },
+  {
+   "head": "a ' + esc(pr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(pr.p",
+   "len": 140
+  },
+  {
+   "head": "never read - the ports and drivers of this device are part of the printer listin",
+   "len": 82
+  },
+  {
+   "head": "A CUPS queue owns its device URI - there is no separate port object, so adding o",
+   "len": 242
+  },
+  {
+   "head": "nothing was reported - either this device has no CUPS (the reason is above) or t",
+   "len": 129
+  },
+  {
+   "head": "this device reported no port.",
+   "len": 29
+  },
+  {
+   "head": "' + esc(pt.monitor || '') + '",
+   "len": 29
+  },
+  {
+   "head": "The kind of a port is what its own CIM class reports (four of them were measured",
+   "len": 333
+  },
+  {
+   "head": "no installed driver was reported - without one no printer can be created, and th",
+   "len": 114
+  },
+  {
+   "head": "What a new printer may name - the name must match EXACTLY (measured: the driver ",
+   "len": 299
+  },
+  {
+   "head": "A printer connection and a default printer belong to ONE account, not to the mac",
+   "len": 238
+  },
+  {
+   "head": "' + u.connections.map(function (c) { return esc((c.server || '') + '\\\\' + (c.nam",
+   "len": 142
   },
   {
    "head": "A template is validated with the sanitizers of the engines that own its sections",

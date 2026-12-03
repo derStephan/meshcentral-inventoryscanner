@@ -51,7 +51,7 @@
             Promise.all([
                 post('os_status', {}), post('wg_status', {}), post('dr_status', {}), post('lic_status', {}), post('sw_fleet', {}),
                 post('lu_status', {}), post('sy_status', {}), post('net_status', {}), post('tsk_status', {}),
-                post('sta_status', {}), post('svc_status', {}), post('sh_status', {}), post('gp_status', {}), post('sr_status', {}), post('gp_status', {})
+                post('sta_status', {}), post('svc_status', {}), post('sh_status', {}), post('gp_status', {}), post('sr_status', {}), post('pr_status', {})
             ]).then(function (rs) {
                 var byId = {};
                 function ensure(d) {
@@ -224,6 +224,23 @@
                     e.srError = d.last ? (d.last.error || '') : '';
                     e.srPending = d.pending || null;
                 });
+                ((rs[14] && rs[14].devices) || []).forEach(function (d) {
+                    var e = ensure(d);
+                    e.prCount = d.last ? (d.last.machine || 0) : null;
+                    e.prTotal = d.last ? (d.last.printers || 0) : 0;
+                    e.prShared = d.last ? (d.last.shared || 0) : 0;
+                    e.prAttention = d.last ? (d.last.attention || 0) : 0;
+                    e.prJobs = d.last ? (d.last.jobs || 0) : 0;
+                    e.prConns = d.last ? (d.last.connections || 0) : 0;
+                    e.prPorts = d.last ? (d.last.ports || 0) : 0;
+                    e.prDrivers = d.last ? (d.last.drivers || 0) : 0;
+                    e.prSpooler = d.last ? (d.last.spooler || '') : '';
+                    e.prAdmin = d.last ? (d.last.admin === true) : null;
+                    e.prRunAs = d.last ? (d.last.runAs || '') : '';
+                    e.prTime = d.last ? (d.last.listTime || d.last.time) : '';
+                    e.prError = d.last ? (d.last.error || '') : '';
+                    e.prPending = d.pending || null;
+                });
                 var arr = Object.keys(byId).map(function (k) { return byId[k]; });
                 dlApp.byId = byId; dlApp.devices = arr;
                 var cur = (rs[0] && rs[0].current) || {};
@@ -242,7 +259,7 @@
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
             var busy = dlApp.devices.some(function (d) {
                 return !!d.wgPending || !!d.luPending || !!d.syPending || !!d.netPending || !!d.tskPending ||
-                    !!d.staPending || !!d.svcPending || !!d.shPending || !!d.gpPending || !!d.srPending || !!d.osPending || !!d.wuPending || !!d.rbPending;
+                    !!d.staPending || !!d.svcPending || !!d.shPending || !!d.gpPending || !!d.srPending || !!d.prPending || !!d.osPending || !!d.wuPending || !!d.rbPending;
             });
             if (!busy) { return; }
             if (currentSub === 'devicelist') { dlPollTimer = setTimeout(loadDeviceList, 10000); }
@@ -294,6 +311,9 @@
                 // v6.5.0: the Restrictions column sorts by how much a device is restricted - a Disallowed default level first,
                 // then the number of blocking rules (SRP Disallowed plus AppLocker Deny), then the total number of rules.
                 case 'restrictions': return (d.srCount == null) ? -1 : (((d.srDefault === '0') ? 100000 : 0) + ((d.srDisallowed || 0) + (d.srAlDeny || 0)) * 100 + ((d.srCount || 0) + (d.srAl || 0)));
+                // v6.7.0: the Printers column sorts by what needs a look - a printer in a state that is not the
+                // normal one first, then the shared ones, then the count
+                case 'printers': return (d.prCount == null) ? -1 : ((d.prAttention || 0) * 1000 + (d.prShared || 0) * 10 + (d.prCount || 0));
                 case 'apps': return (d.appUpdates == null) ? -1 : (d.appUpdates || 0);
                 case 'osstate': return (d.osState === 'urgent') ? 3 : ((d.osState === 'available') ? 2 : ((d.osState === 'unknown') ? 1 : 0));
                 default: return String(d.given || d.host || '').toLowerCase();
@@ -399,12 +419,23 @@
                                     + (d.srAppid && String(d.srAppid).toLowerCase() !== 'running' ? ' &middot; <b style="color:#a60" title="AppLocker rules are not enforced while that service is not running">AppID ' + esc(d.srAppid) + '</b>' : '')
                                     + (d.srAgent === false ? ' &middot; <span title="the agent executable is unknown, so no change can be checked against it">agent unknown</span>' : '')
                                     + (d.srAdmin === false ? ' &middot; <span title="the agent runs as ' + esc(d.srRunAs) + '">no admin rights</span>' : '') + '</div>'))) + '</td>'
+                                    + '<td style="font-size:11px" title="' + esc(d.prTime ? ('read ' + fmtLocal(d.prTime)) : 'never read') + (d.prError ? (' - ' + d.prError) : '')
+                                    + (d.prAdmin === false ? ' - this agent has no administrator rights, so no printer of this device can be changed' : '')
+                                    + ((d.prSpooler && String(d.prSpooler).toLowerCase() !== 'running' && String(d.prSpooler).toLowerCase() !== 'active') ? (' - the print spooler service is ' + d.prSpooler) : '') + '">'
+                                    + (d.prPending ? '<span style="color:#06c">reading...</span>'
+                                    : (d.prCount == null ? '<span style="color:#888">-</span>'
+                                    : ((d.prCount || 0) + ' <span class="hint">printer(s)</span>'
+                                    + (d.prAttention ? ' <b style="color:#a33" title="printer(s) whose state is not the normal one, in the device own words">' + d.prAttention + ' attention</b>' : '')
+                                    + '<div class="hint">' + (d.prShared ? (d.prShared + ' shared') : 'none shared')
+                                    + (d.prConns ? ' &middot; ' + d.prConns + ' connection(s)' : '')
+                                    + (d.prJobs ? ' &middot; ' + d.prJobs + ' job(s) queued' : '')
+                                    + (d.prAdmin === false ? ' &middot; <span title="the agent runs as ' + esc(d.prRunAs) + '">no admin rights</span>' : '') + '</div>'))) + '</td>'
                     + '<td style="font-size:11px">' + apps + '</td>'
                     + '<td style="font-size:11px">' + oss + '</td>'
                     + '<td><button class="rowbtn act" data-dlact="manage" data-id="' + esc(d.id) + '" data-help="dl.manage">Manage</button></td>'
                     + '</tr>';
             }
-            if (html === '') { html = '<tr><td colspan="18" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="19" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
@@ -421,6 +452,7 @@
             var lh = 0, lSh = 0, lOpen = 0, lBroken = 0;
                 var lg = 0, lGp = 0, lGpUndef = 0, lGpDom = 0;
                 var lr = 0, lSr = 0, lSrBlock = 0, lSrLocked = 0;
+            var lp = 0, lPr = 0, lPrAtt = 0, lPrShared = 0;
             for (var qi = 0; qi < dlApp.devices.length; qi++) {
                 var x = dlApp.devices[qi];
                 if (x.users != null) { lu++; tu += x.users || 0; ta += x.usersAdmin || 0; to += x.usersOrphan || 0; }
@@ -432,6 +464,7 @@
                 if (x.shTotal != null) { lh++; lSh += x.shTotal || 0; lOpen += x.shOpen || 0; lBroken += x.shBroken || 0; }
                 if (x.gpValues != null) { lg++; lGp += x.gpValues || 0; lGpUndef += x.gpUnknown || 0; if (x.gpDomain) { lGpDom++; } }
                 if (x.srCount != null) { lr++; lSr += (x.srCount || 0) + (x.srAl || 0); lSrBlock += (x.srDisallowed || 0) + (x.srAlDeny || 0); if (x.srDefault === '0') { lSrLocked++; } }
+                if (x.prCount != null) { lp++; lPr += x.prCount || 0; lPrAtt += x.prAttention || 0; lPrShared += x.prShared || 0; }
             }
             var ut = $('dlUsersTotal'); if (ut) { ut.innerHTML = lu ? ('<span title="' + ta + ' of them administrator(s)">&Sigma; ' + tu + '</span>' + (to ? ' <b style="color:#a33">' + to + '</b>' : '')) : ''; }
             var et = $('dlEventsTotal'); if (et) { et.innerHTML = le ? ('<span title="' + le + ' device(s) with a stored collection">&Sigma; ' + te + '</span>' + (terr ? ' <b style="color:#a33">' + terr + '</b>' : '')) : ''; }
@@ -441,6 +474,7 @@
             var vt = $('dlSvcTotal'); if (vt) { vt.innerHTML = lv ? ('<span title="' + lRun + ' running of ' + lSvc + ' service(s) over ' + lv + ' device(s)">&Sigma; ' + lSvc + '</span>' + (lDown ? ' <b style="color:#a33">' + lDown + ' down</b>' : '')) : ''; }
             var ht = $('dlShTotal'); if (ht) { ht.innerHTML = lh ? ('<span title="' + lSh + ' share(s) over ' + lh + ' device(s)' + (lOpen ? (', ' + lOpen + ' open to everyone') : '') + (lBroken ? (', ' + lBroken + ' with a missing folder') : '') + '">&Sigma; ' + lSh + (lOpen ? (' <b style="color:#a33">' + lOpen + '</b>') : '') + '</span>') : ''; }
             var gt = $('dlGpTotal'); if (gt) { gt.innerHTML = lg ? ('<span title="' + lGp + ' policy value(s) over ' + lg + ' device(s)' + (lGpUndef ? (', ' + lGpUndef + ' of them declared by no definition of their device') : '') + (lGpDom ? (', ' + lGpDom + ' domain member(s)') : '') + '">&Sigma; ' + lGp + (lGpUndef ? (' <b style="color:#8a6d3b">' + lGpUndef + '</b>') : '') + '</span>') : ''; }
+            var pt = $('dlPrTotal'); if (pt) { pt.innerHTML = lp ? ('<span title="' + lPr + ' printer(s) over ' + lp + ' device(s)' + (lPrShared ? (', ' + lPrShared + ' of them shared') : '') + (lPrAtt ? (', ' + lPrAtt + ' in a state that is not the normal one') : '') + '">&Sigma; ' + lPr + (lPrAtt ? (' <b style="color:#a33">' + lPrAtt + '</b>') : '') + '</span>') : ''; }
             var rt = $('dlSrTotal'); if (rt) { rt.innerHTML = lr ? ('<span title="' + lSr + ' restriction rule(s) over ' + lr + ' device(s)' + (lSrBlock ? (', ' + lSrBlock + ' of them blocking programs') : '') + (lSrLocked ? (', ' + lSrLocked + ' with a Disallowed default level') : '') + '">&Sigma; ' + lSr + (lSrBlock ? (' <b style="color:#a33">' + lSrBlock + '</b>') : '') + '</span>') : ''; }
         }
 
@@ -505,6 +539,12 @@
                     key: 'shares', label: 'Shared folders', items: [
                         { key: 'shwin', label: 'File shares (Windows)', help: 'br.shwin', ok: isWin, why: 'SMB file shares are a Windows server feature - on a Linux device this plugin lists Samba and NFS instead.' },
                         { key: 'shnix', label: 'Shares (Samba & NFS)', help: 'br.shnix', ok: isLin, why: 'Samba and NFS exports are the Linux sharing facilities; a Windows device shares through SMB.' }
+                    ]
+                },
+                {
+                    key: 'printing', label: 'Printing', items: [
+                        { key: 'prqueue', label: 'Printers', help: 'br.prqueue', ok: isWL, why: noOs },
+                        { key: 'prports', label: 'Ports & drivers', help: 'br.prports', ok: isWL, why: noOs }
                     ]
                 },
                 {
@@ -599,13 +639,14 @@
                 post('tsk_get', { nodeId: id }).catch(function () { return {}; }),
                 post('sta_get', { nodeId: id }).catch(function () { return {}; }),
                 post('svc_get', { nodeId: id }).catch(function () { return {}; }),
-        post('sh_get', { nodeId: id }).catch(function () { return {}; }),
-        post('gp_get', { nodeId: id }).catch(function () { return {}; }),
-        post('sr_get', { nodeId: id }).catch(function () { return {}; })
+                post('sh_get', { nodeId: id }).catch(function () { return {}; }),
+                post('gp_get', { nodeId: id }).catch(function () { return {}; }),
+                post('sr_get', { nodeId: id }).catch(function () { return {}; }),
+                post('pr_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
-                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {} };
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {} };
                 dlApp.details[id] = dlg;
                 if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
             }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
@@ -695,6 +736,8 @@
                 case 'gpgpo': return gpGpoPane(dev, dlg.gp || {});
                 case 'srp': return srSrpPane(dev, dlg.sr || {});
                 case 'applocker': return srAlPane(dev, dlg.sr || {});
+                case 'prqueue': return prQueuePane(dev, dlg.pr || {});
+                case 'prports': return prPortsPane(dev, dlg.pr || {});
                 case 'taskswin': return tskWinPane(dev, dlg.tsk || {});
                 case 'cron': return tskCronPane(dev, dlg.tsk || {});
                 case 'timers': return tskTimersPane(dev, dlg.tsk || {});
@@ -960,6 +1003,7 @@
             { type: 'shares', label: 'Shared folders (shared-folders.log)' },
             { type: 'policies', label: 'Group policies (group-policies.log)' },
             { type: 'restrictions', label: 'Software restrictions (software-restrictions.log)' },
+            { type: 'printers', label: 'Printers (printers.log)' },
             { type: 'templates', label: 'Device templates (device-templates.log)' },
             { type: 'syslog', label: 'Logs & events collection (syslog-collection.log)' },
             { type: 'license', label: 'License collection (license-collection.log)' },
@@ -1085,6 +1129,7 @@
             else if (act.indexOf('sh') === 0) { shAct(act, id, b); }
             else if (act.indexOf('gp') === 0) { gpAct(act, id, b); }
             else if (act.indexOf('sr') === 0 || act.indexOf('al') === 0) { srAct(act, id, b); }
+            else if (act.indexOf('pr') === 0) { prAct(act, id, b); }
             // ---- local account mutations (data-only ops, validated server-side) ----
             else if (act === 'lupwfill') {
                 var cell0 = dlScopeOf(b);
@@ -1202,6 +1247,7 @@
             if (t && t.className && String(t.className).indexOf('sh-q') >= 0) { shFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (t && t.className && String(t.className).indexOf('gp-q') >= 0) { gpFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (t && t.className && String(t.className).indexOf('sr-q') >= 0) { srFilterRows(dlScopeOf(t), t.value || ''); return; }
+            if (t && t.className && String(t.className).indexOf('pr-q') >= 0) { prFilterRows(dlScopeOf(t), t.value || ''); return; }
             if (!t || !t.className || String(t.className).indexOf('dlsy-q') < 0) { return; }
             var did = t.getAttribute('data-id');
             var box = this.querySelector('.dlsy-list');

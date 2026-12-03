@@ -69,6 +69,12 @@
                     ]
                 },
                 {
+                    key: 'printing', label: 'Printing', items: [
+                        { key: 'prlist', label: 'Read printers', help: 'bk.prlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'prset', label: 'Add or change one printer', help: 'bk.prset', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
                     key: 'restrict', label: 'Software restrictions', items: [
                         { key: 'srlist', label: 'Read restriction policies', help: 'bk.srlist', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' },
                         { key: 'srset', label: 'Add one restriction rule', help: 'bk.srset', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' }
@@ -203,6 +209,34 @@
                     + '<input id="bkSrName" type="text" class="filter-input" style="min-width:170px" placeholder="rule name (AppLocker)" data-help="bk.srname">'
                     + '<input id="bkSrDesc" type="text" class="filter-input" style="min-width:170px" placeholder="description (optional)"></div>'
                     + '<div class="hint">Only the fields of the chosen kind are sent. A publisher or hash rule is built from the FILE on each device - AppLocker computes its own digest, which is not the same value a file hash tool reports, and an unsigned file is refused with that reason instead of producing a rule that matches nothing. Every device tests the candidate against its own agent executable first and refuses a rule that would block it.</div>';
+            } else if (key === 'prset') {
+                extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
+                    + '<select id="bkPrOp" class="filter-select" data-help="bk.prop">'
+                    + '<option value="add">add a printer / queue</option>'
+                    + '<option value="change">change a printer / queue</option>'
+                    + '<option value="share">share it</option>'
+                    + '<option value="unshare">stop sharing it</option>'
+                    + '<option value="addport">add a port (Windows only)</option>'
+                    + '<option value="config">write the default configuration</option>'
+                    + '<option value="enable">resume a queue (Linux only)</option>'
+                    + '<option value="disable">stop a queue (Linux only)</option></select>'
+                    + '<input id="bkPrName" type="text" class="filter-input" style="min-width:190px" placeholder="printer (or port) name" data-help="bk.prname">'
+                    + '<input id="bkPrDriver" type="text" class="filter-input" style="min-width:230px" placeholder="Windows: driver name, exactly as that device lists it" data-help="bk.prdriver">'
+                    + '<input id="bkPrPort" type="text" class="filter-input" style="min-width:150px" placeholder="Windows: port name" data-help="bk.prport"></div>'
+                    + '<div class="mbar"><input id="bkPrUri" type="text" class="filter-input" style="min-width:250px" placeholder="Linux: device URI, e.g. socket://10.0.0.9:9100" data-help="bk.pruri">'
+                    + '<input id="bkPrModel" type="text" class="filter-input" style="min-width:230px" placeholder="Linux: driver / model" data-help="bk.prmodel">'
+                    + '<input id="bkPrShare" type="text" class="filter-input" style="min-width:150px" placeholder="share name" data-help="bk.prshare">'
+                    + '<input id="bkPrLoc" type="text" class="filter-input" style="min-width:140px" placeholder="location (optional)">'
+                    + '<input id="bkPrComment" type="text" class="filter-input" style="min-width:170px" placeholder="comment / description (optional)"></div>'
+                    + '<div class="mbar"><select id="bkPrKind" class="filter-select" data-help="bk.prkind"><option value="tcpip">port: TCP/IP</option><option value="lpr">port: LPR</option><option value="local">port: local (a name only)</option></select>'
+                    + '<input id="bkPrHost" type="text" class="filter-input" style="min-width:150px" placeholder="port: host address or name" data-help="bk.prhost">'
+                    + '<input id="bkPrNumber" type="text" class="filter-input" style="min-width:80px" placeholder="port: 9100" data-help="bk.prnumber">'
+                    + '<select id="bkPrDuplex" class="filter-select" data-help="bk.prduplex"><option value="">duplex: keep</option><option value="OneSided">OneSided</option><option value="TwoSidedLongEdge">TwoSidedLongEdge</option><option value="TwoSidedShortEdge">TwoSidedShortEdge</option></select>'
+                    + '<input id="bkPrPaper" type="text" class="filter-input" style="min-width:100px" placeholder="paper, e.g. A4" data-help="bk.prpaper">'
+                    + '<select id="bkPrColor" class="filter-select" data-help="bk.prcolor"><option value="">colour: keep</option><option value="true">colour</option><option value="false">mono</option></select>'
+                    + '<select id="bkPrCollate" class="filter-select" data-help="bk.prcollate"><option value="">collate: keep</option><option value="true">collated</option><option value="false">uncollated</option></select>'
+                    + '<input id="bkPrOpts" type="text" class="filter-input" style="min-width:230px" placeholder="Linux: Duplex=..., PageSize=..." data-help="bk.propts"></div>'
+                    + '<div class="hint">Only the fields of the chosen operation are sent, and the definition is validated AGAIN on every device with that device&#39;s own platform - a Windows printer needs a driver that device has and a port that exists, a Linux queue needs a device URI and a driver. A driver is never installed: a device that does not have the named one is reported as skipped with that reason, and the drivers it does have are listed in its Manage dialog. Deleting, renaming and deleting a port are per device only, because a name means something different on every machine. Offline, unsupported and busy devices are reported as skipped, never queued.</div>';
             } else if (key === 'gpforce') {
                 extra = '<div class="hint">One <code>gpupdate /force</code> per device, started in parallel. Measured at about 75 seconds per device on a domain member - the page keeps polling while runs are in flight. It writes no value of its own, but it applies the policy the domain and the local machine define.</div>';
             } else if (key === 'syslogs') {
@@ -265,6 +299,8 @@
                 case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
                 case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
             case 'dtapply': return 'Applies ONE stored device template to every selected online device: the packages it names plus its configuration in up to seven areas (startup programs, services, shared folders, network settings, scheduled tasks, group policies, software restrictions). The sections run ONE AT A TIME per device, each through the engine that owns it with that engine\'s own validation and device-side guards - a template bypasses nothing. It is additive only: it never deletes, stops or restarts anything, and it carries no local account and no password. The packages are handed to the deployment engine when every device run has finished, so an installer that restarts the machine cannot lose configuration. Offline, unsupported and busy devices are reported as skipped with a reason, never queued. Templates are maintained under Devices &gt; Templates.';
+                case 'prlist': return 'Runs the READ-ONLY printer listing on every selected online device and stores one answer per device: on Windows every printer with its driver, port, share, state, queue depth and default configuration, every port with its kind, every installed driver and the connections and default printers of the signed-in accounts; on Linux the CUPS queues with their device URI, state and options, plus the backends and driver models an add may name. Nothing is changed.';
+                case 'prset': return 'Writes ONE printer definition to every selected online device, one run per device - the shape the group-policy and restriction bulk writes established: a single definition, an explicit acknowledgement naming the number of devices, one result per device, and every device still running its own guards. A connection to another machine&#39;s share is never changed, a printer with jobs in its queue is never deleted and a driver is never installed. The definition is validated per device with that device&#39;s platform, so a Windows-only field is refused on Linux with the reason and the other way round.';
                 default: return '';
             }
         }
@@ -362,6 +398,52 @@
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
+            if (key === 'prset') {
+                var pk = ($('bkPrOp') || {}).value || 'add';
+                var pnm = (($('bkPrName') || {}).value || '').trim();
+                if (!pnm) { showMsg('bkMsg', 'A printer (or port) name is required.', false); return; }
+                var op = { op: pk, name: pnm };
+                var txt = function (i) { var e = $(i); return e ? String(e.value || '').trim() : ''; };
+                var miss = '';
+                if (pk === 'add' || pk === 'change') {
+                    if (txt('bkPrDriver')) { op.driver = txt('bkPrDriver'); }
+                    if (txt('bkPrPort')) { op.port = txt('bkPrPort'); }
+                    if (txt('bkPrUri')) { op.uri = txt('bkPrUri'); }
+                    if (txt('bkPrModel')) { op.model = txt('bkPrModel'); }
+                    if (txt('bkPrComment')) { op.comment = txt('bkPrComment'); op.info = txt('bkPrComment'); }
+                    if (txt('bkPrLoc')) { op.location = txt('bkPrLoc'); }
+                    if (pk === 'add' && !op.driver && !op.uri) { miss = 'an add needs a driver and a port (Windows) or a device URI and a driver (Linux)'; }
+                    if (pk === 'change' && !op.driver && !op.port && !op.uri && !op.model && !op.comment && !op.location) { miss = 'a change needs at least one field'; }
+                } else if (pk === 'share') {
+                    if (!txt('bkPrShare')) { miss = 'sharing needs a share name'; } else { op.shareName = txt('bkPrShare'); }
+                } else if (pk === 'addport') {
+                    op.kind = ($('bkPrKind') || {}).value || 'tcpip';
+                    if (op.kind !== 'local') {
+                        if (!txt('bkPrHost')) { miss = 'a ' + op.kind + ' port needs a host address or name'; } else { op.host = txt('bkPrHost'); }
+                        if (op.kind === 'tcpip') {
+                            var pnu = parseInt(txt('bkPrNumber'), 10);
+                            if (isNaN(pnu) || pnu < 1 || pnu > 65535) { miss = 'a TCP/IP port needs a port number (1-65535) - 9100 is the usual raw printing port'; } else { op.number = pnu; }
+                        }
+                    }
+                } else if (pk === 'config') {
+                    if (($('bkPrDuplex') || {}).value) { op.duplex = ($('bkPrDuplex') || {}).value; }
+                    if (txt('bkPrPaper')) { op.paper = txt('bkPrPaper'); }
+                    if (($('bkPrColor') || {}).value !== '') { op.color = (($('bkPrColor') || {}).value === 'true'); }
+                    if (($('bkPrCollate') || {}).value !== '') { op.collate = (($('bkPrCollate') || {}).value === 'true'); }
+                    if (txt('bkPrOpts')) { op.options = txt('bkPrOpts').split(','); }
+                    if (!op.duplex && !op.paper && op.color == null && op.collate == null && !op.options) { miss = 'a configuration needs at least one field'; }
+                }
+                if (miss) { showMsg('bkMsg', miss, false); return; }
+                var ptxt = pk + ' ' + pnm + (op.driver ? (' driver ' + op.driver) : '') + (op.port ? (' port ' + op.port) : '') + (op.uri ? (' device ' + op.uri) : '') + (op.shareName ? (' shared as ' + op.shareName) : '');
+                if (!window.confirm('Write this printer definition to ' + ids.length + ' selected online device(s)?' + String.fromCharCode(10) + String.fromCharCode(10) + ptxt + String.fromCharCode(10) + String.fromCharCode(10) + 'One run per device. Each device validates the definition with its own platform and its own guards: a connection to another machine is never changed, a printer with jobs in its queue is never deleted, and a driver is never installed - a device without the named driver is reported as skipped.')) { return; }
+                post('pr_bulk_apply', { nodeIds: csv, riskAck: 'true', op: JSON.stringify(op) }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var skp = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    showMsg('bkMsg', 'Printer definition started on ' + d.started + ' device(s).' + (skp ? ' Skipped: ' + skp : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
             if (key === 'gpset') {
                 var gh = ($('bkGpHive') || {}).value || 'hklm';
                 var gpa = (($('bkGpPath') || {}).value || '').trim();
@@ -399,7 +481,7 @@
                 return;
             }
             if (key === 'syslogs' && !window.confirm('Read the error/warning events of ' + ids.length + ' selected device(s)? This is read-only on every device.')) { return; }
-            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', gplist: 'gp_list', srlist: 'sr_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
+            var route = { users: 'lu_list', syslogs: 'sy_collect', netlist: 'net_list', tsklist: 'tsk_list', stalist: 'sta_list', svclist: 'svc_list', shlist: 'sh_list', gplist: 'gp_list', srlist: 'sr_list', prlist: 'pr_list', licenses: 'lic_collect', troubleshoot: 'wu_repair' }[key];
             if (!route) { showMsg('bkMsg', 'This option has no batch run.', false); return; }
             Promise.all(ids.map(function (id) { return post(route, { nodeId: id }); })).then(function (rs) {
                 var errs = rs.filter(function (r) { return r && r.error; });

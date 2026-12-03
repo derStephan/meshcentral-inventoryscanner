@@ -87,6 +87,49 @@ function pluginSrc() {
     return s;
 }
 
+// A missing `fi`/`esac`/`done` is invisible to the PowerShell parser and, on a machine without a POSIX
+// shell, to `sh -n` too (it SKIPs there) - the v6.3.0 Linux apply script reached CI with one. This scanner
+// is pure JS: it carries the quote state ACROSS lines (a script may open a double quote on one line and
+// close it on the next), skips here-doc bodies, and then demands that every block keyword is closed.
+function shShellBalanced(src) {
+    var lines = src.split(String.fromCharCode(10)), q = null, hd = null, depth = 0, stack = [], bad = [];
+    for (var li = 0; li < lines.length; li++) {
+        var raw = lines[li], no = li + 1;
+        if (hd) { if (raw.replace(/^\s+/, '') === hd) { hd = null; } continue; }
+        var code = '', pend = null;
+        for (var i = 0; i < raw.length; i++) {
+            var c = raw.charAt(i);
+            if (q === "'") { if (c === "'") { q = null; } continue; }
+            if (q === '"') { if (c === '\\') { i++; continue; } if (c === '"') { q = null; } continue; }
+            if (c === '\\') { code += ' '; i++; continue; }
+            if (c === "'" || c === '"') { q = c; continue; }
+            if (c === '#') { break; }
+            if (c === '<' && raw.charAt(i + 1) === '<') {
+                var j = i + 2; if (raw.charAt(j) === '-') { j++; }
+                while (j < raw.length && (raw.charAt(j) === ' ' || raw.charAt(j) === '\t')) { j++; }
+                var nm = '', qc = raw.charAt(j);
+                if (qc === "'" || qc === '"') { j++; while (j < raw.length && raw.charAt(j) !== qc) { nm += raw.charAt(j); j++; } }
+                else { while (j < raw.length && /[A-Za-z0-9_]/.test(raw.charAt(j))) { nm += raw.charAt(j); j++; } }
+                if (nm) { pend = nm; i = j; code += ' '; continue; }
+            }
+            code += c;
+        }
+        var ws = code.match(/\b(if|fi|case|esac|while|until|for|done)\b/g) || [];
+        ws.forEach(function (w) {
+            if (w === 'if' || w === 'case' || w === 'while' || w === 'until' || w === 'for') { depth++; stack.push(w + '@' + no); return; }
+            depth--;
+            var open = stack.pop();
+            var want = (w === 'fi') ? 'if' : ((w === 'esac') ? 'case' : null);
+            if (want && open && open.indexOf(want + '@') !== 0) { bad.push('line ' + no + ': ' + w + ' closes ' + open); }
+            if (depth < 0) { bad.push('line ' + no + ': ' + w + ' with nothing open'); depth = 0; }
+        });
+        if (pend) { hd = pend; }
+    }
+    if (q) { bad.push('unterminated quote'); }
+    if (hd) { bad.push('here-doc ' + hd + ' never terminated'); }
+    return { ok: (depth === 0 && bad.length === 0), depth: depth, open: stack, bad: bad };
+}
+
 // ---------- fixtures ----------
 const nodes = [
     { _id: 'node//d1', meshid: 'mesh//grp1', rname: 'host1', name: 'Given1', osdesc: 'Windows 10' },
@@ -6671,48 +6714,6 @@ steps.push(function (next) {
             hps.map(function (r) { return r && String(r.text).trim(); }).join('/'));
     }
 
-    // A missing `fi`/`esac`/`done` is invisible to the PowerShell parser and, on a machine without a POSIX
-    // shell, to `sh -n` too (it SKIPs there) - the v6.3.0 Linux apply script reached CI with one. This scanner
-    // is pure JS: it carries the quote state ACROSS lines (a script may open a double quote on one line and
-    // close it on the next), skips here-doc bodies, and then demands that every block keyword is closed.
-    function shShellBalanced(src) {
-        var lines = src.split(String.fromCharCode(10)), q = null, hd = null, depth = 0, stack = [], bad = [];
-        for (var li = 0; li < lines.length; li++) {
-            var raw = lines[li], no = li + 1;
-            if (hd) { if (raw.replace(/^\s+/, '') === hd) { hd = null; } continue; }
-            var code = '', pend = null;
-            for (var i = 0; i < raw.length; i++) {
-                var c = raw.charAt(i);
-                if (q === "'") { if (c === "'") { q = null; } continue; }
-                if (q === '"') { if (c === '\\') { i++; continue; } if (c === '"') { q = null; } continue; }
-                if (c === '\\') { code += ' '; i++; continue; }
-                if (c === "'" || c === '"') { q = c; continue; }
-                if (c === '#') { break; }
-                if (c === '<' && raw.charAt(i + 1) === '<') {
-                    var j = i + 2; if (raw.charAt(j) === '-') { j++; }
-                    while (j < raw.length && (raw.charAt(j) === ' ' || raw.charAt(j) === '\t')) { j++; }
-                    var nm = '', qc = raw.charAt(j);
-                    if (qc === "'" || qc === '"') { j++; while (j < raw.length && raw.charAt(j) !== qc) { nm += raw.charAt(j); j++; } }
-                    else { while (j < raw.length && /[A-Za-z0-9_]/.test(raw.charAt(j))) { nm += raw.charAt(j); j++; } }
-                    if (nm) { pend = nm; i = j; code += ' '; continue; }
-                }
-                code += c;
-            }
-            var ws = code.match(/\b(if|fi|case|esac|while|until|for|done)\b/g) || [];
-            ws.forEach(function (w) {
-                if (w === 'if' || w === 'case' || w === 'while' || w === 'until' || w === 'for') { depth++; stack.push(w + '@' + no); return; }
-                depth--;
-                var open = stack.pop();
-                var want = (w === 'fi') ? 'if' : ((w === 'esac') ? 'case' : null);
-                if (want && open && open.indexOf(want + '@') !== 0) { bad.push('line ' + no + ': ' + w + ' closes ' + open); }
-                if (depth < 0) { bad.push('line ' + no + ': ' + w + ' with nothing open'); depth = 0; }
-            });
-            if (pend) { hd = pend; }
-        }
-        if (q) { bad.push('unterminated quote'); }
-        if (hd) { bad.push('here-doc ' + hd + ' never terminated'); }
-        return { ok: (depth === 0 && bad.length === 0), depth: depth, open: stack, bad: bad };
-    }
     var hBal = [['the Linux listing', hLin], ['the Linux apply run', hLinApply]].map(function (p) {
         var r = shShellBalanced(p[1]);
         return p[0] + (r.ok ? ' balanced' : ' UNBALANCED depth=' + r.depth + ' open=' + r.open.join(',') + ' ' + r.bad.join(' | '));
@@ -8043,15 +8044,20 @@ steps.push(function (next) {
     };
 
     // (a) the store: what dt_list answers before anything exists
-    check('v6.6.0 dt_list: an empty store still names the seven sections with their additive vocabulary, the excluded engines and the caveats',
+    check('v6.6.0 dt_list: an empty store still names the eight sections with their additive vocabulary, the excluded engines and the caveats',
         (function () {
             var l = dtPost(oT, { action: 'dt_list' });
-            return Array.isArray(l.templates) && l.templates.length === 0 && l.sections.length === 7 &&
-                l.sections[0].key === 'startup' && l.sections[6].key === 'restrictions' &&
-                l.sections[6].platforms === 'windows' && l.sections[0].platforms === 'windows+linux' &&
-                l.sections[6].allowed.join(',') === obj.DT_ALLOWED.sr.join(',') &&
+            var byKey = {};
+            (l.sections || []).forEach(function (x) { byKey[x.key] = x; });
+            return Array.isArray(l.templates) && l.templates.length === 0 && l.sections.length === 8 &&
+                l.sections[0].key === 'startup' && (byKey.restrictions || {}).platforms === 'windows' &&
+                (byKey.startup || {}).platforms === 'windows+linux' &&
+                (byKey.restrictions || {}).allowed.join(',') === obj.DT_ALLOWED.sr.join(',') &&
+                (byKey.printers || {}).allowed.join(',') === obj.DT_ALLOWED.pr.join(',') &&
+                (byKey.printers || {}).platforms === 'windows+linux' &&
+                l.sections.map(function (x) { return x.key; }).join(',') === 'startup,services,shares,network,tasks,printers,grouppolicy,restrictions' &&
                 /never stores a password/.test(l.excluded.localusers || '') &&
-                l.caveats.length === 4 && l.limits.devices === 200 && l.limits.ops === 20 && l.running === 0;
+                l.caveats.length === 5 && l.limits.devices === 200 && l.limits.ops === 20 && l.running === 0;
         })());
 
     // (b) dt_save: the gates
@@ -8104,7 +8110,7 @@ steps.push(function (next) {
             var tv = g.template || {};
             return tv.name === 'Neuer Arbeitsplatz' && (tv.counts || {}).total === 4 &&
                 ((tv.packages || [])[0] || {}).exists === false && (g.missing || []).length === 1 &&
-                (g.refusals || []).length > 15 && (g.caveats || []).length === 4 &&
+                (g.refusals || []).length > 15 && (g.caveats || []).length === 5 &&
                 /Unknown template/.test(bad.error || '') && /Unknown template/.test(proto.error || '');
         })());
     check('v6.6.0 dt_get: the LABEL of a definition carries no path, no pattern and no value (it is what a list row and a log line may show), while the definition itself travels in full so the editor cannot lose a field when it re-saves',
@@ -8430,6 +8436,642 @@ steps.push(function (next) {
         })());
 
     tidy(oT);
+    next();
+});
+
+// ---- v6.7.0 (issue #24): printers - show, add, change, delete and share them on a device or in bulk. Every rule
+//      below was measured on a real Windows 11 with three printers first; the measurements are in the header of
+//      lib/printers.js. The mock listing IS that machine's answer, German text included, so the base64 transport
+//      is exercised with a non-ASCII value the way the v5.8.1 rule demands. ----
+steps.push(function (next) {
+    // The mock db answers synchronously, so a route call reads like a function (the flat pattern the v6.5.0 step
+    // established - a throw inside twenty nested callbacks surfaces as somebody else's failure).
+    function prPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    /** Clear every watchdog this step armed, so the process can exit (a setTimeout holds the event loop). */
+    function tidy(o) {
+        for (var k in o.prPending) {
+            if (o.prPending[k] && o.prPending[k].timer) { clearTimeout(o.prPending[k].timer); }
+            delete o.prPending[k];
+        }
+    }
+    /** The answer line a device sends: the marker, then base64 of the UTF-8 JSON (the v5.8.1 transport). */
+    function answer(o, payload) { return o.PR_MARKER + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'); }
+
+    var dpP = workdir.tmpDir('invscanner-pr-' + Date.now()); fs.mkdirSync(dpP, { recursive: true });
+    var pNodes = [
+        { _id: 'node//p1', meshid: 'mesh//grp1', rname: 'pr-win', name: 'PrWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//p2', meshid: 'mesh//grp1', rname: 'pr-lin', name: 'PrLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//p3', meshid: 'mesh//grp1', rname: 'pr-off', name: 'PrOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//p4', meshid: 'mesh//grp1', rname: 'pr-mac', name: 'PrMac', osdesc: 'Apple macOS 15' },
+        { _id: 'node//p5', meshid: 'mesh//grp1', rname: 'pr-win2', name: 'PrWin2', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbP = {
+        GetAllType: function (t, cb) { cb(null, t === 'node' ? pNodes.slice() : meshes.slice()); },
+        Get: function (id, cb) { cb(null, pNodes.filter(function (x) { return x._id === id; })); }
+    };
+    var sentP = [];
+    // p3 has NO agent (offline), p4 is macOS (an unsupported platform although online)
+    var agentsP = {
+        'node//p1': { send: function (m) { sentP.push(JSON.parse(m)); } },
+        'node//p2': { send: function (m) { sentP.push(JSON.parse(m)); } },
+        'node//p4': { send: function (m) { sentP.push(JSON.parse(m)); } },
+        'node//p5': { send: function (m) { sentP.push(JSON.parse(m)); } }
+    };
+    var oP = factory({
+        parent: {
+            db: dbP, datapath: dpP, debug: function () { }, config: { settings: {} },
+            webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsP }, DispatchEvent: function () { }
+        }
+    });
+    oP.prLoadResults();
+
+    // the measured listing of the audit machine: two local printers, one connection of the agent's own account,
+    // one printer with three jobs in its queue, one in a state that is not "Normal", and one connection read from
+    // a signed-in user's hive. Plus the ten local ports, a TCP/IP port, a discovered one and an unused one.
+    var WIN_LIST = {
+        printers: [
+            { name: 'OneNote (Desktop)', type: 'Local', scope: 'machine', user: '', driver: 'Send to Microsoft OneNote 16 Driver', port: 'nul:', shared: false, shareName: '', published: false, status: 'Normal', jobs: 0, comment: '', location: '', datatype: 'RAW', printProcessor: 'winprint', priority: 1, defaultPriority: 0, keepJobs: false, sddl: '', duplex: 'OneSided', paper: 'A4', color: true, collate: true, cfgError: '' },
+            { name: 'Microsoft Print to PDF', type: 'Local', scope: 'machine', user: '', driver: 'Microsoft Print To PDF', port: 'PORTPROMPT:', shared: false, shareName: '', published: false, status: 'Normal', jobs: 0, comment: '', location: '', datatype: 'RAW', printProcessor: 'winprint', priority: 1, defaultPriority: 0, keepJobs: false, sddl: '', duplex: 'OneSided', paper: 'A4', color: true, collate: true, cfgError: '' },
+            { name: '\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker', type: 'Connection', scope: 'agent', user: '', driver: 'KONICA MINOLTA C554SeriesPCL', port: 'SocraMetrics Drucker', shared: true, shareName: 'SocraMetrics Drucker', published: true, status: 'Normal', jobs: 0, comment: '', location: '2. OG', datatype: 'RAW', printProcessor: 'KOAYTJ_P', priority: 1, defaultPriority: 0, keepJobs: false, sddl: '', duplex: 'TwoSidedLongEdge', paper: 'A4', color: true, collate: false, cfgError: '' },
+            { name: 'HP LaserJet', type: 'Local', scope: 'machine', user: '', driver: 'HP LaserJet PCL', port: 'IP_10.0.0.9', shared: true, shareName: 'HP', published: false, status: 'Normal', jobs: 3, comment: 'Erdgeschoss', location: 'Flur', datatype: 'RAW', printProcessor: 'winprint', priority: 1, defaultPriority: 0, keepJobs: false, sddl: 'D:(A;;GA;;;SY)', duplex: 'TwoSidedLongEdge', paper: 'A4', color: false, collate: true, cfgError: '' },
+            { name: 'Broken Printer', type: 'Local', scope: 'machine', user: '', driver: 'HP LaserJet PCL', port: 'IP_10.0.0.9', shared: false, shareName: '', published: false, status: 'Door Open', jobs: 0, comment: '', location: '', datatype: 'RAW', printProcessor: 'winprint', priority: 1, defaultPriority: 0, keepJobs: false, sddl: '', duplex: '', paper: '', color: false, collate: false, cfgError: 'the configuration could not be read' },
+            { name: '\\\\srv2\\userqueue', type: 'Connection', scope: 'user', user: 'S-1-5-21-688740154-1118', driver: '', port: '', shared: false, shareName: '', published: false, status: '', jobs: 0, comment: '', location: '', datatype: '', printProcessor: '', priority: 0, defaultPriority: 0, keepJobs: false, sddl: '', duplex: '', paper: '', color: false, collate: false, cfgError: 'a connection of a signed-in account' }
+        ],
+        ports: [
+            { name: 'COM1:', monitor: 'Local Monitor', description: 'Lokaler Port', kind: 'local', host: '', number: 0, snmp: false, queue: '', url: '', builtin: true },
+            { name: 'PORTPROMPT:', monitor: 'Local Monitor', description: 'Lokaler Port', kind: 'local', host: '', number: 0, snmp: false, queue: '', url: '', builtin: true },
+            { name: 'IP_10.0.0.9', monitor: 'Standard TCP/IP Port', description: '', kind: 'tcpip', host: '10.0.0.9', number: 9100, snmp: false, queue: '', url: '', builtin: false },
+            { name: 'WSD-1', monitor: 'WSD Port', description: '', kind: 'adaptive', host: '', number: 0, snmp: false, queue: '', url: 'http://10.0.0.11/ipp', builtin: false },
+            { name: 'IP_10.0.0.10', monitor: 'Standard TCP/IP Port', description: '', kind: 'tcpip', host: '10.0.0.10', number: 9100, snmp: false, queue: '', url: '', builtin: false }
+        ],
+        drivers: [
+            { name: 'Microsoft Print To PDF', manufacturer: 'Microsoft', inf: 'C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\prnms009.inf_amd64\\prnms009.inf' },
+            { name: 'HP LaserJet PCL', manufacturer: 'HP', inf: 'C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\hp.inf_amd64\\hp.inf' },
+            { name: 'KONICA MINOLTA C554SeriesPCL', manufacturer: 'KONICA MINOLTA', inf: 'C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\koaytj__.inf_amd64\\koaytj__.inf' }
+        ],
+        users: [
+            { sid: 'S-1-5-21-688740154-1118', 'default': '\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker,winspool,Ne01:', connections: [{ server: '\\\\SM_SERV_DC.socrametrics.erfurt', name: 'SocraMetrics Drucker', provider: 'win32spl.dll' }] }
+        ],
+        spooler: 'Running', spoolerStart: 'Automatic', total: 6, admin: true, runAs: 'NT-AUTORITÄT\\SYSTEM', results: [], error: ''
+    };
+    var LIN_LIST = {
+        printers: [
+            { name: 'HP_LaserJet', type: 'Local', scope: 'machine', user: '', driver: 'drv:///sample.drv/generic.ppd', port: 'socket://10.0.0.9:9100', shared: true, shareName: '', published: false, status: 'is idle.  enabled since Mo 01 Dez 2026 08:00:00', jobs: 0, comment: 'Erdgeschoss', location: 'Flur', datatype: '', printProcessor: '', priority: 0, defaultPriority: 0, keepJobs: false, sddl: '', duplex: '', paper: '', color: false, collate: false, cfgError: '', enabled: true, accepting: true, isDefault: true },
+            { name: 'Etiketten', type: 'Local', scope: 'machine', user: '', driver: 'Zebra EPL2', port: 'usb://Zebra', shared: false, shareName: '', published: false, status: 'disabled since Mo 01 Dez 2026', jobs: 2, comment: '', location: '', datatype: '', printProcessor: '', priority: 0, defaultPriority: 0, keepJobs: false, sddl: '', duplex: '', paper: '', color: false, collate: false, cfgError: '', enabled: false, accepting: false, isDefault: false }
+        ],
+        ports: [{ name: 'socket', monitor: 'network', kind: 'network', builtin: false }, { name: 'usb://Zebra', monitor: 'direct', kind: 'direct', builtin: false }],
+        drivers: [{ name: 'drv:///sample.drv/generic.ppd', manufacturer: 'Generic PostScript Printer', inf: '' }],
+        users: [], spooler: 'active', spoolerStart: 'enabled', total: 2, admin: true, runAs: 'root',
+        results: [], error: '', backendsTotal: 2, modelsTotal: 1, 'default': 'HP_LaserJet'
+    };
+
+    // ---------- (a) the generated scripts ----------
+    var prWinList = oP.prBuildWinListScript();
+    var prWinApply = oP.prBuildWinApplyScript([{ op: 'add', name: 'InvProbe', driver: 'Microsoft Print To PDF', port: 'PORTPROMPT:', comment: 'Kommentar', location: 'Flur', priority: 5 }]);
+    var prLinList = oP.prBuildLinuxListScript();
+    var prLinApply = oP.prBuildLinuxApplyScript([{ op: 'add', name: 'invprobe', uri: 'socket://10.0.0.9:9100', model: 'drv:///sample.drv/generic.ppd', info: 'Beschreibung' }]);
+    var prSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'printers.js'), 'utf8');
+
+    check('v6.7.0 pr scripts: NO PrintCapabilitiesXML and no PrintTicketXML in any generated script - measured at about one megabyte of base64 DEVMODE per printer, which a listing must never answer. The module COMMENT names both, deliberately: the assertion is scoped to the scripts, which are what runs on a device',
+        prWinList.indexOf('PrintCapabilities') < 0 && prWinList.indexOf('PrintTicketXML') < 0 &&
+        prWinApply.indexOf('PrintCapabilities') < 0 && prWinApply.indexOf('PrintTicketXML') < 0 &&
+        prWinList.indexOf('DuplexingMode') >= 0 && prWinList.indexOf('PaperSize') >= 0 &&
+        prWinList.indexOf('$invPC.Color') >= 0 && prWinList.indexOf('$invPC.Collate') >= 0);
+    check('v6.7.0 pr scripts: a user hive is never mounted - the connections and the default printer are read from the hives that are ALREADY loaded, and the service hives are skipped',
+        prWinList.indexOf('Registry::HKEY_USERS') >= 0 &&
+        !/reg\s+load|LoadKey|reg\s+save/i.test(prWinList + prWinApply + prLinList + prLinApply) &&
+        prWinList.indexOf("S-1-5-18") >= 0 && prWinList.indexOf('_Classes') >= 0 &&
+        prWinList.indexOf('Printers\\Connections') >= 0 && prWinList.indexOf('CurrentVersion\\Windows') >= 0);
+    check('v6.7.0 pr scripts: the spooler service is read BEFORE the printers and a failed read names it - a stopped spooler answers 0x800706ba (measured) and must never look like "this device has no printers"',
+        prWinList.indexOf('Get-Service Spooler') >= 0 &&
+        prWinList.indexOf('Get-Service Spooler') < prWinList.indexOf('@(Get-Printer') &&
+        /print spooler service reports/.test(prWinList) && prLinList.indexOf('systemctl is-active cups') >= 0);
+    check('v6.7.0 pr scripts: Linux PROBES for CUPS and a device without it answers a structured reason, never an empty list',
+        prLinList.indexOf('command -v lpstat') >= 0 && /no CUPS/.test(prLinList) && /no CUPS/.test(prLinApply) &&
+        prLinApply.indexOf('command -v lpadmin') >= 0);
+    check('v6.7.0 pr scripts: the built-in port rule is GENERATED into the device script from the same list the server uses, so the two cannot disagree',
+        oP.PR_BUILTIN_PORTS.every(function (p) { return prWinList.toLowerCase().indexOf(p.toLowerCase()) >= 0 && prWinApply.toLowerCase().indexOf(p.toLowerCase()) >= 0; }) &&
+        prWinApply.indexOf('$invBuiltin') >= 0);
+    check('v6.7.0 pr scripts: no reboot command in any of the four, and the rights gate sits AT the write in both shells',
+        !/Restart-Computer|shutdown\s+\/r/i.test(prWinList + prWinApply + prLinList + prLinApply) &&
+        (prWinApply.match(/& \$invMustWrite/g) || []).length >= 9 && prWinList.indexOf('$invMustWrite') < 0 &&
+        (prLinApply.match(/inv_must_write/g) || []).length >= 6 &&
+        prWinApply.indexOf('IsInRole') >= 0 && prLinApply.indexOf('id -u') >= 0);
+    check('v6.7.0 pr scripts: no shell ever re-evaluates a caller word (no eval), every lpadmin argument is its own argv element built with set --, and no $# appears - the balance checker reads its # as a comment start and would silently drop the rest of the line',
+        !/\beval\b/.test(prLinList + prLinApply) && (prLinApply.match(/set --/g) || []).length >= 3 &&
+        !/\$#/.test(prLinList + prLinApply));
+    check('v6.7.0 pr scripts: one answer line each through the shared base64 helper, and the client transcript only in the mutating Windows run',
+        (prWinList.match(/@@INVPRN@@/g) || []).length === 1 && (prWinApply.match(/@@INVPRN@@/g) || []).length === 1 &&
+        prWinApply.indexOf('invscanner-printers.log') >= 0 && prWinList.indexOf('invscanner-printers.log') < 0 &&
+        prLinList.indexOf('wgAnswerSh') < 0);
+    check('v6.7.0 pr scripts: both Linux scripts are structurally balanced (if/fi, case/esac, while/done) - a missing fi is invisible to the PowerShell parser and skips with sh -n on a machine without a shell',
+        shShellBalanced(prLinList).ok && shShellBalanced(prLinApply).ok,
+        JSON.stringify([shShellBalanced(prLinList), shShellBalanced(prLinApply)]).substring(0, 220));
+    (function () {
+        var hdir = workdir.tmpDir('invscanner-prsh-' + Date.now()); fs.mkdirSync(hdir, { recursive: true });
+        var f1 = path.join(hdir, 'pr-list.sh'); fs.writeFileSync(f1, prLinList);
+        var f2 = path.join(hdir, 'pr-apply.sh'); fs.writeFileSync(f2, prLinApply);
+        try {
+            require('child_process').execFileSync('sh', ['-n', f1], { stdio: 'ignore' });
+            require('child_process').execFileSync('sh', ['-n', f2], { stdio: 'ignore' });
+            check('v6.7.0 pr scripts: both Linux scripts pass sh -n', true);
+        } catch (e) {
+            if (e && e.code === 'ENOENT') { console.log('SKIP pr scripts: sh -n (no POSIX shell on this machine)'); }
+            else { check('v6.7.0 pr scripts: both Linux scripts pass sh -n', false, String((e && e.message) || e).substring(0, 200)); }
+        }
+    })();
+    (function () {
+        var hdir2 = workdir.tmpDir('invscanner-prps-' + Date.now()); fs.mkdirSync(hdir2, { recursive: true });
+        var g1 = path.join(hdir2, 'pr-list.ps1'); fs.writeFileSync(g1, prWinList);
+        var g2 = path.join(hdir2, 'pr-apply.ps1'); fs.writeFileSync(g2, prWinApply);
+        var out = runPs(['-NoProfile', '-NonInteractive', '-Command',
+            "$e=$null;$t=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + g1 + "',[ref]$t,[ref]$e)|Out-Null;" +
+            "$e2=$null;$t2=$null;[System.Management.Automation.Language.Parser]::ParseFile('" + g2 + "',[ref]$t2,[ref]$e2)|Out-Null;" +
+            "($e.Count + $e2.Count)"]);
+        if (out === null) { console.log('SKIP pr scripts: the PowerShell parser (no PowerShell on this machine)'); }
+        else if (out.failed) { check('v6.7.0 pr scripts: both Windows scripts parse with zero errors', false, out.text); }
+        else { check('v6.7.0 pr scripts: both Windows scripts parse with zero errors', String(out.text).trim() === '0', String(out.text).substring(0, 200)); }
+    })();
+
+    // ---------- (b) the vocabulary and its platform gates ----------
+    check('v6.7.0 pr vocabulary: eleven operations, each offered on at least one platform - and the two platform gaps are the measured ones (Set-Printer has no state parameter, a CUPS queue name is its identity and a queue owns its URI)',
+        oP.PR_OPS.length === 11 && oP.PR_WIN_OPS.length === 9 && oP.PR_LINUX_OPS.length === 8 &&
+        oP.PR_OPS.every(function (o) { return oP.PR_WIN_OPS.indexOf(o) >= 0 || oP.PR_LINUX_OPS.indexOf(o) >= 0; }) &&
+        oP.PR_WIN_OPS.concat(oP.PR_LINUX_OPS).every(function (o) { return oP.PR_OPS.indexOf(o) >= 0; }) &&
+        oP.PR_WIN_OPS.indexOf('enable') < 0 && oP.PR_WIN_OPS.indexOf('disable') < 0 &&
+        oP.PR_LINUX_OPS.indexOf('rename') < 0 && oP.PR_LINUX_OPS.indexOf('addport') < 0 && oP.PR_LINUX_OPS.indexOf('delport') < 0);
+    check('v6.7.0 pr sanitizer: the platform gate refuses enable/disable on Windows and rename/addport/delport on Linux, and accepts them on the platform that has them',
+        oP.prSanitizeOp({ op: 'enable', name: 'X' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'disable', name: 'X' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'enable', name: 'x' }, 'linux') !== null &&
+        oP.prSanitizeOp({ op: 'rename', name: 'x', newName: 'y' }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'rename', name: 'X', newName: 'Y' }, 'windows') !== null &&
+        oP.prSanitizeOp({ op: 'addport', name: 'IP_1.2.3.4', kind: 'tcpip', host: '1.2.3.4', number: 9100 }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'delport', name: 'IP_1.2.3.4' }, 'linux') === null);
+    check('v6.7.0 pr sanitizer: an add needs a driver AND a port on Windows and a URI AND a model on Linux, a change must change SOMETHING, and a rename needs a different name',
+        oP.prSanitizeOp({ op: 'add', name: 'X', driver: 'D' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'add', name: 'X', port: 'P' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'add', name: 'X', driver: 'D', port: 'P' }, 'windows') !== null &&
+        oP.prSanitizeOp({ op: 'add', name: 'x', uri: 'socket://1.2.3.4:9100' }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'add', name: 'x', uri: 'socket://1.2.3.4:9100', model: 'm' }, 'linux') !== null &&
+        oP.prSanitizeOp({ op: 'change', name: 'X' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'change', name: 'x' }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'rename', name: 'X', newName: 'X' }, 'windows') === null);
+    check('v6.7.0 pr sanitizer: a connection name is refused, a share name carries no character Windows refuses in one, and an SDDL outside its grammar is refused - identities inside it are SIDs, never names',
+        oP.prSanitizeOp({ op: 'delete', name: '\\\\srv\\share' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'share', name: 'X' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'share', name: 'X', shareName: 'a/b' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'share', name: 'X', shareName: 'InvShare' }, 'windows') !== null &&
+        oP.prSanitizeOp({ op: 'share', name: 'X', shareName: 'S', sddl: 'D:(A;;GA;;;SY); rm -rf /' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'share', name: 'X', shareName: 'S', sddl: 'D:(A;;GA;;;SY)(A;;GR;;;BA)' }, 'windows').sddl === 'D:(A;;GA;;;SY)(A;;GR;;;BA)');
+    check('v6.7.0 pr module: nothing ever turns a NAME into a SID - a share descriptor travels as the SDDL the caller gives, with SIDs inside it (the shared-folders engine measured that direction at 42 s and then a failure on a German domain member)',
+        prSrc.indexOf('Translate(') < 0 && prSrc.indexOf('NTAccount') < 0 && prSrc.indexOf('SecurityIdentifier') < 0 &&
+        prSrc.indexOf('PermissionSDDL') >= 0 && prSrc.indexOf('prValidSddl') >= 0);
+    check('v6.7.0 pr sanitizer: a port carries the fields of its own kind (TCP/IP host+number, LPR host+queue, local a name only), and a number outside 1-65535 is refused',
+        oP.prSanitizeOp({ op: 'addport', name: 'IP_1', kind: 'tcpip', host: '1.2.3.4' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'addport', name: 'IP_1', kind: 'tcpip', host: '1.2.3.4', number: 70000 }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'addport', name: 'IP_1', kind: 'tcpip', host: '1.2.3.4', number: 9100 }, 'windows').number === 9100 &&
+        oP.prSanitizeOp({ op: 'addport', name: 'L1', kind: 'lpr', host: 'prn.local', queue: 'raw' }, 'windows').queue === 'raw' &&
+        oP.prSanitizeOp({ op: 'addport', name: 'L2', kind: 'local' }, 'windows') !== null &&
+        oP.prSanitizeOp({ op: 'addport', name: 'X', kind: 'wsd' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'addport', name: 'IP_1', kind: 'tcpip', host: '1.2.3.4', number: 9100, snmp: true, snmpCommunity: 'public' }, 'windows').snmp === true);
+    check('v6.7.0 pr sanitizer: the configuration is the four Windows scalars OR the Linux option words of that queue own driver - never both, and nothing is translated between them',
+        oP.prSanitizeOp({ op: 'config', name: 'X' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'config', name: 'X', duplex: 'BothSides' }, 'windows') === null &&
+        oP.prSanitizeOp({ op: 'config', name: 'X', duplex: 'TwoSidedShortEdge' }, 'windows') !== null &&
+        oP.prSanitizeOp({ op: 'config', name: 'X', color: false }, 'windows').color === false &&
+        oP.prSanitizeOp({ op: 'config', name: 'x', duplex: 'OneSided' }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'config', name: 'x', options: ['Duplex'] }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'config', name: 'x', options: ['Duplex=TwoSidedLongEdge', 'PageSize=A4'] }, 'linux').options.length === 2 &&
+        oP.prSanitizeOp({ op: 'config', name: 'x', options: ['a=1; rm -rf /'] }, 'linux') === null &&
+        // nine DISTINCT words: identical ones collapse, because a duplicate option would be sent twice
+        oP.prSanitizeOp({ op: 'config', name: 'x', options: (function () { var a = []; for (var i = 0; i <= oP.PR_MAX_OPTIONS; i++) { a.push('k' + i + '=1'); } return a; })() }, 'linux') === null &&
+        oP.prSanitizeOp({ op: 'config', name: 'x', options: ['a=1', 'a=1'] }, 'linux').options.length === 1);
+    check('v6.7.0 pr sanitizer: one unusable operation refuses the WHOLE list, and a list past the cap is refused - a half-applied request would be worse to explain than a refused one',
+        oP.prSanitizeOps([{ op: 'delete', name: 'X' }, { op: 'nope' }], 'windows') === null &&
+        oP.prSanitizeOps([{ op: 'delete', name: 'X' }], 'windows').length === 1 &&
+        oP.prSanitizeOps(new Array(oP.PR_MAX_OPS + 2).join('x').split('').map(function () { return { op: 'delete', name: 'X' }; }), 'windows') === null &&
+        oP.prSanitizeOps([], 'windows') === null);
+    check('v6.7.0 pr confirmation: the typed device name is asked for exactly what destroys a definition, breaks the clients that use it, exposes the queue or stops printing - and not for what only creates or improves',
+        ['delete', 'delport', 'rename', 'disable', 'unshare', 'change', 'share'].every(function (o) { return oP.prNeedsConfirm(o); }) &&
+        ['add', 'addport', 'config', 'enable'].every(function (o) { return !oP.prNeedsConfirm(o); }));
+    check('v6.7.0 pr bulk vocabulary: a removal or a rename is never bulk-capable, because a name means something different on every machine',
+        oP.PR_BULK_OPS.length === 8 && ['delete', 'rename', 'delport'].every(function (o) { return oP.PR_BULK_OPS.indexOf(o) < 0; }) &&
+        oP.PR_BULK_OPS.every(function (o) { return oP.PR_OPS.indexOf(o) >= 0; }));
+
+    // ---------- (c) the guards, against the stored listing ----------
+    oP.prResults[oP.safeNodeDir('node//p1')] = oP.prShape(WIN_LIST, { platform: 'windows' });
+    oP.prResults[oP.safeNodeDir('node//p2')] = oP.prShape(LIN_LIST, { platform: 'linux' });
+    check('v6.7.0 prShape: the attention flag is computed from the device OWN words per platform - a Windows status that is not "Normal", a Linux queue that is stopped or not accepting - and this plugin curates no status table',
+        (function () {
+            var w = oP.prResults[oP.safeNodeDir('node//p1')];
+            var l = oP.prResults[oP.safeNodeDir('node//p2')];
+            var byName = function (rec, nm) { var f = null; (rec.printers || []).forEach(function (x) { if (x.name === nm) { f = x; } }); return f || {}; };
+            return byName(w, 'OneNote (Desktop)').attention === false && byName(w, 'Broken Printer').attention === true &&
+                byName(w, 'Broken Printer').status === 'Door Open' &&
+                byName(l, 'HP_LaserJet').attention === false && byName(l, 'Etiketten').attention === true &&
+                byName(l, 'Etiketten').enabled === false && byName(l, 'Etiketten').accepting === false &&
+                byName(l, 'HP_LaserJet').isDefault === true &&
+                w.printers.length === 6 && w.ports.length === 5 && w.drivers.length === 3 && w.users.length === 1 &&
+                w.total === 6 && w.admin === true && w.spooler === 'Running' && l.backendsTotal === 2 && l.modelsTotal === 1;
+        })());
+    check('v6.7.0 prShape: a per-account default and a connection are kept apart from the machine printers, and the German runAs text survives the base64 transport byte for byte',
+        (function () {
+            var w = oP.prResults[oP.safeNodeDir('node//p1')];
+            var u = (w.users || [])[0] || {};
+            return w.runAs === 'NT-AUTORITÄT\\SYSTEM' && u.sid === 'S-1-5-21-688740154-1118' &&
+                String(u.defaultPrinter || '').indexOf('winspool,Ne01:') >= 0 &&
+                (u.connections || []).length === 1 && (u.connections || [])[0].provider === 'win32spl.dll' &&
+                (w.printers || []).filter(function (x) { return x.scope === 'user'; }).length === 1 &&
+                (w.printers || []).filter(function (x) { return x.scope === 'agent'; }).length === 1 &&
+                (w.printers || []).filter(function (x) { return x.scope === 'machine'; }).length === 4;
+        })());
+    check('v6.7.0 prUnknownTarget: a device that was NEVER listed passes, because then the device answers instead - a brand-new agent needs no listing first (the rule measured for the service engine)',
+        oP.prUnknownTarget('node//never', [{ op: 'delete', name: 'X' }]) === '' &&
+        oP.prProtectedTarget('node//never', [{ op: 'delete', name: 'X' }]) === '');
+    check('v6.7.0 prUnknownTarget: an operation on a printer the stored listing does not report is refused naming the read, and an add for a name it DOES report is refused',
+        /not in the stored listing/.test(oP.prUnknownTarget('node//p1', [{ op: 'delete', name: 'Nope' }])) &&
+        /already exists/.test(oP.prUnknownTarget('node//p1', [{ op: 'add', name: 'HP LaserJet', driver: 'HP LaserJet PCL', port: 'IP_10.0.0.10' }])));
+    check('v6.7.0 prUnknownTarget: a driver this device does not have is refused, naming that this engine never installs one - and the driver name must match exactly (measured: the driver "Microsoft Print To PDF" and the printer "Microsoft Print to PDF" differ in case)',
+        (function () {
+            var wrongCase = oP.prUnknownTarget('node//p1', [{ op: 'add', name: 'New', driver: 'Microsoft Print to PDF', port: 'IP_10.0.0.10' }]);
+            var ghost = oP.prUnknownTarget('node//p1', [{ op: 'add', name: 'New', driver: 'Ghost Driver', port: 'IP_10.0.0.10' }]);
+            var right = oP.prUnknownTarget('node//p1', [{ op: 'add', name: 'New', driver: 'Microsoft Print To PDF', port: 'IP_10.0.0.10' }]);
+            return /never installs a driver/.test(wrongCase) && /never installs a driver/.test(ghost) && right === '';
+        })());
+    check('v6.7.0 prUnknownTarget: a port that neither exists nor is created by the SAME run is refused, and an addport in that run makes it pass',
+        (function () {
+            var alone = oP.prUnknownTarget('node//p1', [{ op: 'add', name: 'New', driver: 'HP LaserJet PCL', port: 'IP_1.2.3.4' }]);
+            var together = oP.prUnknownTarget('node//p1', [
+                { op: 'addport', name: 'IP_1.2.3.4', kind: 'tcpip', host: '1.2.3.4', number: 9100 },
+                { op: 'add', name: 'New', driver: 'HP LaserJet PCL', port: 'IP_1.2.3.4' }]);
+            var dup = oP.prUnknownTarget('node//p1', [{ op: 'addport', name: 'IP_10.0.0.9', kind: 'tcpip', host: '1.2.3.4', number: 9100 }]);
+            var unknownPort = oP.prUnknownTarget('node//p1', [{ op: 'delport', name: 'Nope:' }]);
+            return /does not exist on this device/.test(alone) && together === '' && /already exists/.test(dup) &&
+                /not a port of this device/.test(unknownPort);
+        })());
+    check('v6.7.0 prProtectedTarget: a CONNECTION is refused for every mutation - the agent runs as a service, so it could only change its own connection and never a signed-in user one, and the row of a user hive names that account',
+        (function () {
+            var own = oP.prProtectedTarget('node//p1', [{ op: 'delete', name: '\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker' }]);
+            var hive = oP.prProtectedTarget('node//p1', [{ op: 'delete', name: '\\\\srv2\\userqueue' }]);
+            var change = oP.prProtectedTarget('node//p1', [{ op: 'change', name: '\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker', comment: 'x' }]);
+            return /another machine/.test(own) && /service/.test(own) && /S-1-5-21-688740154-1118/.test(hive) &&
+                /service/.test(change) && /managed on the server that shares it/.test(change);
+        })());
+    check('v6.7.0 prProtectedTarget: a printer with jobs in its queue is never deleted, naming the count - the jobs would be destroyed - while changing and sharing it stays allowed',
+        (function () {
+            var del = oP.prProtectedTarget('node//p1', [{ op: 'delete', name: 'HP LaserJet' }]);
+            return /3 print job/.test(del) && /would destroy them/.test(del) &&
+                oP.prProtectedTarget('node//p1', [{ op: 'change', name: 'HP LaserJet', comment: 'x' }]) === '' &&
+                oP.prProtectedTarget('node//p1', [{ op: 'share', name: 'HP LaserJet', shareName: 'HP' }]) === '' &&
+                oP.prProtectedTarget('node//p1', [{ op: 'delete', name: 'OneNote (Desktop)' }]) === '';
+        })());
+    check('v6.7.0 prProtectedTarget: the three port refusals - a port Windows creates itself, a port Windows discovered (recreated automatically, so deleting it changes nothing) and a port a printer uses, naming that printer',
+        (function () {
+            var built = oP.prProtectedTarget('node//p1', [{ op: 'delport', name: 'PORTPROMPT:' }]);
+            var disc = oP.prProtectedTarget('node//p1', [{ op: 'delport', name: 'WSD-1' }]);
+            var used = oP.prProtectedTarget('node//p1', [{ op: 'delport', name: 'IP_10.0.0.9' }]);
+            var free = oP.prProtectedTarget('node//p1', [{ op: 'delport', name: 'IP_10.0.0.10' }]);
+            return /creates itself/.test(built) && /discovered/.test(disc) && /HP LaserJet/.test(used) &&
+                /change that printer/.test(used) && free === '';
+        })());
+
+    // ---------- (d) the routes and their gates ----------
+    check('v6.7.0 pr_list: refused for an unknown device id, an offline device, an unsupported platform and a device another engine holds - never queued',
+        (function () {
+            var bad = prPost(oP, { action: 'pr_list', nodeId: 'nonsense' });
+            var off = prPost(oP, { action: 'pr_list', nodeId: 'node//p3' });
+            var mac = prPost(oP, { action: 'pr_list', nodeId: 'node//p4' });
+            oP.svcPending['node//p5'] = { nodeid: 'node//p5', since: Date.now() };
+            var busy = prPost(oP, { action: 'pr_list', nodeId: 'node//p5' });
+            delete oP.svcPending['node//p5'];
+            return /Invalid node id/.test(bad.error || '') && /offline/.test(off.error || '') &&
+                /Windows and Linux/.test(mac.error || '') && /Another task is running/.test(busy.error || '');
+        })());
+    check('v6.7.0 pr_list: a Windows and a Linux device are dispatched on their own transport, with their own session prefix and runcommands type',
+        (function () {
+            var before = sentP.length;
+            var w = prPost(oP, { action: 'pr_list', nodeId: 'node//p1' });
+            var l = prPost(oP, { action: 'pr_list', nodeId: 'node//p2' });
+            var sent = sentP.slice(before);
+            var ok = w.started === true && l.started === true && sent.length === 2 &&
+                sent[0].type === 1 && sent[1].type === 3 &&
+                sent[0].sessionid === 'invscanner-pr-' + oP.safeNodeDir('node//p1') &&
+                sent[1].sessionid === 'invscanner-pr-' + oP.safeNodeDir('node//p2') &&
+                sent[0].runAsUser === 0 && sent[1].runAsUser === 0;
+            tidy(oP);
+            return ok;
+        })());
+    check('v6.7.0 pr_apply: the typed device name is re-checked SERVER-side for a delete, so a bypassed browser prompt is still refused - and a wrong name sends nothing',
+        (function () {
+            var b0 = sentP.length;
+            var noConfirm = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', ops: JSON.stringify([{ op: 'delete', name: 'OneNote (Desktop)' }]) });
+            var wrong = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', confirm: 'SomeOtherBox', ops: JSON.stringify([{ op: 'delete', name: 'OneNote (Desktop)' }]) });
+            var refusedSent = sentP.length - b0;
+            var before = sentP.length;
+            var right = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', confirm: 'PrWin', ops: JSON.stringify([{ op: 'delete', name: 'OneNote (Desktop)' }]) });
+            var sent = sentP.length - before;
+            tidy(oP);
+            return /Confirmation does not match/.test(noConfirm.error || '') && refusedSent === 0 &&
+                /Confirmation does not match/.test(wrong.error || '') && right.started === true && sent === 1 && right.ops === 1;
+        })());
+    check('v6.7.0 pr_apply: an operation the platform does not have is refused as an unusable list, and the answer names BOTH vocabularies so the reason is readable instead of a silent no',
+        (function () {
+            var win = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', ops: JSON.stringify([{ op: 'disable', name: 'HP LaserJet' }]) });
+            var lin = prPost(oP, { action: 'pr_apply', nodeId: 'node//p2', ops: JSON.stringify([{ op: 'rename', name: 'HP_LaserJet', newName: 'x' }]) });
+            var badJson = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', ops: '{not json' });
+            return /unusable/.test(win.error || '') && /CUPS/.test(win.error || '') && /no rename there/.test(win.error || '') &&
+                /unusable/.test(lin.error || '') && /not valid JSON/.test(badJson.error || '');
+        })());
+    check('v6.7.0 pr_apply: the guards answer BEFORE anything is dispatched - a connection, a queued job, an unknown driver and a used port each send nothing',
+        (function () {
+            var before = sentP.length;
+            var conn = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', confirm: 'PrWin', ops: JSON.stringify([{ op: 'delete', name: '\\\\srv2\\userqueue' }]) });
+            var jobs = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', confirm: 'PrWin', ops: JSON.stringify([{ op: 'delete', name: 'HP LaserJet' }]) });
+            var drv = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', ops: JSON.stringify([{ op: 'add', name: 'Neu', driver: 'Ghost', port: 'IP_10.0.0.10' }]) });
+            var port = prPost(oP, { action: 'pr_apply', nodeId: 'node//p1', confirm: 'PrWin', ops: JSON.stringify([{ op: 'delport', name: 'IP_10.0.0.9' }]) });
+            // a connection name never reaches a guard: the NAME validator refuses it first (a Windows printer name
+            // that starts with \\ is a connection), and prProtectedTarget plus the device script refuse it again -
+            // three layers, and the answer of the first one already names the rule
+            return sentP.length === before && /unusable/.test(conn.error || '') && /connection to another machine/.test(conn.error || '') &&
+                /3 print job/.test(jobs.error || '') &&
+                /never installs a driver/.test(drv.error || '') && /HP LaserJet/.test(port.error || '');
+        })());
+    check('v6.7.0 pr_get: answers the stored listing with NO device traffic, plus the vocabulary of that platform and the two lists the form needs (the duplex words and the built-in ports)',
+        (function () {
+            var before = sentP.length;
+            var w = prPost(oP, { action: 'pr_get', nodeId: 'node//p1' });
+            var l = prPost(oP, { action: 'pr_get', nodeId: 'node//p2' });
+            var none = prPost(oP, { action: 'pr_get', nodeId: 'node//p5' });
+            return sentP.length === before && w.data.printers.length === 6 && w.ops.join(',') === oP.PR_WIN_OPS.join(',') &&
+                l.ops.join(',') === oP.PR_LINUX_OPS.join(',') && w.duplex.join(',') === oP.PR_DUPLEX.join(',') &&
+                w.portKinds.join(',') === oP.PR_PORT_KINDS.join(',') && w.builtinPorts.length === oP.PR_BUILTIN_PORTS.length &&
+                none.data === null && none.pending === null;
+        })());
+    check('v6.7.0 pr_status: counts the machine printers apart from the connections, and reports the shared ones, the ones needing attention, the queued jobs, the spooler and whether the agent may write at all',
+        (function () {
+            var s = prPost(oP, { action: 'pr_status' });
+            var byId = {};
+            (s.devices || []).forEach(function (d) { byId[d.id] = d; });
+            var w = byId['node//p1'] || {}, l = byId['node//p2'] || {};
+            return (s.devices || []).length === 4 && s.running === false &&
+                w.last.machine === 4 && w.last.connections === 2 && w.last.shared === 2 && w.last.attention === 1 &&
+                w.last.jobs === 3 && w.last.ports === 5 && w.last.drivers === 3 && w.last.spooler === 'Running' &&
+                w.last.admin === true && w.last.runAs === 'NT-AUTORITÄT\\SYSTEM' && w.platform === 'windows' &&
+                l.last.machine === 2 && l.last.attention === 1 && l.last.jobs === 2 && l.last.shared === 1 &&
+                l.platform === 'linux' && byId['node//p4'] == null && w.online === true &&
+                (byId['node//p3'] || {}).online === false;
+        })());
+    check('v6.7.0 pr_bulk_apply: refused without an explicit acknowledgement, and a bulk run never carries a removal or a rename - the answer names why',
+        (function () {
+            var noAck = prPost(oP, { action: 'pr_bulk_apply', nodeIds: 'node//p1', op: JSON.stringify({ op: 'add', name: 'X', driver: 'D', port: 'P' }) });
+            var del = prPost(oP, { action: 'pr_bulk_apply', nodeIds: 'node//p1', riskAck: 'true', op: JSON.stringify({ op: 'delete', name: 'X' }) });
+            var ren = prPost(oP, { action: 'pr_bulk_apply', nodeIds: 'node//p1', riskAck: 'true', op: JSON.stringify({ op: 'rename', name: 'X', newName: 'Y' }) });
+            var dport = prPost(oP, { action: 'pr_bulk_apply', nodeIds: 'node//p1', riskAck: 'true', op: JSON.stringify({ op: 'delport', name: 'X' }) });
+            return /explicit acknowledgement/.test(noAck.error || '') && /one device's decision/.test(del.error || '') &&
+                /one device's decision/.test(ren.error || '') && /one device's decision/.test(dport.error || '');
+        })());
+    check('v6.7.0 pr_bulk_apply: ONE definition goes to every selected online device, one run each - and offline, unsupported, busy and platform-mismatched devices are SKIPPED WITH A REASON, never queued',
+        (function () {
+            var before = sentP.length;
+            oP.svcPending['node//p5'] = { nodeid: 'node//p5', since: Date.now() };
+            var r = prPost(oP, {
+                action: 'pr_bulk_apply', nodeIds: 'node//p1,node//p2,node//p3,node//p4,node//p5,node//p1,mesh//grp1',
+                riskAck: 'true', op: JSON.stringify({ op: 'add', name: 'InvProbe', driver: 'Microsoft Print To PDF', port: 'PORTPROMPT:' })
+            });
+            var sent = sentP.length - before;
+            delete oP.svcPending['node//p5'];
+            var reasons = (r.skipped || []).map(function (x) { return x.node + '=' + x.reason; }).sort().join('|');
+            var ok = r.started === 1 && sent === 1 && (r.devices || []).join(',') === 'node//p1' && r.background === true &&
+                (r.skipped || []).length === 4 && /node\/\/p2=this definition is unusable on Linux/.test(reasons) &&
+                /node\/\/p3=offline/.test(reasons) && /node\/\/p4=not a Windows or Linux device/.test(reasons) &&
+                /node\/\/p5=busy with another task/.test(reasons) && sentP[sentP.length - 1].type === 1;
+            tidy(oP);
+            return ok;
+        })());
+    check('v6.7.0 pr_bulk_apply: the definition is validated per device with THAT platform, so one run can write to Windows and Linux devices at once - and a bulk run is capped and parses DEVICE ids (a mesh id is dropped, never expanded)',
+        (function () {
+            var ids = oP.prBulkNodeIds('node//p1, node//p2,mesh//grp1,node//p1,node//evil: x, ,node//p5');
+            var many = prPost(oP, {
+                action: 'pr_bulk_apply', riskAck: 'true', nodeIds: new Array(oP.PR_MAX_BULK + 3).join('x').split('').map(function (x, i) { return 'node//n' + i; }).join(','),
+                op: JSON.stringify({ op: 'unshare', name: 'X' })
+            });
+            var none = prPost(oP, { action: 'pr_bulk_apply', riskAck: 'true', nodeIds: 'nonsense,node//a:b', op: JSON.stringify({ op: 'unshare', name: 'X' }) });
+            var unusable = prPost(oP, { action: 'pr_bulk_apply', riskAck: 'true', nodeIds: 'node//p1', op: JSON.stringify({ op: 'config', name: 'X' }) });
+            return ids.join(',') === 'node//p1,node//p2,node//p5' && /At most/.test(many.error || '') &&
+                String(many.error).indexOf(String(oP.PR_MAX_BULK)) >= 0 && /No usable device/.test(none.error || '') &&
+                /unusable on both platforms/.test(unusable.error || '');
+        })());
+    check('v6.7.0 pr_bulk_apply: a definition that is only usable on ONE platform still runs, and the devices of the other platform are skipped with what they would need',
+        (function () {
+            var before = sentP.length;
+            var r = prPost(oP, {
+                action: 'pr_bulk_apply', nodeIds: 'node//p1,node//p2', riskAck: 'true',
+                op: JSON.stringify({ op: 'disable', name: 'Etiketten' })
+            });
+            var sent = sentP.length - before;
+            var reasons = (r.skipped || []).map(function (x) { return x.reason; }).join('|');
+            var ok = r.started === 1 && sent === 1 && (r.devices || []).join(',') === 'node//p2' &&
+                /unusable on Windows/.test(reasons) && /enable\/disable do not exist there/.test(reasons) &&
+                sentP[sentP.length - 1].type === 3;
+            tidy(oP);
+            return ok;
+        })());
+    check('v6.7.0 the five new actions are gated like every other POST: 401 for a non-admin and 403 without the origin header',
+        (function () {
+            var s401 = 0, s403 = 0, before = sentP.length;
+            ['pr_list', 'pr_get', 'pr_apply', 'pr_status', 'pr_bulk_apply'].forEach(function (a) {
+                oP.handleAdminPostReq({ headers: XHDR, body: { action: a, nodeId: 'node//p1' } },
+                    mockRes(function (d) { if (d && d._status === 401) { s401++; } }), { name: 'x', _id: 'user//u9', siteadmin: 0, domain: '' });
+                oP.handleAdminPostReq({ headers: {}, body: { action: a, nodeId: 'node//p1' } },
+                    mockRes(function (d) { if (d && d._status === 403) { s403++; } }), user);
+            });
+            return s401 === 5 && s403 === 5 && sentP.length === before;
+        })());
+    check('v6.7.0 get_log: type printers answers the printer log, and an unknown type still names the whitelist which now includes printers',
+        (function () {
+            var l = prPost(oP, { action: 'get_log', type: 'printers' });
+            var u = prPost(oP, { action: 'get_log', type: 'nonsense' });
+            return l.file === 'plugins/inventoryscanner/printers.log' && Array.isArray(l.lines) &&
+                /Unknown log type/.test(u.error || '') && /printers/.test(u.error || '');
+        })());
+
+    // ---------- (e) the answer round trip, the store and the log ----------
+    check('v6.7.0 prHandleResponse: a listing answer is stored with its own listTime, raises one device event and writes one log line that names counts and operations - never a device URI, a driver path, an SDDL or a comment',
+        (function () {
+            // the answer only arrives while a session is pending - the same ownership rule every engine has, so
+            // a late reply to a run this plugin never started is dropped instead of stored
+            oP.prPending['node//p1'] = { nodeid: 'node//p1', since: Date.now(), kind: 'list', platform: 'windows' };
+            oP.prHandleResponse('node//p1', { result: answer(oP, WIN_LIST), sessionid: 'invscanner-pr-' + oP.safeNodeDir('node//p1') });
+            var rec = oP.prResults[oP.safeNodeDir('node//p1')];
+            var txt = '';
+            try { txt = fs.readFileSync(oP.prLogPath, 'utf8'); } catch (e) { txt = ''; }
+            return rec.printers.length === 6 && !!rec.listTime && rec.error === undefined &&
+                txt.indexOf('node//p1 - list: 6 printer(s) of 6') >= 0 && txt.indexOf('5 port(s)') >= 0 &&
+                txt.indexOf('3 driver(s)') >= 0 && txt.indexOf('socket://') < 0 && txt.indexOf('DriverStore') < 0 &&
+                txt.indexOf('D:(A;;GA;;;SY)') < 0 && txt.indexOf('Erdgeschoss') < 0 && txt.indexOf('NT-AUTORITÄT') < 0;
+        })());
+    check('v6.7.0 prHandleResponse: an APPLY run never wipes the stored listing - it keeps the printers, ports, drivers, users, spooler and rights of the last read and adds its results',
+        (function () {
+            var runAnswer = { printers: [], ports: [], drivers: [], users: [], total: 0, admin: true, runAs: 'x', spooler: '', spoolerStart: '', results: [{ op: 'add', target: 'InvProbe', ok: true, error: '', note: 'created' }, { op: 'delete', target: 'Alt', ok: false, error: 'refused by the device', note: '' }], error: '' };
+            oP.prPending['node//p1'] = { nodeid: 'node//p1', since: Date.now(), kind: 'apply', platform: 'windows' };
+            oP.prHandleResponse('node//p1', { result: answer(oP, runAnswer), sessionid: 'invscanner-pr-' + oP.safeNodeDir('node//p1') });
+            var rec = oP.prResults[oP.safeNodeDir('node//p1')];
+            return rec.printers.length === 6 && rec.ports.length === 5 && rec.drivers.length === 3 && rec.users.length === 1 &&
+                rec.results.length === 2 && rec.results[1].ok === false && !!rec.listTime && oP.prPending['node//p1'] == null;
+        })());
+    check('v6.7.0 prHandleResponse: an answer without the marker is stored as no-marker and an unparsable one as unparsable - never as an empty listing that looks like "this device has no printers"',
+        (function () {
+            oP.prPending['node//p5'] = { nodeid: 'node//p5', since: Date.now(), kind: 'list', platform: 'windows' };
+            oP.prHandleResponse('node//p5', { result: 'some console text', sessionid: 'invscanner-pr-' + oP.safeNodeDir('node//p5') });
+            var a = oP.prResults[oP.safeNodeDir('node//p5')];
+            oP.prPending['node//p5'] = { nodeid: 'node//p5', since: Date.now(), kind: 'list', platform: 'windows' };
+            oP.prHandleResponse('node//p5', { result: oP.PR_MARKER + 'not-base64-json', sessionid: 'invscanner-pr-' + oP.safeNodeDir('node//p5') });
+            var b = oP.prResults[oP.safeNodeDir('node//p5')];
+            return a.error === 'no-marker' && b.error === 'unparsable' && a.printers.length === 0 && b.printers.length === 0;
+        })());
+    check('v6.7.0 prTimeout: a session that never answered is closed with error=timeout, so the classifier of a template run can tell it from "never answered"',
+        (function () {
+            var e = { nodeid: 'node//p5', since: Date.now(), kind: 'list', platform: 'windows' };
+            oP.prPending['node//p5'] = e;
+            oP.prTimeout(e);
+            var rec = oP.prResults[oP.safeNodeDir('node//p5')];
+            return rec.error === 'timeout' && oP.prPending['node//p5'] == null && rec.printers.length === 0;
+        })());
+    check('v6.7.0 the store survives a server restart: a SECOND instance reads printers.json back, including the per-account rows and the German runAs text',
+        (function () {
+            oP.prSaveResults();
+            var oQ = factory({
+                parent: {
+                    db: dbP, datapath: dpP, debug: function () { }, config: { settings: {} },
+                    webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsP }, DispatchEvent: function () { }
+                }
+            });
+            oQ.prLoadResults();
+            var rec = oQ.prResults[oQ.safeNodeDir('node//p1')] || {};
+            return (rec.printers || []).length === 6 && rec.runAs === 'NT-AUTORITÄT\\SYSTEM' &&
+                (rec.users || []).length === 1 && rec.platform === 'windows' &&
+                (oQ.prResults[oQ.safeNodeDir('node//p2')] || {}).platform === 'linux';
+        })());
+
+    // ---------- (f) the wiring ----------
+    check('v6.7.0 pr exclusion: every other engine checks prPending, because one agent runs ONE runcommands session at a time - seventeen pending maps in total',
+        (function () {
+            var srcAll = pluginSrc();
+            return (srcAll.match(/prPending/g) || []).length >= 17 &&
+                srcAll.indexOf('obj.prPending[nodeid] != null) continue;') >= 0 &&
+                srcAll.indexOf('obj.prPending != null && obj.prPending[nodeid] != null') >= 0 &&
+                srcAll.indexOf('obj.prPending != null && obj.prPending[job.nodeid] != null') >= 0 &&
+                obj.DT_ALL_PENDING.length === 17 && obj.DT_ALL_PENDING.indexOf('prPending') >= 0;
+        })());
+    check('v6.7.0 pr wiring: the collector owns invscanner-pr- sessions on BOTH channels and never consumes a foreign session',
+        (function () {
+            var src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'collector.js'), 'utf8');
+            return src.indexOf("indexOf('invscanner-pr-') === 0") >= 0 && src.indexOf('obj.prHandleResponse(nodeid, command)') >= 0 &&
+                src.indexOf('obj.PR_MARKER') >= 0 && src.indexOf('prConsoleOurs') >= 0 &&
+                (src.match(/invscanner-pr-/g) || []).length >= 3;
+        })());
+    check('v6.7.0 pr policy: nothing runs automatically - no sweep, no schedule, no pump, no queue, no batch and no interval setting',
+        (function () {
+            var srcAll = pluginSrc();
+            return srcAll.indexOf('prSweepOnce') < 0 && srcAll.indexOf('schedulePrinters') < 0 &&
+                srcAll.indexOf('prPump') < 0 && srcAll.indexOf('prStartBatch') < 0 &&
+                srcAll.indexOf('prQueueNode') < 0 && srcAll.indexOf('printerCollectIntervalHours') < 0 &&
+                srcAll.indexOf('prTargetNodes') < 0;
+        })());
+    check('v6.7.0 pr wiring: the routes dispatch all five actions, the lifecycle loads the store at startup and the entry declares both state files',
+        (function () {
+            var rt = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes.js'), 'utf8');
+            var lc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'lifecycle.js'), 'utf8');
+            var en = fs.readFileSync(path.join(__dirname, '..', 'inventoryscanner.js'), 'utf8');
+            return ['pr_list', 'pr_get', 'pr_apply', 'pr_status', 'pr_bulk_apply'].every(function (a) {
+                return rt.indexOf("req.body.action === '" + a + "'") >= 0;
+            }) && lc.indexOf('obj.prLoadResults();') >= 0 &&
+                en.indexOf("'printers'") >= 0 && en.indexOf('printers.json') >= 0 && en.indexOf('printers.log') >= 0 &&
+                en.indexOf("'printers', 'devtemplates'") >= 0;
+        })());
+
+    // ---------- (g) the template integration: printers are the eighth section of a device template ----------
+    check('v6.7.0 templates: printers are a section of their own, they run BEFORE the two slow policy engines (a listing measured at 340 ms against ~43 s for the first Test-AppLockerPolicy), and they are offered on both platforms',
+        (function () {
+            var keys = oP.DT_SECTIONS.map(function (s) { return s.key; });
+            var pr = oP.dtSection('printers') || {};
+            return keys.join(',') === 'startup,services,shares,network,tasks,printers,grouppolicy,restrictions' &&
+                pr.eng === 'pr' && pr.win === true && pr.nix === true &&
+                oP.dtSectionSupports('printers', 'windows') === true && oP.dtSectionSupports('printers', 'linux') === true &&
+                oP.DT_ALLOWED.pr.join(',') === 'add,change,share,config,addport' &&
+                oP.dtPendingMap('pr') === oP.prPending;
+        })());
+    check('v6.7.0 templates: the printer vocabulary is PARTITIONED - every one of the eleven operations is either allowed or refused WITH a reason, with no overlap and no silent drop',
+        (function () {
+            var bad = [];
+            oP.PR_OPS.forEach(function (o) {
+                var allowed = oP.DT_ALLOWED.pr.indexOf(o) >= 0;
+                var why = oP.dtRefusal('pr', o);
+                if (allowed && why !== '') { bad.push(o + ' allowed AND refused'); }
+                if (!allowed && why === '') { bad.push(o + ' silently dropped'); }
+            });
+            return bad.length === 0 && oP.PR_OPS.length === 11;
+        })());
+    check('v6.7.0 templates: the six refused printer operations each say WHY - a queue state is a reaction to one device, a rename changes an identity, taking a share away is a removal, and a removal has no delete path in a fleet run',
+        (function () {
+            var en = oP.dtRefusal('pr', 'disable');
+            var rn = oP.dtRefusal('pr', 'rename');
+            var un = oP.dtRefusal('pr', 'unshare');
+            var de = oP.dtRefusal('pr', 'delete');
+            var dp = oP.dtRefusal('pr', 'delport');
+            return /ONE device/.test(en) && /only on Linux/.test(en) && /identity/.test(rn) && /final name/.test(rn) &&
+                /removal/.test(un) && /never deletes/.test(de) && /never deletes/.test(dp) &&
+                oP.dtRefusal('pr', 'add') === '' && oP.dtRefusal('pr', 'addport') === '' && oP.dtRefusal('pr', 'config') === '';
+        })());
+    check('v6.7.0 templates: a definition is validated by the PRINTER engine sanitizer, so a template adds no validation of its own - and a refused operation answers with its reason instead of being stored',
+        (function () {
+            var good = oP.dtSanitizeOp('printers', { op: 'add', name: 'HP LaserJet', driver: 'HP LaserJet PCL', port: 'IP_10.0.0.9' });
+            var bad = oP.dtSanitizeOp('printers', { op: 'delete', name: 'HP LaserJet' });
+            var half = oP.dtSanitizeOp('printers', { op: 'add', name: 'HP LaserJet' });
+            var winOnly = oP.dtSanitizeOp('printers', { op: 'addport', name: 'IP_1.2.3.4', kind: 'tcpip', host: '1.2.3.4', number: 9100 });
+            return good.op != null && good.op.op === 'add' && /never deletes/.test(bad.error || '') &&
+                (half.error || '').length > 10 && winOnly.op != null;
+        })());
+    check('v6.7.0 templates: the label of a printer definition is its NAME - never the device URI, the driver path or a share descriptor, because the label is what the log carries',
+        (function () {
+            var t = oP.dtOpTarget({ op: 'add', name: 'HP LaserJet', uri: 'socket://10.0.0.9:9100', driver: 'C:\\drivers\\hp.inf', sddl: 'D:(A;;GA;;;SY)' });
+            var p = oP.dtOpTarget({ op: 'addport', name: 'IP_10.0.0.9', host: '10.0.0.9', number: 9100 });
+            return t === 'HP LaserJet' && p === 'IP_10.0.0.9';
+        })());
+    check('v6.7.0 templates: a section is prepared through the printer engine - its own sanitizer, its OWN TWO GUARDS and its own script builder - and a driver the device does not have refuses the section before anything is sent',
+        (function () {
+            var node = { _id: 'node//p1', osdesc: 'Microsoft Windows 11 Pro' };
+            var ghost = oP.dtPrepareSection('printers', 'node//p1', node, { printers: [{ op: 'add', name: 'Neu', driver: 'Ghost Driver', port: 'IP_10.0.0.10' }] });
+            var ok = oP.dtPrepareSection('printers', 'node//p1', node, { printers: [{ op: 'addport', name: 'IP_1.2.3.4', kind: 'tcpip', host: '1.2.3.4', number: 9100 }, { op: 'add', name: 'Neu', driver: 'HP LaserJet PCL', port: 'IP_1.2.3.4' }] });
+            var used = oP.dtPrepareSection('printers', 'node//p1', node, { printers: [{ op: 'delport', name: 'IP_10.0.0.9' }] });
+            var mac = oP.dtPrepareSection('printers', 'node//p4', { _id: 'node//p4', osdesc: 'Apple macOS 15' }, { printers: [{ op: 'add', name: 'x', driver: 'd', port: 'p' }] });
+            return /never installs a driver/.test(ghost.error || '') &&
+                typeof ok.script === 'string' && ok.script.indexOf(oP.PR_MARKER) >= 0 && ok.ops.length === 2 && ok.platform === 'windows' &&
+                /never deletes/.test((used.error || '') + (oP.dtRefusal('pr', 'delport') || '')) &&
+                mac.error != null;
+        })());
+    check('v6.7.0 templates: a Linux device runs the printer section on the Linux transport, and a Windows-only definition is refused there with the platform reason',
+        (function () {
+            var node = { _id: 'node//p2', osdesc: 'Ubuntu 24.04.3 LTS' };
+            var ok = oP.dtPrepareSection('printers', 'node//p2', node, { printers: [{ op: 'add', name: 'invprobe', uri: 'socket://10.0.0.9:9100', model: 'drv:///sample.drv/generic.ppd' }] });
+            var winOnly = oP.dtPrepareSection('printers', 'node//p2', node, { printers: [{ op: 'addport', name: 'IP_1.2.3.4', kind: 'tcpip', host: '1.2.3.4', number: 9100 }] });
+            return typeof ok.script === 'string' && ok.platform === 'linux' && ok.script.indexOf('lpadmin') >= 0 &&
+                /do not apply to a linux device/.test(winOnly.error || '');
+        })());
+    check('v6.7.0 templates: the fifth caveat says what a printer definition stores that a per-device run does not - a driver and a port reference, checked PER DEVICE, unlike a package reference which refuses the whole run',
+        (function () {
+            var c = null;
+            oP.DT_CAVEATS.forEach(function (x) { if (x.key === 'driver') { c = x; } });
+            return c != null && c.sections.join(',') === 'printers' && /never installs one/.test(c.text) &&
+                /per device/.test(c.text) && /WHOLE apply/.test(c.text) && oP.DT_CAVEATS.length === 5;
+        })());
+
+    tidy(oP);
     next();
 });
 

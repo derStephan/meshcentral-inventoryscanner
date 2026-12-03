@@ -53,7 +53,8 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'srSrpPane', 'srAlPane', 'srTestBox', 'srLevelWord', 'srModeWord', 'srSidText', 'srRightsNote', 'srFilterRows',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents',
-    'dtApp', 'dtSkeleton', 'DT_SKELETONS', 'dtEditorHtml', 'dtApplyHtml', 'dtFitWl'];
+    'dtApp', 'dtSkeleton', 'DT_SKELETONS', 'dtEditorHtml', 'dtApplyHtml', 'dtFitWl',
+    'prQueuePane', 'prPortsPane', 'prWhyNot', 'prStateText', 'prConfigText', 'prRightsNote', 'prFilterRows'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -1667,6 +1668,74 @@ const srWinAl = {
     pending: null
 };
 
+// The printer mocks are the measured listing of the audit machine (two local printers, one connection of the
+// account the agent runs as, one printer with three jobs in its queue, one in a state that is not "Normal", one
+// connection read from a signed-in user hive, ten local ports plus a TCP/IP, a discovered and an unused one,
+// three installed drivers) - SHAPED the way prShape stores it, because that is what pr_get answers. The Linux
+// mock is constructed and says so: this machine has no POSIX shell and no WSL distribution, so no CUPS answer
+// could be measured here (the same situation the shares and restriction mocks document for their Linux half).
+const prWin = {
+    data: {
+        time: "2026-12-03T09:00:00Z", listTime: "2026-12-03T09:00:00Z", platform: "windows", total: 6,
+        spooler: "Running", spoolerStart: "Automatic", admin: true, runAs: "NT-AUTORITÄT\\SYSTEM",
+        backendsTotal: 0, modelsTotal: 0, defaultPrinter: "", error: "",
+        printers: [
+            { name: "OneNote (Desktop)", type: "Local", scope: "machine", user: "", driver: "Send to Microsoft OneNote 16 Driver", port: "nul:", shared: false, shareName: "", published: false, status: "Normal", jobs: 0, comment: "", location: "", datatype: "RAW", printProcessor: "winprint", priority: 1, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "OneSided", paper: "A4", color: true, collate: true, cfgError: "", attention: false },
+            { name: "Microsoft Print to PDF", type: "Local", scope: "machine", user: "", driver: "Microsoft Print To PDF", port: "PORTPROMPT:", shared: false, shareName: "", published: false, status: "Normal", jobs: 0, comment: "", location: "", datatype: "RAW", printProcessor: "winprint", priority: 1, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "OneSided", paper: "A4", color: true, collate: true, cfgError: "", attention: false },
+            { name: "\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker", type: "Connection", scope: "agent", user: "", driver: "KONICA MINOLTA C554SeriesPCL", port: "SocraMetrics Drucker", shared: true, shareName: "SocraMetrics Drucker", published: true, status: "Normal", jobs: 0, comment: "", location: "2. OG", datatype: "RAW", printProcessor: "KOAYTJ_P", priority: 1, defaultPriority: 0, keepJobs: false, startTime: 60, untilTime: 60, sddl: "", duplex: "TwoSidedLongEdge", paper: "A4", color: true, collate: false, cfgError: "", attention: false },
+            { name: "HP LaserJet", type: "Local", scope: "machine", user: "", driver: "HP LaserJet PCL", port: "IP_10.0.0.9", shared: true, shareName: "HP", published: false, status: "Normal", jobs: 3, comment: "Erdgeschoss", location: "Flur", datatype: "RAW", printProcessor: "winprint", priority: 1, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "D:(A;;GA;;;SY)", duplex: "TwoSidedLongEdge", paper: "A4", color: false, collate: true, cfgError: "", attention: false },
+            { name: "Broken Printer", type: "Local", scope: "machine", user: "", driver: "HP LaserJet PCL", port: "IP_10.0.0.9", shared: false, shareName: "", published: false, status: "Door Open", jobs: 0, comment: "", location: "", datatype: "RAW", printProcessor: "winprint", priority: 1, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "", paper: "", color: false, collate: false, cfgError: "the configuration of this printer could not be read", attention: true },
+            { name: "\\\\srv2\\userqueue", type: "Connection", scope: "user", user: "S-1-5-21-688740154-1118", driver: "", port: "", shared: false, shareName: "", published: false, status: "", jobs: 0, comment: "", location: "", datatype: "", printProcessor: "", priority: 0, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "", paper: "", color: false, collate: false, cfgError: "a connection of a signed-in account - read from its loaded hive", attention: false }
+        ],
+        ports: [
+            { name: "COM1:", monitor: "Local Monitor", description: "Lokaler Port", kind: "local", host: "", number: 0, snmp: false, queue: "", url: "", builtin: true },
+            { name: "PORTPROMPT:", monitor: "Local Monitor", description: "Lokaler Port", kind: "local", host: "", number: 0, snmp: false, queue: "", url: "", builtin: true },
+            { name: "IP_10.0.0.9", monitor: "Standard TCP/IP Port", description: "", kind: "tcpip", host: "10.0.0.9", number: 9100, snmp: false, queue: "", url: "", builtin: false },
+            { name: "WSD-1", monitor: "WSD Port", description: "", kind: "adaptive", host: "", number: 0, snmp: false, queue: "", url: "http://10.0.0.11/ipp", builtin: false },
+            { name: "IP_10.0.0.10", monitor: "Standard TCP/IP Port", description: "", kind: "tcpip", host: "10.0.0.10", number: 9100, snmp: false, queue: "", url: "", builtin: false }
+        ],
+        drivers: [
+            { name: "Microsoft Print To PDF", manufacturer: "Microsoft", inf: "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\prnms009.inf_amd64\\prnms009.inf" },
+            { name: "HP LaserJet PCL", manufacturer: "HP", inf: "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\hp.inf_amd64\\hp.inf" },
+            { name: "KONICA MINOLTA C554SeriesPCL", manufacturer: "KONICA MINOLTA", inf: "C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\koaytj__.inf_amd64\\koaytj__.inf" }
+        ],
+        users: [
+            { sid: "S-1-5-21-688740154-1118", defaultPrinter: "\\\\SM_SERV_DC.socrametrics.erfurt\\SocraMetrics Drucker,winspool,Ne01:", connections: [{ server: "\\\\SM_SERV_DC.socrametrics.erfurt", name: "SocraMetrics Drucker", provider: "win32spl.dll" }] }
+        ],
+        results: [
+            { op: "add", target: "InvProbe", ok: true, error: "", note: "created with the driver \"Microsoft Print To PDF\" on the port \"PORTPROMPT:\" - it is not shared" },
+            { op: "delete", target: "HP LaserJet", ok: false, error: "this printer still has 3 print job(s) in its queue - deleting it would destroy them", note: "" }
+        ]
+    },
+    pending: null,
+    ops: ["add", "change", "rename", "delete", "share", "unshare", "addport", "delport", "config"],
+    duplex: ["OneSided", "TwoSidedLongEdge", "TwoSidedShortEdge"],
+    portKinds: ["tcpip", "lpr", "local"],
+    builtinPorts: ["FILE:", "nul:", "PORTPROMPT:", "COM1:", "LPT1:"]
+};
+const prLin = {
+    data: {
+        time: "2026-12-03T09:05:00Z", listTime: "2026-12-03T09:05:00Z", platform: "linux", total: 2,
+        spooler: "active", spoolerStart: "enabled", admin: true, runAs: "root",
+        backendsTotal: 3, modelsTotal: 1204, defaultPrinter: "HP_LaserJet", error: "",
+        printers: [
+            { name: "HP_LaserJet", type: "Local", scope: "machine", user: "", driver: "drv:///sample.drv/generic.ppd", port: "socket://10.0.0.9:9100", shared: true, shareName: "", published: false, status: "is idle.  enabled since Mo 01 Dez 2026 08:00:00", jobs: 0, comment: "Erdgeschoss", location: "Flur", datatype: "", printProcessor: "", priority: 0, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "", paper: "", color: false, collate: false, cfgError: "", enabled: true, accepting: true, isDefault: true, attention: false },
+            { name: "Etiketten", type: "Local", scope: "machine", user: "", driver: "Zebra EPL2", port: "usb://Zebra", shared: false, shareName: "", published: false, status: "disabled since Mo 01 Dez 2026 09:00:00", jobs: 2, comment: "", location: "", datatype: "", printProcessor: "", priority: 0, defaultPriority: 0, keepJobs: false, startTime: 0, untilTime: 0, sddl: "", duplex: "", paper: "", color: false, collate: false, cfgError: "", enabled: false, accepting: false, isDefault: false, attention: true }
+        ],
+        ports: [
+            { name: "socket", monitor: "network", description: "", kind: "network", host: "", number: 0, snmp: false, queue: "", url: "", builtin: false },
+            { name: "usb://Zebra", monitor: "direct", description: "", kind: "direct", host: "", number: 0, snmp: false, queue: "", url: "", builtin: false }
+        ],
+        drivers: [{ name: "drv:///sample.drv/generic.ppd", manufacturer: "Generic PostScript Printer", inf: "" }],
+        users: [], results: []
+    },
+    pending: null,
+    ops: ["add", "change", "delete", "share", "unshare", "config", "enable", "disable"],
+    duplex: ["OneSided", "TwoSidedLongEdge", "TwoSidedShortEdge"],
+    portKinds: ["tcpip", "lpr", "local"],
+    builtinPorts: ["FILE:", "nul:", "PORTPROMPT:", "COM1:", "LPT1:"]
+};
+const prWinNoRights = { data: Object.assign({}, prWin.data, { admin: false, runAs: "SOCRAMETRICS\\herrmann", spooler: "Stopped" }), pending: null, ops: prWin.ops, duplex: prWin.duplex, portKinds: prWin.portKinds, builtinPorts: prWin.builtinPorts };
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -1674,12 +1743,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin, sr: srWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin, sr: srWin, pr: (row.platform === 'linux') ? prLin : prWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 27 branches in 11 groups', keys.length === 27 && tree.length === 11, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 29 branches in 12 groups', keys.length === 29 && tree.length === 12, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2000,7 +2069,9 @@ try {
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'templates'; }).length === 1 &&
-        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1);
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1 &&
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'printers'; }).length === 1 &&
+        inv.DL_DEVLOGS.length === 19);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -2011,9 +2082,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 20 && bt.length === 12, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 22 && bt.length === 13, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -2031,7 +2102,7 @@ try {
     check('v6.6.0 the picker predicate of a template accepts Windows and Linux and refuses anything else - a template is not Windows-only, but two of its sections are',
         inv.dtFitWl({ platform: 'windows' }) === true && inv.dtFitWl({ platform: 'linux' }) === true &&
         inv.dtFitWl({ platform: 'other' }) === false && inv.dtFitWl({}) === false);
-    check('v6.6.0 the editor has a field skeleton for EVERY operation a template may carry (28 in seven sections), and each one parses and names its own operation',
+    check('v6.6.0 the editor has a field skeleton for EVERY operation a template may carry (33 in eight sections), and each one parses and names its own operation',
         (function () {
             var WANT = {
                 startup: ['enable', 'disable'],
@@ -2040,7 +2111,8 @@ try {
                 network: ['setdns', 'setdhcp', 'addroute', 'addwifi', 'connectwifi'],
                 tasks: ['create', 'enable', 'disable', 'change'],
                 grouppolicy: ['set'],
-                restrictions: ['srp_default', 'srp_add_path', 'srp_add_hash', 'srp_flag', 'al_add_path', 'al_add_publisher', 'al_add_hash', 'al_mode']
+                restrictions: ['srp_default', 'srp_add_path', 'srp_add_hash', 'srp_flag', 'al_add_path', 'al_add_publisher', 'al_add_hash', 'al_mode'],
+                printers: ['add', 'change', 'share', 'config', 'addport']
             };
             var total = 0, bad = [];
             Object.keys(WANT).forEach(function (sec) {
@@ -2061,7 +2133,7 @@ try {
                     if (WANT[sec].indexOf(op) < 0) { bad.push(sec + '/' + op + ' is NOT in the additive vocabulary'); }
                 });
             });
-            return total === 28 && bad.length === 0 ? true : (console.log('       skeletons: ' + bad.join('; ')), false);
+            return total === 33 && bad.length === 0 ? true : (console.log('       skeletons: ' + bad.join('; ')), false);
         })());
     check('v6.6.0 the WLAN skeleton is an OPEN profile - the editor never offers a passphrase field, because a template is stored',
         (function () {
@@ -2080,6 +2152,7 @@ try {
                 { key: 'shares', label: 'Shared folders', platforms: 'Windows and Linux', ops: [] },
                 { key: 'network', label: 'Network settings', platforms: 'Windows and Linux', ops: [] },
                 { key: 'tasks', label: 'Scheduled tasks', platforms: 'Windows and Linux', ops: [] },
+                { key: 'printers', label: 'Printers', platforms: 'Windows and Linux', ops: [] },
                 { key: 'grouppolicy', label: 'Group policies', platforms: 'Windows only', ops: [{ op: 'set', target: 'TargetReleaseVersion', full: { op: 'set', hive: 'hklm', name: 'TargetReleaseVersion' } }] },
                 { key: 'restrictions', label: 'Software restrictions', platforms: 'Windows only', ops: [] }]
         },
@@ -2094,26 +2167,46 @@ try {
             { key: 'shares', label: 'Shared folders', allowed: ['create', 'change', 'grant'] },
             { key: 'network', label: 'Network settings', allowed: ['setdns', 'setdhcp', 'addroute', 'addwifi', 'connectwifi'] },
             { key: 'tasks', label: 'Scheduled tasks', allowed: ['create', 'enable', 'disable', 'change'] },
+            { key: 'printers', label: 'Printers', allowed: ['add', 'change', 'share', 'config', 'addport'] },
             { key: 'grouppolicy', label: 'Group policies', allowed: ['set'] },
             { key: 'restrictions', label: 'Software restrictions', allowed: ['srp_default', 'srp_add_path'] }],
         limits: { templates: 50, devices: 200, ops: 20, packages: 20 }, caveats: dtMock.caveats, templates: []
     };
     inv.dtApp.files = [{ id: 'bbbbbbbbbbbb', name: 'probe.msi', ext: 'msi', size: 2048 }];
     inv.dtApp.current = dtMock;
-    check('v6.6.0 the editor renders all seven sections, both packages, a Remove button per stored definition, and the operation select of each section offers ONLY the additive vocabulary',
+    check('v6.6.0 the editor renders all eight sections, both packages, a Remove button per stored definition, and the operation select of each section offers ONLY the additive vocabulary',
         (function () {
             var h = inv.dtEditorHtml();
-            var ok = ['Startup programs', 'Services', 'Shared folders', 'Network settings', 'Scheduled tasks', 'Group policies', 'Software restrictions']
+            var ok = ['Startup programs', 'Services', 'Shared folders', 'Network settings', 'Scheduled tasks', 'Printers', 'Group policies', 'Software restrictions']
                 .every(function (x) { return h.indexOf(x) >= 0; }) &&
                 h.indexOf('probe.msi') >= 0 && h.indexOf('gone.msi') >= 0 &&
                 (h.match(/data-dtact="rmdef"/g) || []).length === 2 &&
                 (h.match(/data-dtact="rmpkg"/g) || []).length === 2 &&
-                (h.match(/class="filter-select dt-op"/g) || []).length === 7 &&
+                (h.match(/class="filter-select dt-op"/g) || []).length === 8 &&
                 h.indexOf('value="disable"') >= 0 && h.indexOf('value="setdns"') >= 0;
             // a refused operation must not be selectable anywhere in the editor
             var noBad = ['value="stop"', 'value="delete"', 'value="remove"', 'value="setip"', 'value="run"', 'value="revoke"', 'value="srp_del"', 'value="al_del"', 'value="delwifi"']
                 .every(function (x) { return h.indexOf(x) < 0; });
             return ok && noBad;
+        })());
+    check('v6.7.0 the printer section of the editor offers exactly the five additive operations, and none of the six refused ones is selectable in it',
+        (function () {
+            var h = inv.dtEditorHtml();
+            var want = ['add', 'change', 'share', 'config', 'addport'];
+            var refused = ['delete', 'rename', 'unshare', 'delport', 'enable', 'disable'];
+            var have = inv.DT_SKELETONS.printers || {};
+            var sk = want.map(function (o) { return inv.dtSkeleton('printers', o); }).join(' ');
+            // scoped to the printers section: enable and disable are legitimate operations of the startup, service
+            // and task sections, so only THIS section's own select proves the printer vocabulary
+            var at = h.indexOf('Printers');
+            var seg = (at >= 0) ? h.substring(at, at + 1500) : '';
+            var ok = Object.keys(have).length === 5 && want.every(function (o) { return have[o] && have[o].op === o; }) &&
+                refused.every(function (o) { return have[o] == null; }) &&
+                at >= 0 && want.every(function (o) { return seg.indexOf('value="' + o + '"') >= 0; }) &&
+                refused.every(function (o) { return seg.indexOf('value="' + o + '"') < 0; }) &&
+                h.indexOf('value="delport"') < 0 && h.indexOf('value="rename"') < 0 && h.indexOf('value="unshare"') < 0 &&
+                sk.indexOf('sddl') < 0 && sk.indexOf('DriverStore') < 0 && sk.indexOf('inf') < 0;
+            return ok ? true : (console.log('       editor: at=' + at + ' have=' + Object.keys(have).join('/') + ' seg=' + seg.substring(0, 200)), false);
         })());
     check('v6.6.0 the editor names a broken package reference loudly, lists what a template stores that a single run does not, and every refused operation with its reason',
         (function () {
@@ -2208,6 +2301,112 @@ try {
         sel.onlineIds.join(',') === 'node//w1' && sel.offline === 1 && sel.summary.indexOf('whole location') >= 0, sel);
     lookup = realLookup;
 } catch (e) { check('shared picker', false, String((e && e.message) || e)); }
+
+// ---------- v6.7.0 (issue #24): printers - both branches executed on both platforms ----------
+try {
+    const qW = inv.prQueuePane(WIN, prWin);
+    const pW = inv.prPortsPane(WIN, prWin);
+    const qL = inv.prQueuePane(LIN, prLin);
+    const pL = inv.prPortsPane(LIN, prLin);
+    check('v6.7.0 both printer branches render on BOTH platforms from a stored answer (a renderer that reads a field the route never sends only fails when an admin opens it)',
+        [qW, pW, qL, pL].every(function (h) { return typeof h === 'string' && h.indexOf('<div class="msec wide">') === 0 && h.length > 400; }),
+        [qW.length, pW.length, qL.length, pL.length].join('/'));
+    check('v6.7.0 the Windows queue pane lists all six rows, names the machine printers apart from the two connections and shows the state in the device OWN word',
+        qW.indexOf('OneNote (Desktop)') >= 0 && qW.indexOf('Broken Printer') >= 0 && qW.indexOf('Door Open') >= 0 &&
+        (qW.match(/badge-builtin/g) || []).length === 2 && qW.indexOf('user connection') >= 0 &&
+        qW.indexOf('4 printer(s) of this device') >= 0 && qW.indexOf('2 connection(s)') >= 0 &&
+        qW.indexOf('3 job(s) in the queues') >= 0 && qW.indexOf('1 needing attention') >= 0);
+    check('v6.7.0 a CONNECTION gets no buttons at all, and its badge title says why - for a row of a user hive it names that account',
+        (function () {
+            // the action cell of the connection row: from its badge to the end of THAT row, so the buttons of the
+            // next row can neither save nor break the assertion
+            const at = qW.indexOf('>connection</span>');
+            const row = qW.substring(at, qW.indexOf('</tr>', at));
+            const own = inv.prWhyNot(prWin.data.printers[2]);
+            const hive = inv.prWhyNot(prWin.data.printers[5]);
+            const mach = inv.prWhyNot(prWin.data.printers[3]);
+            return at > 0 && row.indexOf('data-dlact=') < 0 &&
+                own.indexOf('another machine') >= 0 && own.indexOf('managed on the server that shares it') >= 0 &&
+                mach === '' && hive.indexOf('S-1-5-21-688740154-1118') >= 0 && hive.indexOf('loaded hive') >= 0 &&
+                hive.indexOf('service') >= 0;
+        })());
+    check('v6.7.0 a printer with jobs in its queue has a DISABLED Delete whose title names the count, while the same printer keeps its other buttons',
+        (function () {
+            const at = qW.indexOf('data-name="HP LaserJet" data-help="pr.delete"');
+            return at > 0 && qW.substring(at, at + 320).indexOf('disabled') >= 0 &&
+                qW.substring(at, at + 500).indexOf('3 print job(s) are in this queue') >= 0 &&
+                qW.indexOf('data-dlact="predit" data-id="node//w1" data-name="HP LaserJet"') >= 0;
+        })());
+    check('v6.7.0 the create form offers a SELECT of the drivers and ports THAT device reported - never a typed driver name, because it must match exactly',
+        qW.indexOf('class="pr-driver filter-select"') >= 0 && qW.indexOf('class="pr-port filter-select"') >= 0 &&
+        qW.indexOf('<option value="Microsoft Print To PDF">') >= 0 && qW.indexOf('<option value="HP LaserJet PCL">') >= 0 &&
+        qW.indexOf('<option value="IP_10.0.0.9">') >= 0 && qW.indexOf('class="pr-driver filter-input"') < 0);
+    check('v6.7.0 the Windows port pane marks the three kinds of not-deletable port with their own reason and gives the unused one a button',
+        pW.indexOf('built-in') >= 0 && pW.indexOf('a port Windows creates itself is never deleted') >= 0 &&
+        pW.indexOf('recreated by Windows automatically') >= 0 && pW.indexOf('HP LaserJet') >= 0 &&
+        pW.indexOf('data-dlact="prportdel" data-id="node//w1" data-name="IP_10.0.0.10"') >= 0 &&
+        pW.indexOf('data-name="COM1:"') < 0 && pW.indexOf('Standard TCP/IP Port') >= 0);
+    check('v6.7.0 the port pane lists the installed drivers with their inf path and says that this engine never installs one',
+        pW.indexOf('Installed drivers (3)') >= 0 && pW.indexOf('prnms009.inf') >= 0 &&
+        pW.indexOf('never installs a driver') >= 0 && pW.indexOf('differ in case') >= 0);
+    check('v6.7.0 the per-account block names the SID, its default printer and its connection, and says a hive is never mounted - because the agent is a service and its own view would be misleading',
+        pW.indexOf('S-1-5-21-688740154-1118') >= 0 && pW.indexOf('winspool,Ne01:') >= 0 &&
+        pW.indexOf('win32spl.dll') >= 0 && pW.indexOf('a hive is never mounted') >= 0 &&
+        pW.indexOf('Signed-in accounts') >= 0);
+    check('v6.7.0 the Linux queue pane offers Resume for the stopped queue and NO rename, and shows the queue flags instead of the four Windows configuration words',
+        qL.indexOf('data-dlact="prenable"') >= 0 && qL.indexOf('data-dlact="prrename"') < 0 &&
+        qL.indexOf('queue stopped') >= 0 && qL.indexOf('not accepting jobs') >= 0 && qL.indexOf('system default') >= 0 &&
+        qL.indexOf('socket://10.0.0.9:9100') >= 0 && qL.indexOf('a queue name IS its identity') >= 0 &&
+        qL.indexOf('class="pr-opts filter-input"') >= 0 && qL.indexOf('class="pr-duplex filter-select"') < 0);
+    check('v6.7.0 the Linux port pane lists the backends and the models an add may name, with the cap said aloud, and states that a queue owns its URI',
+        pL.indexOf('lpinfo') >= 0 && pL.indexOf('usb://Zebra') >= 0 && pL.indexOf('drv:///sample.drv/generic.ppd') >= 0 &&
+        pL.indexOf('1204') >= 0 && pL.indexOf('owns</b> its device URI') >= 0 && pL.indexOf('data-dlact="prportadd"') < 0);
+    check('v6.7.0 the Windows pane offers Rename and the four configuration fields, and never offers enable/disable - Windows has no queue state to stop',
+        qW.indexOf('data-dlact="prrename"') >= 0 && qW.indexOf('class="pr-duplex filter-select"') >= 0 &&
+        qW.indexOf('TwoSidedShortEdge') >= 0 && qW.indexOf('class="pr-paper filter-input"') >= 0 &&
+        qW.indexOf('data-dlact="prenable"') < 0 && qW.indexOf('data-dlact="prdisable"') < 0);
+    check('v6.7.0 an agent without rights and a stopped spooler are named ONCE per branch, and the column says it too - instead of eight identical access-denied lines',
+        (function () {
+            const h = inv.prQueuePane(WIN, prWinNoRights);
+            const note = inv.prRightsNote(prWinNoRights.data, false);
+            return note.indexOf('without administrator rights') >= 0 && note.indexOf('print spooler service is Stopped') >= 0 &&
+                h.indexOf(note) >= 0 && h.indexOf('herrmann') >= 0 &&
+                inv.prRightsNote(prWin.data, false) === '';
+        })());
+    check('v6.7.0 the last run is shown per operation with its outcome, including a refusal that names the queued jobs',
+        qW.indexOf('Last change') >= 0 && qW.indexOf('<b style="color:#1d7a3a">ok</b>') >= 0 &&
+        qW.indexOf('<b style="color:#a33">refused</b>') >= 0 && qW.indexOf('would destroy them') >= 0);
+    check('v6.7.0 a device that was never read still renders both branches, with the Read button and without a table',
+        (function () {
+            const h1 = inv.prQueuePane(WIN, { data: null, pending: null });
+            const h2 = inv.prPortsPane(LIN, {});
+            return h1.indexOf('never read') >= 0 && h1.indexOf('data-dlact="prread"') >= 0 && h1.indexOf('<table') < 0 &&
+                h2.indexOf('never read') >= 0 && h2.indexOf('<div class="msec wide">') === 0;
+        })());
+    check('v6.7.0 the state and configuration formatters keep the device own words and mark only what needs a look',
+        inv.prStateText({ status: 'Normal', attention: false }, false).indexOf('#1d7a3a') >= 0 &&
+        inv.prStateText({ status: 'Door Open', attention: true }, false).indexOf('#a33') >= 0 &&
+        inv.prStateText({ status: '', attention: false }, false).indexOf('-') >= 0 &&
+        inv.prConfigText({ duplex: 'OneSided', paper: 'A4', color: true, collate: true }, false).indexOf('A4') >= 0 &&
+        inv.prConfigText({ cfgError: 'x' }, false).indexOf('not readable') >= 0 &&
+        inv.prConfigText({ enabled: false, accepting: true }, true).indexOf('queue stopped') >= 0);
+    check('v6.7.0 the bulk explanations say what the run does and what it never does',
+        (function () {
+            const l = inv.bkExplain('prlist');
+            const w = inv.bkExplain('prset');
+            return l.indexOf('READ-ONLY') >= 0 && l.indexOf('connections and default printers of the signed-in accounts') >= 0 &&
+                w.indexOf('ONE printer definition') >= 0 && w.indexOf('never changed') >= 0 &&
+                w.indexOf('never installed') >= 0 && w.indexOf('validated per device') >= 0;
+        })());
+    check('v6.7.0 the bulk tree has a Printing group of its own, in the same order as the dialog tree',
+        (function () {
+            const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'printing'; })[0] || { items: [] };
+            const t = (inv.dlTree() || []).filter(function (x) { return x.key === 'printing'; })[0] || { items: [] };
+            return g.items.length === 2 && g.items[0].key === 'prlist' && g.items[1].key === 'prset' &&
+                t.items.length === 2 && t.items[0].key === 'prqueue' && t.items[1].key === 'prports' &&
+                g.items[0].help === 'bk.prlist' && t.items[0].help === 'br.prqueue';
+        })());
+} catch (e) { check('v6.7.0 printer branches', false, String((e && e.message) || e)); }
 
 // ---------- 7. small formatters the branches rely on ----------
 check('a Windows task result code is shown in hex too (2147806726 -> 0x8004EE06, 267011 -> 0x41303); 0 stays empty',

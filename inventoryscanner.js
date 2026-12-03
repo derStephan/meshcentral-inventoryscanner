@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 6.6.0
+ * @version 6.7.0
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -112,7 +112,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
  */
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
-    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'startup', 'services', 'shares', 'grouppolicy', 'softrestrict', 'devtemplates', 'fleetindex', 'assetmgmt',
+    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'startup', 'services', 'shares', 'grouppolicy', 'softrestrict', 'printers', 'devtemplates', 'fleetindex', 'assetmgmt',
     'swstore', 'swdeploy', 'swdeploy-handlers',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
@@ -273,6 +273,11 @@ module.exports.inventoryscanner = function (parent) {
     /** @type {string} template audit log - template name, sections, op names, counts, actor. Never a value, a */
     /**              path, a rule pattern or a package argument (rotated at ~5 MB). */
     obj.dtLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'device-templates.log');
+    /** @type {string} last printer state per device (state file, lib/printers.js, v6.7.0). */
+    obj.prResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'printers.json');
+    /** @type {string} printer audit log - operations, printer names, outcomes. Never a device URI, a driver */
+    /**              path, a share descriptor or a comment (rotated at ~5 MB). */
+    obj.prLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'printers.log');
     /** @type {string} last asset-management push per device (state file, lib/assetmgmt.js, v5.0.0). */
     obj.asResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'asset-sync.json');
     /** @type {string} asset-management push log - status only, never a payload or a secret (rotated ~5 MB). */

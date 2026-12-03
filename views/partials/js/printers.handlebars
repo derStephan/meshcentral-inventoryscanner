@@ -1,0 +1,556 @@
+        // ---------- printers of one device (v6.7.0, issue #24) ----------
+        //
+        // The per-device part of this engine lives in the Device list's Manage dialog, like every other engine:
+        // two branches (Printers, Ports & drivers) and their buttons. There is no page and no device drop-down -
+        // the device is the row that opened the dialog. Both branches render for Windows AND for Linux, because
+        // the two platforms do share the idea here (a queue with a name, a driver and a device) even though the
+        // words differ: the renderer looks at the platform of the stored answer, not at the branch.
+        //
+        // Three rules shape every button below.
+        // (1) A CONNECTION is listed but never changed. `Type = Connection` on Windows (and every row read from a
+        //     signed-in user's hive) is a link to a share on ANOTHER machine, and this agent runs as a service:
+        //     changing one would change the account the agent runs as, not the users of that device. The row says
+        //     whose connection it is, and the server refuses the mutation again.
+        // (2) A printer with jobs in its queue is never deleted - the jobs would be destroyed. The button stays
+        //     disabled with the count in its tooltip, and the device re-checks.
+        // (3) A driver is never installed. The create form offers a select of the drivers THAT DEVICE reports,
+        //     because a driver name must match exactly (measured: the driver "Microsoft Print To PDF" and the
+        //     printer "Microsoft Print to PDF" differ in case) and a definition that cannot succeed should be
+        //     refused before it is sent, not five minutes later.
+
+        /** @brief The note every branch of an offline device carries: reading works, acting does not. */
+        function prOfflineNote(device) {
+            return (device && device.online) ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+        }
+
+        /**
+         * @brief What the agent itself reports: whether it may write at all, and whether the print spooler runs.
+         * Both are facts about the device, not about one printer, so they are said once per branch instead of
+         * answered as eight identical refusals (the shared-folders engine's rule).
+         * @param {object} d - The stored answer.
+         * @param {boolean} isLinux - Which platform the answer came from.
+         * @returns {string} HTML, possibly empty.
+         */
+        function prRightsNote(d, isLinux) {
+            if (!d) { return ''; }
+            var bits = [];
+            if (d.admin === false) {
+                bits.push('<b style="color:#a60">this agent runs as ' + esc(d.runAs || 'an ordinary account') + ' without ' + (isLinux ? 'root' : 'administrator')
+                    + ' rights</b> - every printer on this device can be read, nothing can be changed');
+            }
+            var sp = String(d.spooler || '');
+            if (sp !== '' && (isLinux ? (sp !== 'active') : (sp !== 'Running'))) {
+                bits.push('<b style="color:#a33">the print spooler service is ' + esc(sp) + '</b> - ' + (isLinux
+                    ? 'CUPS answers nothing while it is not running'
+                    : 'Windows refuses every printer operation while it is not running (measured 0x800706ba)'));
+            }
+            if (!bits.length) { return ''; }
+            return '<div class="hint" style="margin-bottom:6px">' + bits.join('<div style="height:3px"></div>') + '</div>';
+        }
+
+        /**
+         * @brief Whether a row gets buttons, and why not when it does not.
+         * @param {object} p - One stored printer row.
+         * @returns {string} '' when the row may be changed, otherwise the reason to show.
+         */
+        function prWhyNot(p) {
+            if (!p) { return 'nothing stored'; }
+            if (String(p.scope || '') === 'user') {
+                return 'a connection of the signed-in account ' + String(p.user || '') + ' - read from its loaded hive, and this agent runs as a service, so it never changes another account\'s connection';
+            }
+            if (String(p.scope || '') !== 'machine') {
+                return 'a connection to a share on another machine - it is managed on the server that shares it, not here';
+            }
+            return '';
+        }
+
+        /** @brief The state of one printer, in the device's own words (this file curates no status table). */
+        function prStateText(p, isLinux) {
+            var st = String(p.status || '');
+            if (p.attention === true) {
+                return '<b style="color:#a33">' + esc(st || (isLinux ? 'not idle' : 'not normal')) + '</b>';
+            }
+            if (st === '') { return '<span class="hint">-</span>'; }
+            return '<span style="color:#1d7a3a">' + esc(st) + '</span>';
+        }
+
+        /** @brief The print configuration of one printer - four words on Windows, the queue flags on Linux. */
+        function prConfigText(p, isLinux) {
+            if (isLinux) {
+                var b = [];
+                if (p.enabled === false) { b.push('<b style="color:#a33">queue stopped</b>'); }
+                if (p.accepting === false) { b.push('<b style="color:#a60">not accepting jobs</b>'); }
+                if (p.isDefault === true) { b.push('system default'); }
+                return b.length ? b.join(' &middot; ') : '<span class="hint">enabled, accepting</span>';
+            }
+            if (p.cfgError) { return '<span class="hint" title="' + esc(p.cfgError) + '">configuration not readable</span>'; }
+            var t = [];
+            if (p.duplex) { t.push(esc(p.duplex)); }
+            if (p.paper) { t.push(esc(p.paper)); }
+            t.push(p.color === true ? 'colour' : 'mono');
+            if (p.collate === true) { t.push('collated'); }
+            return '<span class="hint">' + t.join(' &middot; ') + '</span>';
+        }
+
+        /**
+         * @brief The printer branch: every queue of this device with its driver, its device, its share, its state
+         * and its queue depth, plus one form to add or change one and the configuration form beside it.
+         * @param {object} device - The device row of the list.
+         * @param {object} pr - The pr_get answer: { data, pending, ops, duplex, portKinds, builtinPorts }.
+         * @returns {string} HTML for the dialog pane.
+         */
+        function prQueuePane(device, pr) {
+            var d = pr && pr.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var isLinux = (String((d && d.platform) || device.platform || '') === 'linux');
+            var rows = (d && d.printers) || [];
+            var h = '';
+            var a = '';
+
+            if (!d) {
+                a = '<div class="hint">never read - nothing about this device\'s printers is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="prread" data-id="' + id + '" data-help="pr.read"' + off + '>Read the printers now</button></div>';
+            } else {
+                var machine = 0, shared = 0, att = 0, jobs = 0, conns = 0;
+                for (var i = 0; i < rows.length; i++) {
+                    var p0 = rows[i];
+                    if (String(p0.scope || '') === 'machine') { machine++; } else { conns++; }
+                    if (p0.shared === true) { shared++; }
+                    if (p0.attention === true) { att++; }
+                    jobs += (parseInt(p0.jobs, 10) || 0);
+                }
+                a = prRightsNote(d, isLinux);
+                a += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                    + machine + ' printer(s) of this device' + ((d.total && d.total > rows.length) ? (' of ' + d.total + ' (the rest are not listed)') : '')
+                    + (shared ? (', ' + shared + ' shared') : '')
+                    + (att ? (', <b style="color:#a33">' + att + ' needing attention</b>') : '')
+                    + (jobs ? (', ' + jobs + ' job(s) in the queues') : '')
+                    + (conns ? (', ' + conns + ' connection(s) to another machine') : '')
+                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                    + '<button class="rowbtn" data-dlact="prread" data-id="' + id + '" data-help="pr.read"' + off + '>Read again</button>'
+                    + '<input class="pr-q filter-input" type="text" style="min-width:200px" placeholder="filter these printers..." data-help="pr.filter"></div>';
+
+                if (!rows.length) {
+                    a += '<div class="hint">this device reported no printer' + (isLinux ? ' queue' : '') + '.'
+                        + (isLinux ? ' A distribution without CUPS answers exactly this, with the reason above.' : '') + '</div>';
+                } else {
+                    a += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Printer</th>'
+                        + '<th style="cursor:default">' + (isLinux ? 'Driver / model' : 'Driver') + '</th>'
+                        + '<th style="cursor:default">' + (isLinux ? 'Device URI' : 'Port') + '</th>'
+                        + '<th style="cursor:default">State</th>'
+                        + '<th style="cursor:default">Shared</th>'
+                        + '<th style="cursor:default">' + (isLinux ? 'Queue' : 'Default configuration') + '</th>'
+                        + '<th style="cursor:default">Actions</th></tr></thead><tbody>';
+                    for (var k = 0; k < rows.length; k++) {
+                        var p = rows[k];
+                        var nm = String(p.name || '');
+                        var search = (nm + ' ' + (p.driver || '') + ' ' + (p.port || '') + ' ' + (p.shareName || '') + ' ' + (p.location || '') + ' ' + (p.comment || '')).toLowerCase();
+                        var attrs = ' data-id="' + id + '" data-name="' + esc(nm) + '"';
+                        var why = prWhyNot(p);
+                        var jb = parseInt(p.jobs, 10) || 0;
+                        var acts = '';
+                        if (why !== '') {
+                            acts = '<span class="badge badge-builtin" title="' + esc(why) + '">' + (String(p.scope || '') === 'user' ? 'user connection' : 'connection') + '</span>';
+                        } else {
+                            acts = '<span class="mbar" style="margin:0">'
+                                + '<button class="small" data-dlact="predit"' + attrs + ' data-help="pr.edit"' + off + '>Edit</button>'
+                                + (isLinux
+                                    ? ((p.enabled === false || p.accepting === false)
+                                        ? '<button class="small" data-dlact="prenable"' + attrs + ' data-help="pr.enable"' + off + '>Resume</button>'
+                                        : '<button class="small" data-dlact="prdisable"' + attrs + ' data-help="pr.disable"' + off + '>Stop</button>')
+                                    : '<button class="small" data-dlact="prrename"' + attrs + ' data-help="pr.rename"' + off + '>Rename</button>')
+                                + (p.shared === true
+                                    ? '<button class="small" data-dlact="prunshare"' + attrs + ' data-help="pr.unshare"' + off + '>Unshare</button>'
+                                    : '<button class="small" data-dlact="prshare"' + attrs + ' data-help="pr.share"' + off + '>Share</button>')
+                                + '<button class="small" data-dlact="prdelete"' + attrs + ' data-help="pr.delete"' + ((jb > 0 || !device.online) ? ' disabled' : '')
+                                + (jb > 0 ? (' title="' + jb + ' print job(s) are in this queue - deleting the printer would destroy them, so the device refuses it too"') : '') + '>Delete</button>'
+                                + '</span>';
+                        }
+                        a += '<tr data-prrow="' + esc(search) + '"><td><b>' + esc(nm) + '</b>'
+                            + (p.location ? '<div class="hint">' + esc(p.location) + '</div>' : '')
+                            + (p.comment ? '<div class="hint" style="max-width:280px">' + esc(p.comment) + '</div>' : '')
+                            + '</td>'
+                            + '<td class="hint" style="max-width:220px;overflow-wrap:anywhere">' + (p.driver ? esc(p.driver) : '-') + '</td>'
+                            + '<td class="hint" style="max-width:220px;overflow-wrap:anywhere">' + (p.port ? esc(p.port) : '-') + '</td>'
+                            + '<td>' + prStateText(p, isLinux) + (jb ? ('<div class="hint">' + jb + ' job(s)</div>') : '') + '</td>'
+                            + '<td>' + (p.shared === true
+                                ? ('<b>' + esc(p.shareName || nm) + '</b>' + (p.sddl ? ' <span class="hint" title="' + esc(p.sddl) + '">permissions</span>' : ' <span class="hint" title="reading and writing share permissions needs administrator rights on that device">permissions not readable</span>'))
+                                : '<span class="hint">not shared</span>') + '</td>'
+                            + '<td>' + prConfigText(p, isLinux) + '</td>'
+                            + '<td>' + acts + '</td></tr>';
+                    }
+                    a += '</tbody></table></div>';
+                }
+
+                // one form for add and change, filled by the Edit button (the local-users/services pattern). The
+                // driver and the port are SELECTS of what this device reported - a name that is not there cannot
+                // succeed, and this engine never installs a driver.
+                if (isLinux) {
+                    a += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed queue:</span>'
+                        + '<input class="pr-name filter-input" type="text" style="min-width:170px" placeholder="queue name" data-help="pr.name">'
+                        + '<input class="pr-uri filter-input" type="text" style="min-width:280px" placeholder="device URI, e.g. socket://10.0.0.9:9100" data-help="pr.uri">'
+                        + '<input class="pr-model filter-input" type="text" style="min-width:240px" placeholder="driver / model, e.g. drv:///sample.drv/generic.ppd" data-help="pr.model">'
+                        + '<input class="pr-info filter-input" type="text" style="min-width:160px" placeholder="description (optional)">'
+                        + '<input class="pr-loc filter-input" type="text" style="min-width:140px" placeholder="location (optional)"></div>';
+                } else {
+                    var drv = (d.drivers || []), pts = (d.ports || []);
+                    a += '<div class="mbar" style="margin-top:8px"><span class="hint">New or changed printer:</span>'
+                        + '<input class="pr-name filter-input" type="text" style="min-width:190px" placeholder="printer name" data-help="pr.name">'
+                        + '<select class="pr-driver filter-select" data-help="pr.driver">'
+                        + (drv.length ? drv.map(function (x) { return '<option value="' + esc(x.name) + '">' + esc(x.name) + (x.manufacturer ? (' (' + esc(x.manufacturer) + ')') : '') + '</option>'; }).join('')
+                            : '<option value="">read the printers first - the drivers of this device are listed then</option>') + '</select>'
+                        + '<select class="pr-port filter-select" data-help="pr.port">'
+                        + (pts.length ? pts.map(function (x) { return '<option value="' + esc(x.name) + '">' + esc(x.name) + ' (' + esc(x.kind || 'local') + ')</option>'; }).join('')
+                            : '<option value="">read the printers first - the ports of this device are listed then</option>') + '</select>'
+                        + '<input class="pr-loc filter-input" type="text" style="min-width:140px" placeholder="location (optional)">'
+                        + '<input class="pr-comment filter-input" type="text" style="min-width:160px" placeholder="comment (optional)"></div>';
+                }
+                a += '<div class="mbar">'
+                    + '<button class="small" data-dlact="prcreate" data-id="' + id + '" data-help="pr.create"' + off + '>' + (isLinux ? 'Create queue' : 'Create printer') + '</button>'
+                    + '<button class="small" data-dlact="prchange" data-id="' + id + '" data-help="pr.change"' + off + '>' + (isLinux ? 'Update this queue' : 'Update this printer') + '</button>'
+                    + '<span class="hint" style="margin-left:10px">Share name:</span>'
+                    + '<input class="pr-share filter-input" type="text" style="min-width:150px" placeholder="share name" data-help="pr.sharename">'
+                    + '<input class="pr-sddl filter-input" type="text" style="min-width:230px" placeholder="permissions as an SDDL with SIDs (optional)" data-help="pr.sddl">'
+                    + '<button class="small" data-dlact="prshareform" data-id="' + id + '" data-help="pr.share"' + off + '>Share the printer named above</button></div>';
+                a += '<div class="mbar">' + (isLinux
+                    ? '<span class="hint">Queue options (the words of this queue\'s own driver):</span>'
+                    + '<input class="pr-opts filter-input" type="text" style="min-width:340px" placeholder="Duplex=TwoSidedLongEdge, PageSize=A4" data-help="pr.opts">'
+                    + '<input class="pr-optname filter-input" type="text" style="min-width:170px" placeholder="queue name" data-help="pr.name">'
+                    : '<span class="hint">Default configuration:</span>'
+                    + '<select class="pr-duplex filter-select" data-help="pr.duplex"><option value="">duplex: keep</option>'
+                    + ((pr && pr.duplex) || ['OneSided', 'TwoSidedLongEdge', 'TwoSidedShortEdge']).map(function (x) { return '<option value="' + esc(x) + '">' + esc(x) + '</option>'; }).join('') + '</select>'
+                    + '<input class="pr-paper filter-input" type="text" style="min-width:110px" placeholder="paper, e.g. A4" data-help="pr.paper">'
+                    + '<select class="pr-color filter-select" data-help="pr.color"><option value="">colour: keep</option><option value="true">colour</option><option value="false">mono</option></select>'
+                    + '<select class="pr-collate filter-select" data-help="pr.collate"><option value="">collate: keep</option><option value="true">collated</option><option value="false">uncollated</option></select>'
+                    + '<input class="pr-cfgname filter-input" type="text" style="min-width:170px" placeholder="printer name" data-help="pr.name">')
+                    + '<button class="small" data-dlact="prconfig" data-id="' + id + '" data-help="pr.config"' + off + '>Write the ' + (isLinux ? 'queue options' : 'default configuration') + '</button></div>';
+                a += '<div class="hint">' + (isLinux
+                    ? 'A queue is written through <code>lpadmin</code>, <code>lpoptions</code> and <code>cupsenable</code>/<code>cupsdisable</code> only - no CUPS configuration file is edited by hand, because cupsd rewrites <code>printers.conf</code> and would drop the edit. There is no rename: a queue name IS its identity (its URI, its options and every client\'s reference), so a rename would be a delete plus an add and would drop the queued jobs. Sharing a queue also depends on the cupsd listen/browse settings and on the firewall - the result says so.'
+                    : 'A printer is name + driver + port + share + comment + location + priorities, and every one of those fields is captured by one read - that is why Delete IS offered here (unlike a service, whose registration this plugin could not restore): the result names exactly what to create again. A connection to another machine\'s share is listed but never changed, a printer with jobs in its queue is never deleted, and a driver is never installed. There is no "set default printer": the default belongs to ONE signed-in account (measured in its own hive), and this agent runs as a service, so it could only set its own.')
+                    + '</div>';
+
+                var res = (d.results || []);
+                if (res.length) {
+                    a += '<h4 style="margin-top:10px">Last change (' + esc(fmtLocal(d.time || '')) + ')</h4><div class="mlist" style="max-height:160px">'
+                        + res.map(function (r) {
+                            return '<div>' + (r.ok ? '<b style="color:#1d7a3a">ok</b>' : '<b style="color:#a33">refused</b>')
+                                + ' ' + esc(r.op || '') + ' <b>' + esc(r.target || '') + '</b>'
+                                + (r.error ? ' <span class="hint">' + esc(r.error) + '</span>' : '')
+                                + (r.note ? ' <span class="hint">(' + esc(r.note) + ')</span>' : '') + '</div>';
+                        }).join('') + '</div>';
+                }
+                if (pr && pr.pending) {
+                    a += '<div class="hint" style="margin-top:6px">a ' + esc(pr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(pr.pending.since)) + ' - press Refresh when the device answered.</div>';
+                }
+            }
+            h += '<div class="msec wide"><h4>' + (isLinux ? 'Printers (CUPS queues)' : 'Printers (Windows)') + '</h4>' + prOfflineNote(device) + a + '</div>';
+            return h;
+        }
+
+        /**
+         * @brief The ports & drivers branch: on Windows the port objects (with the kind their CIM class reports)
+         * and the installed drivers - the two things an `add` must name; on Linux the device backends and the
+         * driver models `lpinfo` reports, which are what a new queue may name. A CUPS queue owns its device URI,
+         * so there is no port object to manage there, and the pane says so instead of showing an empty table.
+         * @param {object} device - The device row of the list.
+         * @param {object} pr - The pr_get answer.
+         * @returns {string} HTML for the dialog pane.
+         */
+        function prPortsPane(device, pr) {
+            var d = pr && pr.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var isLinux = (String((d && d.platform) || device.platform || '') === 'linux');
+            var h = '';
+            var a = prRightsNote(d, isLinux);
+
+            if (!d) {
+                a += '<div class="hint">never read - the ports and drivers of this device are part of the printer listing.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="prread" data-id="' + id + '" data-help="pr.read"' + off + '>Read the printers now</button></div>';
+            } else if (isLinux) {
+                var be = (d.ports || []), md = (d.drivers || []);
+                a += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                    + be.length + ' device backend(s)' + ((d.backendsTotal && d.backendsTotal > be.length) ? (' of ' + d.backendsTotal) : '')
+                    + ' &middot; ' + md.length + ' driver model(s)' + ((d.modelsTotal && d.modelsTotal > md.length) ? (' of ' + d.modelsTotal + ' (the rest are not listed)') : '')
+                    + ' &middot; both lists come from <code>lpinfo</code> and need root'
+                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                    + '<button class="rowbtn" data-dlact="prread" data-id="' + id + '" data-help="pr.read"' + off + '>Read again</button>'
+                    + '<input class="pr-q filter-input" type="text" style="min-width:200px" placeholder="filter..." data-help="pr.filter"></div>';
+                a += '<div class="hint" style="margin-bottom:6px">A CUPS queue <b>owns</b> its device URI - there is no separate port object, so adding or deleting a port is refused on Linux with that reason. These two lists are what a new queue may name: copy a URI or a model into the form in the <i>Printers</i> branch.</div>';
+                if (!be.length && !md.length) {
+                    a += '<div class="hint">nothing was reported - either this device has no CUPS (the reason is above) or this agent has no root rights, which <code>lpinfo</code> needs.</div>';
+                } else {
+                    a += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Device backends (lpinfo -v)</th><th style="cursor:default">Driver models (lpinfo -m)</th></tr></thead><tbody>';
+                    var n = Math.max(be.length, md.length);
+                    for (var i = 0; i < n; i++) {
+                        var bb = be[i], mm = md[i];
+                        var s1 = bb ? ('<span data-prrow="' + esc(String(bb.name || '').toLowerCase()) + '"><code>' + esc(bb.name || '') + '</code>' + (bb.monitor ? (' <span class="hint">' + esc(bb.monitor) + '</span>') : '') + '</span>') : '';
+                        var s2 = mm ? ('<span data-prrow="' + esc(String(mm.name || '').toLowerCase()) + '"><code>' + esc(mm.name || '') + '</code>' + (mm.manufacturer ? (' <span class="hint">' + esc(mm.manufacturer) + '</span>') : '') + '</span>') : '';
+                        a += '<tr><td style="max-width:340px;overflow-wrap:anywhere">' + s1 + '</td><td style="max-width:340px;overflow-wrap:anywhere">' + s2 + '</td></tr>';
+                    }
+                    a += '</tbody></table></div>';
+                }
+            } else {
+                var pts2 = (d.ports || []), drv2 = (d.drivers || []), prs = (d.printers || []);
+                a += '<div class="mbar" style="margin:0 0 6px 0"><span class="hint">read ' + esc(fmtLocal(d.listTime || d.time || '')) + ' &middot; '
+                    + pts2.length + ' port(s) &middot; ' + drv2.length + ' installed driver(s)'
+                    + (d.error ? ' &middot; <span style="color:#a33">' + esc(d.error) + '</span>' : '') + '</span>'
+                    + '<button class="rowbtn" data-dlact="prread" data-id="' + id + '" data-help="pr.read"' + off + '>Read again</button>'
+                    + '<input class="pr-q filter-input" type="text" style="min-width:200px" placeholder="filter ports and drivers..." data-help="pr.filter"></div>';
+                if (!pts2.length) {
+                    a += '<div class="hint">this device reported no port.</div>';
+                } else {
+                    a += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Port</th><th style="cursor:default">Kind</th><th style="cursor:default">Target</th>'
+                        + '<th style="cursor:default">Used by</th><th style="cursor:default">Actions</th></tr></thead><tbody>';
+                    for (var j = 0; j < pts2.length; j++) {
+                        var pt = pts2[j];
+                        var pnm = String(pt.name || '');
+                        var users = [];
+                        for (var q = 0; q < prs.length; q++) { if (String(prs[q].port || '') === pnm) { users.push(String(prs[q].name || '')); } }
+                        var built = (pt.builtin === true) || ((pr && pr.builtinPorts) || []).indexOf(pnm) >= 0;
+                        var tgt = (pt.kind === 'tcpip') ? (esc(pt.host || '') + ':' + (pt.number || 0) + (pt.snmp ? ' <span class="hint">SNMP</span>' : ''))
+                            : ((pt.kind === 'lpr') ? (esc(pt.host || '') + ' <span class="hint">queue ' + esc(pt.queue || '') + '</span>')
+                                : ((pt.kind === 'adaptive') ? ('<span class="hint" title="Windows discovered this port (WSD/IPP) and recreates it on its own">' + esc(pt.url || 'discovered') + '</span>')
+                                    : esc(pt.description || pt.monitor || '')));
+                        var search2 = (pnm + ' ' + (pt.monitor || '') + ' ' + (pt.host || '') + ' ' + (pt.description || '')).toLowerCase();
+                        a += '<tr data-prrow="' + esc(search2) + '"><td><b>' + esc(pnm) + '</b>'
+                            + (built ? ' <span class="badge badge-builtin" title="a port Windows creates itself - it is never deleted here">built-in</span>' : '')
+                            + '<div class="hint">' + esc(pt.monitor || '') + '</div></td>'
+                            + '<td class="hint">' + esc(pt.kind || 'local') + '</td>'
+                            + '<td class="hint" style="max-width:260px;overflow-wrap:anywhere">' + tgt + '</td>'
+                            + '<td class="hint" style="max-width:220px">' + (users.length ? esc(users.join(', ')) : '<span title="no printer of this device uses it, so it may be deleted">none</span>') + '</td>'
+                            + '<td>' + ((built || users.length || String(pt.kind || '') === 'adaptive')
+                                ? '<span class="hint" title="' + esc(built ? 'a port Windows creates itself is never deleted' : (users.length ? ('the printer "' + users.join('", "') + '" uses this port - change that printer first') : 'a discovered port is recreated by Windows automatically, so deleting it changes nothing')) + '">not deletable</span>'
+                                : '<button class="small" data-dlact="prportdel" data-id="' + id + '" data-name="' + esc(pnm) + '" data-help="pr.portdel"' + off + '>Delete port</button>') + '</td></tr>';
+                    }
+                    a += '</tbody></table></div>';
+                }
+                a += '<div class="mbar" style="margin-top:8px"><span class="hint">New port:</span>'
+                    + '<select class="pr-kind filter-select" data-help="pr.kind">'
+                    + (((pr && pr.portKinds) || ['tcpip', 'lpr', 'local']).map(function (x) {
+                        return '<option value="' + x + '">' + (x === 'tcpip' ? 'TCP/IP (host address + port number)' : (x === 'lpr' ? 'LPR (host + queue name)' : 'local (a name only)')) + '</option>';
+                    }).join('')) + '</select>'
+                    + '<input class="pr-portname filter-input" type="text" style="min-width:150px" placeholder="port name, e.g. IP_10.0.0.9" data-help="pr.portname">'
+                    + '<input class="pr-host filter-input" type="text" style="min-width:150px" placeholder="host address or name" data-help="pr.host">'
+                    + '<input class="pr-number filter-input" type="text" style="min-width:80px" placeholder="9100" data-help="pr.number">'
+                    + '<input class="pr-queue filter-input" type="text" style="min-width:120px" placeholder="LPR queue name">'
+                    + '<input class="pr-community filter-input" type="text" style="min-width:120px" placeholder="SNMP community (optional)">'
+                    + '<button class="small" data-dlact="prportadd" data-id="' + id + '" data-help="pr.portadd"' + off + '>Create port</button></div>';
+                a += '<div class="hint">The kind of a port is what its own CIM class reports (four of them were measured: local, TCP/IP, LPR and a discovered WSD/IPP port). A printer can only be created on a port that exists, so create the port first and read again. The built-in local ports (COM, LPT, FILE:, nul:, PORTPROMPT:) and a port a printer uses are never deleted.</div>';
+                if (!drv2.length) {
+                    a += '<div class="hint" style="margin-top:8px">no installed driver was reported - without one no printer can be created, and this engine never installs a driver.</div>';
+                } else {
+                    a += '<h4 style="margin-top:10px">Installed drivers (' + drv2.length + ')</h4>'
+                        + '<div class="hint" style="margin-bottom:4px">What a new printer may name - the name must match EXACTLY (measured: the driver "Microsoft Print To PDF" and the printer "Microsoft Print to PDF" differ in case). This engine never installs a driver: that would need an inf file on the device and whatever Point-and-Print restriction the machine has.</div>'
+                        + '<div class="mlist" style="max-height:200px"><table style="font-size:11px"><thead><tr>'
+                        + '<th style="cursor:default">Driver</th><th style="cursor:default">Manufacturer</th><th style="cursor:default">inf</th></tr></thead><tbody>'
+                        + drv2.map(function (x) {
+                            return '<tr data-prrow="' + esc((String(x.name || '') + ' ' + String(x.manufacturer || '')).toLowerCase()) + '"><td><b>' + esc(x.name || '') + '</b></td>'
+                                + '<td class="hint">' + esc(x.manufacturer || '') + '</td>'
+                                + '<td class="hint" style="max-width:340px;overflow-wrap:anywhere">' + esc(x.inf || '') + '</td></tr>';
+                        }).join('') + '</tbody></table></div>';
+                }
+                // the per-account facts, because the agent is a service and its own view would be misleading
+                var us = (d.users || []);
+                if (us.length) {
+                    a += '<h4 style="margin-top:10px">Signed-in accounts (read from their loaded hives - a hive is never mounted)</h4>'
+                        + '<div class="hint" style="margin-bottom:4px">A printer connection and a default printer belong to ONE account, not to the machine. The agent runs as a service, so it can neither change a user\'s connection nor set a user\'s default - these rows are read-only, and that is the reason.</div>'
+                        + '<div class="mlist" style="max-height:180px">' + us.map(function (u) {
+                            return '<div><b>' + esc(u.sid || '') + '</b>'
+                                + (u.defaultPrinter ? (' <span class="hint">default: ' + esc(u.defaultPrinter) + '</span>') : '')
+                                + ((u.connections || []).length ? ('<div class="hint" style="margin-left:12px">' + u.connections.map(function (c) {
+                                    return esc((c.server || '') + '\\' + (c.name || '')) + (c.provider ? (' <span title="' + esc(c.provider) + '">&#183;</span>') : '');
+                                }).join('<br>') + '</div>') : '')
+                                + '</div>';
+                        }).join('') + '</div>';
+                }
+            }
+            h += '<div class="msec wide"><h4>' + (isLinux ? 'CUPS backends & driver models' : 'Ports & drivers') + '</h4>' + prOfflineNote(device) + a + '</div>';
+            return h;
+        }
+
+        /** @brief The filter box of both branches: client-side, no request per keystroke. */
+        function prFilterRows(scope, q) {
+            if (!scope) { return; }
+            var rows = scope.querySelectorAll('[data-prrow]');
+            var needle = String(q || '').toLowerCase();
+            for (var i = 0; i < rows.length; i++) {
+                var hit = (!needle || String(rows[i].getAttribute('data-prrow')).indexOf(needle) >= 0);
+                rows[i].style.display = hit ? '' : 'none';
+            }
+        }
+
+        /** @brief The stored printer row of the open dialog, by name (used by the Edit button). */
+        function prRowOf(name) {
+            var d = (dlApp.dlg && dlApp.dlg.pr && dlApp.dlg.pr.data) || null;
+            if (!d || !d.printers) { return null; }
+            for (var i = 0; i < d.printers.length; i++) { if (String(d.printers[i].name) === String(name)) { return d.printers[i]; } }
+            return null;
+        }
+
+        /**
+         * @brief The buttons of the two printer branches. Every mutation goes through pr_apply with a DATA-ONLY
+         * operation list; the operations that destroy a definition, break the clients that use it, expose the
+         * queue or stop printing carry the typed device name, which the server re-checks.
+         * @param {string} act - The data-dlact value.
+         * @param {string} id - The node id.
+         * @param {object} b - The clicked element (its card scopes the input lookups).
+         */
+        function prAct(act, id, b) {
+            var scope = dlScopeOf(b);
+            var dev = dlApp.byId[id] || {};
+            var devName = String(dev.given || dev.host || '');
+            var isLinux = (String(dev.platform || '') === 'linux');
+            var val = function (sel) { var e = scope ? scope.querySelector(sel) : null; return e ? String(e.value || '') : ''; };
+            var after = function (ms) { setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, ms || 5000); };
+
+            if (act === 'prread') {
+                post('pr_list', { nodeId: id }).then(function (r) {
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Read-only listing dispatched - press Refresh when the device answered.', true);
+                    after(4000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+
+            if (act === 'predit') {
+                // fill the form of the same card from the stored row - reading a value is not a mutation
+                var set = function (sel, v) { var e = scope ? scope.querySelector(sel) : null; if (e) { e.value = String(v == null ? '' : v); } };
+                var row = prRowOf(b.getAttribute('data-name'));
+                set('.pr-name', b.getAttribute('data-name'));
+                set('.pr-cfgname', b.getAttribute('data-name'));
+                set('.pr-optname', b.getAttribute('data-name'));
+                set('.pr-loc', row ? row.location : '');
+                if (isLinux) {
+                    set('.pr-uri', row ? row.port : '');
+                    set('.pr-model', row ? row.driver : '');
+                    set('.pr-info', row ? row.comment : '');
+                } else {
+                    set('.pr-driver', row ? row.driver : '');
+                    set('.pr-port', row ? row.port : '');
+                    set('.pr-comment', row ? row.comment : '');
+                    set('.pr-share', row ? row.shareName : '');
+                    set('.pr-sddl', row ? row.sddl : '');
+                    set('.pr-duplex', row ? row.duplex : '');
+                    set('.pr-paper', row ? row.paper : '');
+                }
+                dlSay('The stored values are in the form below - change them and press "Update this ' + (isLinux ? 'queue' : 'printer') + '".', true);
+                return;
+            }
+
+            var op = null, what = '', needsConfirm = false;
+            if (act === 'prcreate' || act === 'prchange') {
+                var name = val('.pr-name').trim();
+                if (!name) { dlSay('A printer name is required.', false); return; }
+                op = { op: (act === 'prcreate' ? 'add' : 'change'), name: name };
+                if (isLinux) {
+                    var ur = val('.pr-uri').trim(); if (ur !== '') { op.uri = ur; }
+                    var mo = val('.pr-model').trim(); if (mo !== '') { op.model = mo; }
+                    var inf = val('.pr-info').trim(); if (inf !== '') { op.info = inf; }
+                } else {
+                    var dr = val('.pr-driver'); if (dr !== '') { op.driver = dr; }
+                    var po = val('.pr-port'); if (po !== '') { op.port = po; }
+                    var cm = val('.pr-comment').trim(); if (cm !== '') { op.comment = cm; }
+                }
+                var lo = val('.pr-loc').trim(); if (lo !== '') { op.location = lo; }
+                if (act === 'prcreate' && (isLinux ? (op.uri == null || op.model == null) : (op.driver == null || op.port == null))) {
+                    dlSay(isLinux ? 'A new queue needs a device URI and a driver/model.' : 'A new printer needs a driver and a port - both from the lists of THIS device, and this engine never installs a driver.', false);
+                    return;
+                }
+                if (act === 'prchange' && Object.keys(op).length < 3) { dlSay('Nothing to change - fill in at least one field.', false); return; }
+                needsConfirm = (act === 'prchange');
+                what = (act === 'prcreate' ? 'CREATING' : 'CHANGING') + ' "' + name + '"' + (op.driver ? (', driver "' + op.driver + '"') : '') + (op.port ? (', port "' + op.port + '"') : '') + (op.uri ? (', device ' + op.uri) : '');
+            } else if (act === 'prdelete' || act === 'prunshare' || act === 'prenable' || act === 'prdisable') {
+                var nm = String(b.getAttribute('data-name') || '');
+                if (!nm) { dlSay('That row has no printer name.', false); return; }
+                op = { op: act.substring(2), name: nm };
+                needsConfirm = (act === 'prdelete' || act === 'prunshare' || act === 'prdisable');
+                what = ({
+                    prdelete: 'DELETING "' + nm + '" - the definition is gone, and with it every client that prints through it (the result names what to create again)',
+                    prunshare: 'removing the share of "' + nm + '" - whoever prints through that share name loses it',
+                    prdisable: 'STOPPING the queue "' + nm + '" - it keeps the jobs it has and prints nothing until it is resumed',
+                    prenable: 'resuming the queue "' + nm + '"'
+                })[act];
+            } else if (act === 'prrename') {
+                var nm2 = String(b.getAttribute('data-name') || '');
+                if (!nm2) { dlSay('That row has no printer name.', false); return; }
+                var nn = window.prompt('Rename "' + nm2 + '" to:', nm2);
+                if (nn == null || nn.trim() === '' || nn.trim() === nm2) { return; }
+                op = { op: 'rename', name: nm2, newName: nn.trim() };
+                needsConfirm = true;
+                what = 'RENAMING "' + nm2 + '" to "' + nn.trim() + '" - every client that references the old name must be pointed at the new one';
+            } else if (act === 'prshare' || act === 'prshareform') {
+                var nm3 = (act === 'prshare') ? String(b.getAttribute('data-name') || '') : val('.pr-name').trim();
+                if (!nm3) { dlSay('Name the printer to share (the name field of the form, or its row).', false); return; }
+                var sn = val('.pr-share').trim() || nm3;
+                op = { op: 'share', name: nm3, shareName: sn };
+                var sd = val('.pr-sddl').trim(); if (sd !== '') { op.sddl = sd; }
+                needsConfirm = true;
+                what = 'SHARING "' + nm3 + '" as "' + sn + '" - the queue becomes reachable over the network' + (sd ? ' with the permissions of the given descriptor (identities are SIDs)' : ' with its permissions unchanged');
+            } else if (act === 'prconfig') {
+                var nm4 = (isLinux ? val('.pr-optname') : val('.pr-cfgname')).trim();
+                if (!nm4) { dlSay('Name the printer whose ' + (isLinux ? 'queue options' : 'default configuration') + ' to write.', false); return; }
+                op = { op: 'config', name: nm4 };
+                if (isLinux) {
+                    var oa = val('.pr-opts').trim();
+                    if (oa === '') { dlSay('Type at least one option word of this queue\'s own driver, e.g. Duplex=TwoSidedLongEdge.', false); return; }
+                    op.options = oa.split(',');
+                } else {
+                    var dx = val('.pr-duplex'); if (dx !== '') { op.duplex = dx; }
+                    var pa = val('.pr-paper').trim(); if (pa !== '') { op.paper = pa; }
+                    var co = val('.pr-color'); if (co !== '') { op.color = (co === 'true'); }
+                    var cl = val('.pr-collate'); if (cl !== '') { op.collate = (cl === 'true'); }
+                    if (op.duplex == null && op.paper == null && op.color == null && op.collate == null) {
+                        dlSay('Nothing to write - choose a duplex mode, a paper size, colour or collation.', false); return;
+                    }
+                }
+                what = 'writing the ' + (isLinux ? 'queue options of' : 'default configuration of') + ' "' + nm4 + '"' + (isLinux ? '' : ' - this is the default for every account, and a signed-in user can still override it in their own print dialog');
+            } else if (act === 'prportadd' || act === 'prportdel') {
+                var pn = (act === 'prportadd') ? val('.pr-portname').trim() : String(b.getAttribute('data-name') || '');
+                if (!pn) { dlSay('A port name is required.', false); return; }
+                op = { op: (act === 'prportadd' ? 'addport' : 'delport'), name: pn };
+                if (act === 'prportadd') {
+                    var kd = val('.pr-kind') || 'tcpip';
+                    op.kind = kd;
+                    if (kd === 'tcpip' || kd === 'lpr') {
+                        var ho = val('.pr-host').trim();
+                        if (ho === '') { dlSay('A ' + kd + ' port needs a host address or name.', false); return; }
+                        op.host = ho;
+                        if (kd === 'tcpip') {
+                            var nu = parseInt(val('.pr-number'), 10);
+                            if (isNaN(nu) || nu < 1 || nu > 65535) { dlSay('A TCP/IP port needs a port number (1-65535) - 9100 is the usual raw printing port.', false); return; }
+                            op.number = nu;
+                            var snm = val('.pr-community').trim();
+                            if (snm !== '') { op.snmp = true; op.snmpCommunity = snm; }
+                        } else {
+                            var qu = val('.pr-queue').trim();
+                            if (qu === '') { dlSay('An LPR port needs a queue name.', false); return; }
+                            op.queue = qu;
+                        }
+                    }
+                    what = 'CREATING the ' + op.kind + ' port "' + pn + '"' + (op.host ? (' to ' + op.host + (op.number ? (':' + op.number) : '')) : '');
+                } else {
+                    needsConfirm = true;
+                    what = 'DELETING the port "' + pn + '" - a printer that uses it would stop working (the device checks that again)';
+                }
+            } else {
+                return;
+            }
+
+            var body = { nodeId: id, ops: JSON.stringify([op]) };
+            if (needsConfirm) {
+                var typed = window.prompt(what + ' on "' + devName + '". Type the device name to confirm:', '');
+                if (typed == null || typed.trim().toLowerCase() !== devName.toLowerCase()) { dlSay('Confirmation does not match the device name - nothing was sent.', false); return; }
+                body.confirm = typed.trim();
+            } else if (!window.confirm(what.charAt(0).toUpperCase() + what.substring(1) + ' on "' + devName + '"?')) { return; }
+
+            post('pr_apply', body).then(function (r) {
+                if (r.error) { dlSay(r.error, false); return; }
+                dlSay('Dispatched. The answer says per operation whether the device accepted it - press Refresh when it arrived.', true);
+                after(5000);
+            }).catch(function (e) { dlSay(e.message, false); });
+        }

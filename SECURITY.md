@@ -523,6 +523,35 @@ Please report security vulnerabilities by opening an issue.
   panel (`DT_CAVEATS`), not hidden: a share permission as a SID, and a scheduled-task definition's command
   text. The template log names operation names and counts only - never a path, a pattern, a policy value, a
   SID or a package argument.
+- **A printer definition carries no free text into a shell (v6.7.0).** Every field travels base64 and reaches
+  the cmdlets as ONE argv element through hashtable splatting; on Linux every `lpadmin` argument is built with
+  `set --`, so no shell ever re-evaluates a caller word and no generated script contains `eval` (asserted). A
+  printer name is a blacklist charset on Windows (measured: real names carry spaces and parentheses) and
+  `^[A-Za-z0-9._-]+$` on Linux, where the name becomes a CUPS queue identity; a name starting with `\\` is
+  refused outright, because that is a connection to another machine. A share name is refused with any
+  character Windows itself refuses in one, and a share descriptor is accepted only inside the SDDL grammar
+  (`^[A-Za-z]:` then `[A-Za-z0-9:();,\-.*S ]`, <= 300) - the identities in it are SIDs, and nothing in the
+  module ever resolves a NAME to a SID (measured in the shared-folders engine at 42 s and then a failure on a
+  localized domain member). A CUPS device URI must start with a scheme and carry no quoting or control
+  character; an option word must be `key=value` inside `[A-Za-z0-9.-_]=[A-Za-z0-9.-_/ ]`.
+- **The printer engine writes nothing it cannot prove, and reads nothing that is huge (v6.7.0).** A driver is
+  NEVER installed (`Add-PrinterDriver` would need an inf on the device plus its Point-and-Print restrictions),
+  so an `add`/`change` naming a driver the device does not have is refused server-side from that device's own
+  stored driver list and again on the device; the same holds for a port, unless the SAME run creates it. The
+  driver check is Windows-only by design: on Linux a queue names a MODEL out of that device's own CUPS
+  database, and `lpinfo -m` is capped in the answer, so checking a model against a capped list would refuse a
+  model that is really there - the device decides instead. `Get-PrintConfiguration` is read for its four
+  scalars only: its `PrintCapabilitiesXML` measured at about one megabyte of base64 DEVMODE per printer, and
+  neither that property nor `PrintTicketXML` appears in any generated script (asserted). A user hive is never
+  mounted - the connections and default printers of signed-in accounts are read from the hives that are
+  ALREADY loaded, and the service hives are skipped - and they are read-only rows: this agent runs as a
+  service, so it could only ever change its OWN account's connection, which is why every mutation of a
+  connection is refused (measured: Windows answers 0x80070005 for `Set-Printer` on one) and why there is no
+  "set default printer" at all. A printer with jobs in its queue is never deleted (the jobs would be
+  destroyed), the built-in local ports and a port a printer uses are never deleted, and the built-in list is
+  GENERATED into the device script from the same constant the server checks, so the two cannot disagree. The
+  printer log names operations, printer names, counts and the actor - never a device URI, a driver path, a
+  share descriptor or a comment.
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
   0-8760 h, urgency window 0-3650 days, own log files per device 1-50); comments = 1000 characters;

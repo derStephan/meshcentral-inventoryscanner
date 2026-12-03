@@ -70,9 +70,20 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
 
 ---
 
+* **Printers** - see what a device prints through and change it: on Windows every printer with its driver,
+port, share, state, queue depth and default configuration, every port, every installed driver, and the
+connections and default printers of the signed-in accounts; on Linux the CUPS queues with their device URI,
+state and options. Add, change, rename, delete, share or unshare a printer, add or delete a port, write the
+default configuration and (on Linux) stop or resume a queue - in the device's **Manage** dialog under
+*Printing*, and as **two** options under **Devices > Bulk operations** (read the printers of many devices,
+write **one** definition to many devices). Deleting is offered because every field of a printer is captured
+by one read, so the result names what to create again; a printer with jobs in its queue is never deleted, a
+connection to another machine's share is never changed (the agent runs as a service, so a user's connection
+and a user's default printer are not its to change), and **no driver is ever installed** - the form offers
+the drivers that device reports. A device without CUPS says so instead of showing an empty list.
 * **Device templates** - store what a new device should have and push it in one run: packages from the
-installer library plus configuration in seven areas (startup programs, services, shared folders, network
-settings, scheduled tasks, group policies, software restrictions). Under **Devices  Templates**, and as one
+installer library plus configuration in eight areas (startup programs, services, shared folders, network
+settings, scheduled tasks, printers, group policies, software restrictions). Under **Devices  Templates**, and as one
 option under **Devices  Bulk operations**. A template is **additive only**: it never deletes, stops,
 restarts or removes anything, and it carries no local account and no password - every operation it does not
 allow is listed in the editor **with the reason**, so nothing disappears silently. It bypasses no guard

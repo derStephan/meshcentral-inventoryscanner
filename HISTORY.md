@@ -1821,3 +1821,146 @@ v6.6.0 (this release): device templates - one stored definition of packages plus
   records why the editor is a JSON field). The panel inventory fixture and this history entry are part of the
   same commit.
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.5.0 -> 6.6.0).
+
+v6.7.0 (this release): manage the printers of a device - show, add, change, delete and share them, per device and in bulk (issue #24)
+- `lib/printers.js` (new, prefix `pr`, marker `@@INVPRN@@`) lists what a device prints through and changes it:
+  eleven operations - add, change, rename, delete, share, unshare, add a port, delete a port, write the default
+  configuration, and (on Linux) stop or resume a queue. State `printers.json`, log `printers.log`, routes
+  `pr_status`/`pr_list`/`pr_get`/`pr_apply`/`pr_bulk_apply`, and `get_log type printers` as the nineteenth device
+  log. Sessions `invscanner-pr-` on the shared hook, `prPending` in every pump and dispatch of the plugin - which
+  means SEVENTEEN pending maps now, and every one of the sixteen other engines was extended in this commit, plus
+  `DT_ALL_PENDING`, because one agent still runs one runcommands session at a time.
+- Measured on a real Windows 11 (build 26300, German, domain member, three printers) before the first line, and
+  every measurement changed something: `Get-Printer` costs 11-22 ms against 105 ms for `Win32_Printer` and answers
+  the state as a WORD ("Normal") where Win32 answered the number 3 for the same idle printer, so the cmdlet is used
+  and the word is reported verbatim - this plugin curates no status table. `Get-PrintConfiguration` answers four
+  usable scalars and a `PrintCapabilitiesXML` of about ONE MEGABYTE of base64 DEVMODE per printer, so only the four
+  are read and neither that property nor `PrintTicketXML` appears in any generated script (asserted). A full
+  listing of three printers with one configuration read each costs 340 ms.
+- THE AGENT RUNS AS A SERVICE, and that is this engine's central fact. A printer CONNECTION (`Type = Connection`,
+  measured on a domain print server) and a DEFAULT printer belong to ONE signed-in account: the connection lives in
+  that account's own hive (`HKCU\Printers\Connections\,,<server>,<share>` with Server/Provider/GuidPrinter/
+  DevMode - measured, one subkey) and the default in `HKCU\...\CurrentVersion\Windows\Device` (measured:
+  `\\server\share,winspool,Ne01:`). So the listing reads the connections and the default printer of every LOADED
+  hive - a hive is never mounted, the service hives are skipped - and shows them as read-only rows that say whose
+  they are. EVERY mutation of a connection is refused with that reason (measured: Windows itself answers 0x80070005
+  for `Set-Printer` on a connection), there is no `setdefault` operation at all, and no `connect`/`disconnect`:
+  `Add-Printer -ConnectionName` was measured to fail with "the spooler service is not reachable" (0x800706ba) even
+  under `-WhatIf`, because a connection is resolved over RPC against the remote server, so it is not a local
+  definition this engine could validate.
+- DELETE IS OFFERED, with the reason stated where an admin reads it: a printer is name + driver + port + share name
+  + comment + location + priorities + configuration, and EVERY one of those fields is captured by one read, so the
+  result names exactly what to create again. That is the shared-folders argument, and it is why the service engine
+  has no delete (a service registration carries an account, dependencies and recovery settings that no listing
+  captures). Two guards keep it honest, each server-side from the stored listing AND again on the device: a printer
+  with `JobCount > 0` is refused because deleting it would destroy those jobs (the button stays disabled with the
+  count in its tooltip), and a connection is refused because it belongs to the server that shares it.
+- A DRIVER IS NEVER INSTALLED. `Add-Printer` needs a driver that is already on the device (measured parameter sets:
+  Name+DriverName+PortName, or ConnectionName) and `Add-PrinterDriver` needs Name+InfPath - an inf that must already
+  exist there, under whatever Point-and-Print restriction the machine has. Installing a driver is a different risk
+  class from defining a printer, so the listing reports the installed drivers (ten on the audit machine, with their
+  manufacturer and inf path) and the create form offers a SELECT OF THAT DEVICE'S OWN DRIVERS - nothing is curated
+  on the server, and a name that cannot succeed is refused before it is sent. Driver names are matched EXACTLY:
+  measured that the driver "Microsoft Print To PDF" and the printer "Microsoft Print to PDF" differ in case.
+- PORTS ARE OBJECTS OF THEIR OWN on Windows, and the kind of one is what its CIM class reports, not a guess (four
+  classes measured: MSFT_LocalPrinterPort, MSFT_TcpIpPrinterPort with PrinterHostAddress/PortNumber/SNMPEnabled/
+  SNMPCommunity, MSFT_LprPrinterPort with HostName/PrinterName, MSFT_AdaptivePrinterPort with DeviceURL/DeviceUUID/
+  IppUrl). So `addport`/`delport` exist - adding a network printer needs a port, and a fleet of identical machines
+  needs the same one. Three port refusals: the built-in local ports (`PR_BUILTIN_PORTS`; COM1:-COM4:, LPT1:-LPT3:,
+  FILE:, nul: and PORTPROMPT: were measured, all with PortMonitor "Local Monitor"), a port that a printer of that
+  device uses (the refusal names the printer), and a port Windows discovered, because it is recreated automatically.
+  The list is GENERATED into the device script from the same constant the server checks, so the two cannot disagree.
+  On Linux a port does not exist as an object - a CUPS queue owns its device URI - so both are refused with that reason.
+- The two platform gaps are the measured ones, and each is refused with a reason instead of being silently mapped:
+  `enable`/`disable` exist for CUPS only (`cupsenable`/`cupsaccept`/`cupsdisable`) because the measured `Set-Printer`
+  parameter list carries no state, no pause and no accept flag; `rename` exists on Windows only (`Rename-Printer`,
+  measured - `Set-Printer` has no new-name parameter) because a CUPS queue name IS its identity, so a rename there
+  would be a delete plus an add and would drop the queued jobs and the stored options.
+- The print CONFIGURATION is changed through `Set-PrintConfiguration` on Windows (duplex mode, paper size, colour,
+  collation - all four measured under `-WhatIf`) and through `lpadmin -o` on Linux, where the option words come
+  VERBATIM from the caller and nothing is translated: a queue's option vocabulary belongs to its own driver, and a
+  translated guess would be written and silently ignored. Two of the three duplex words were measured here
+  (OneSided on a local printer, TwoSidedLongEdge on the connection), the paper size is a word of the driver's own
+  vocabulary (measured: "A4") and travels as one argv element, so a word the driver does not know is refused BY THE
+  DRIVER and its message is reported. `PermissionSDDL` came back EMPTY for every printer in a run without
+  administrator rights (measured), so a share permission list is never claimed from it - the descriptor is reported
+  verbatim, an optional SDDL is accepted only inside its grammar, and the identities in it are SIDs (nothing in the
+  module ever resolves a name to a SID; that direction measured 42 s and then a failure on a German domain member).
+- THE SPOOLER SERVICE IS READ FIRST, because every printer cmdlet needs it and a stopped one answers 0x800706ba
+  (measured) - which must never look like "this device has no printers". Its state and start type are reported, a
+  failed read names it in the error, and both the column and the branch say it. Whether the agent may write at all
+  is measured too (`IsInRole(Administrator)`, 110 ms; `id -u` on Linux), reported once as `admin`/`runAs`, and the
+  gate sits AT the write (`$invMustWrite` / `inv_must_write`) so a run without rights still gets every structural
+  refusal - the shared-folders rule.
+- BULK: `pr_bulk_apply` writes ONE definition to every selected online device, one run each, with an explicit
+  `riskAck` naming the device count - the `gp_bulk_apply`/`sr_bulk_apply` shape. The definition is validated PER
+  DEVICE with that device's own platform, so one run can serve Windows and Linux machines at once and a device that
+  cannot use the definition is reported as SKIPPED with what it would need, never half-configured. Delete, rename
+  and delport are deliberately not bulk-capable: a printer name or a port means something different on every
+  machine. Offline, unsupported and busy devices are skipped with a reason, never queued.
+- TEMPLATES: printers are the EIGHTH section of a device template (`DT_SECTIONS`, before the two slow policy
+  engines - a listing costs 340 ms against ~43 s for the first `Test-AppLockerPolicy`), additive only: add, change,
+  share, config and addport are allowed, while delete, rename, unshare, delport, enable and disable are refused
+  WITH a reason of their own (a queue state is a reaction to one device, a rename changes an identity, taking a
+  share away is a removal). A fifth caveat says what a printer definition stores that a per-device run does not: a
+  driver and a port reference, checked PER DEVICE - unlike a package reference, which is the same on the server for
+  every device and therefore refuses the whole apply, one machine without that driver does not stop the others.
+- LINUX: CUPS is not installed on every distribution (a server usually has none), so the script PROBES
+  (`command -v lpstat`) and a device without CUPS answers a structured reason instead of an empty list. The
+  definition is read from `/etc/cups/printers.conf` (the file cupsd writes: `<Printer name>` blocks with DeviceURI,
+  Location, Info, MakeModel, State, Accepting and `Option printer-is-shared`) - a block start RESETS every field, so
+  a `<Class>` block cannot leak into the next printer - and joined with the runtime state from `lpstat -p`, the
+  queue depth from `lpstat -o`, the system default from `lpstat -d` and what an add may name from `lpinfo -v` and
+  `lpinfo -m` (capped, with the total: a full driver database lists thousands). Writes go through
+  `lpadmin`/`lpoptions`/`cupsenable`/`cupsdisable` only - no configuration file is edited by hand, because cupsd
+  rewrites printers.conf and would drop the edit. This machine has no POSIX shell and no WSL distribution
+  (measured), so the Linux scripts are verified by `sh -n` in CI and by the balanced-block checker, never by
+  execution - the same situation every Linux script of this plugin has been in since v5.8.0, and the file says so.
+- Four defects found by writing the tests, all fixed before the release. (1) `dtPendingMap`/`dtResultsMap` did not
+  know the printer engine, so a template run of the printer section would have kept `kind = 'list'` on the pending
+  entry - and `prHandleResponse` would have treated the APPLY answer as a listing and WIPED the stored printers,
+  exactly what the "an apply never wipes the listing" rule forbids - while `dtClassify` would have found no record
+  and reported "never answered". (2) The driver check in `prUnknownTarget` also ran on Linux, where a queue names a
+  MODEL out of that device's own CUPS database and the answer is capped, so a model outside the cap would have been
+  refused although it is installed - the check is Windows-only now and the device decides on Linux. (3) A generated
+  shell line used `$#`, which is valid shell but makes the repo's own balance checker cut the line at the `#` and
+  report two unclosed `if` blocks - a trap now pinned by an assertion so no future engine hits it. (4) The
+  backslash refusal in `inv_safearg` was written as a TWO-backslash case pattern, which would not have refused a
+  single one.
+- UI: TWO branches of the Manage dialog under a new *Printing* group - Printers, and Ports & drivers - split by
+  CONTENT rather than by platform, because the two platforms do share the idea here (a queue with a name, a driver
+  and a device) even though the words differ; each pane renders what the stored answer's platform says. A sortable
+  *Printers* column counts the printers that belong to the MACHINE apart from the connections, with the ones in a
+  state that is not the normal one in red - in the device's own word. TWO options under Devices > Bulk operations
+  (read printers, write one definition), the shared picker as everywhere, and no device `select` anywhere: the only
+  four `select`s a printer pane owns choose a driver and a port OF THAT DEVICE, a port kind and a configuration
+  value. 50 new help keys carry the measurements and the reasons to the hand that hovers.
+- Tests: 102 new assertions - 59 in `tools/test-plugin.js` (now 1359 PASS + 11 SKIP, 117 steps) for the four
+  generated scripts (both Windows scripts through the REAL PowerShell parser, both Linux scripts through the
+  balanced-block checker, no capability XML, no mounted hive, no reboot, no `eval`, no `$#`, the rights gate at the
+  write, the built-in port list generated into the script), the eleven-operation vocabulary and its two platform
+  gaps, the sanitizer (a connection name, a share name, an SDDL, the three port kinds, the two configuration
+  shapes, one unusable op refusing the whole list), the shaper (attention computed from the device's own words per
+  platform, the German `runAs` text byte-exact through the base64 transport, the per-account rows kept apart), the
+  two guards, the five routes and their gates (401/403, the typed name re-checked, offline/unsupported/busy, the
+  bulk cap and its device-id parsing, a definition usable on only one platform), the answer round trip (a listing
+  keeps its `listTime`, an apply never wipes it, no-marker and unparsable are named as such, the log carries no URI,
+  no driver path, no descriptor and no comment), the store through a second instance, the seventeen-map exclusion
+  and the template section; 13 in `tools/test-views.js` (now 208) for the column, the two bulk options, the eleven
+  fetched answers, the fourteen actions, the typed-name rule and the stated limits; 22 in `tools/test-panel.js`
+  (now 210) which EXECUTES both branches on both platforms from the measured answer of the audit machine - a
+  connection gets no buttons and its badge says why, a printer with three jobs has a disabled Delete naming the
+  count, the create form offers the device's own drivers, the three kinds of not-deletable port each carry their
+  own reason, the Linux pane offers Resume and no Rename, an agent without rights and a stopped spooler are named
+  once, and the template editor offers exactly the five additive printer operations. `shShellBalanced` was hoisted
+  out of the v6.3.0 step to suite level so every engine's step can use it - one definition, no copy to drift.
+  `tools/check.js` now 345 PASS (354 help keys, 50 of them new). The frozen panel inventory was regenerated in the
+  same commit: 289 ids, 208 help texts, 5 links, 13 panels.
+- Docs: README (the feature and its three rules, and the template areas which grew from seven to eight),
+  SECURITY.md (no free text reaches a shell, nothing is written that cannot be proven, nothing huge is read - with
+  the measurements behind each), AGENTS.md (module row, the five route contracts, the two state files, feature 22,
+  the get_log whitelist which also gained the `templates` type v6.6.0 left out, the panel-structure and testing
+  counts, and a device-selection paragraph that records why the branches are split by content and what the pane
+  says about signed-in users). The device-list merge additionally stopped posting `gp_status` TWICE - a v6.5.0
+  patch artifact whose slot the printer status now fills, so the page sends one request fewer than it did.
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.6.0 -> 6.7.0).
