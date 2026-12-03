@@ -54,7 +54,8 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents',
     'dtApp', 'dtSkeleton', 'DT_SKELETONS', 'dtEditorHtml', 'dtApplyHtml', 'dtFitWl',
-    'prQueuePane', 'prPortsPane', 'prWhyNot', 'prStateText', 'prConfigText', 'prRightsNote', 'prFilterRows'];
+    'prQueuePane', 'prPortsPane', 'prWhyNot', 'prStateText', 'prConfigText', 'prRightsNote', 'prFilterRows',
+    'icPane', 'icAct', 'icLabel', 'icStateWord', 'icStateHtml', 'icStateTable', 'icFillBulk', 'icRenderIncludes', 'icIncludeField'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -1736,6 +1737,80 @@ const prLin = {
     builtinPorts: ["FILE:", "nul:", "PORTPROMPT:", "COM1:", "LPT1:"]
 };
 const prWinNoRights = { data: Object.assign({}, prWin.data, { admin: false, runAs: "SOCRAMETRICS\\herrmann", spooler: "Stopped" }), pending: null, ops: prWin.ops, duplex: prWin.duplex, portKinds: prWin.portKinds, builtinPorts: prWin.builtinPorts };
+// ---------- v6.8.0 (issue #19): the information-collection answer, shaped like the real ic_status(nodeId) ----------
+// The Windows one is a PARTIAL run: one engine timed out. That is the case that must stay visible, because a
+// green "done" is how a device that never answered comes to look like a device with no printers and no services.
+const icCols = function (over) {
+    const base = [
+        { key: "startup", label: "Startup programs", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "services", label: "Services", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "shares", label: "Shared folders", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "network", label: "Network configuration", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "tasks", label: "Scheduled tasks / cron jobs", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "printers", label: "Printers", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "accounts", label: "Local accounts & profiles", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "logs", label: "Logs & events", win: true, nix: true, ticked: true, state: "included", reason: "" },
+        { key: "policies", label: "Group policy values", win: true, nix: false, ticked: true, state: "included", reason: "" },
+        { key: "restrictions", label: "Software restrictions", win: true, nix: false, ticked: true, state: "included", reason: "" },
+        { key: "license", label: "License keys", win: true, nix: false, ticked: true, state: "included", reason: "" }
+    ];
+    base.forEach(function (b) { if (over && over[b.key]) { Object.assign(b, over[b.key]); } });
+    return base;
+};
+const icExcluded = [
+    { key: "software", label: "Installed programs & Windows updates", reason: "the core inventory already has its own interval (collectIntervalMinutes, daily by default) and its own agent-connect hook - automating the same read twice would be a defect, not a feature" },
+    { key: "gpos", label: "Applied group policy objects (gpresult)", reason: "a slow question an admin asks about ONE device, not a state read: gpresult /x costs 45-84 s measured, every round, on every device" },
+    { key: "restrictiontest", label: "Would these programs run? (Test-AppLockerPolicy)", reason: "the first Test-AppLockerPolicy of a session costs about 43 s measured, and the answer depends on the program paths an admin names" },
+    { key: "policyrefresh", label: "Refresh policy (gpupdate /force)", reason: "not a collection at all: it WRITES, it makes the device re-apply the policy the domain and the local machine define (75 s measured)" },
+    { key: "wudiag", label: "Windows Update diagnose", reason: "the read-only half of a REPAIR: its result is only meaningful while an admin is looking at that device" },
+    { key: "resetprobe", label: "PC reset check", reason: "the gate of a resetting action and valid for six hours - an automatically collected probe would look like a permission to reset" }
+];
+const icWin = {
+    intervalHours: 24, maxParallel: 2, running: 0, queued: 0,
+    includes: ["startup", "services", "shares", "network", "tasks", "printers", "accounts", "logs", "policies", "restrictions", "license"],
+    collections: icCols({ license: { state: "own-schedule", reason: "license keys already collect themselves every 12 hour(s) through their own interval - one automation per collection, so the sweep leaves it to that" } }),
+    excluded: icExcluded,
+    device: {
+        id: "node//w1", host: "PC1", given: "PC1", platform: "windows", online: true, running: false, heldBy: "", due: true,
+        order: ["startup", "services", "shares", "network", "tasks", "printers", "accounts", "logs", "policies", "restrictions"],
+        skipped: [{ key: "license", reason: "license keys already collect themselves every 12 hour(s) through their own interval" }],
+        last: {
+            time: "2026-12-03T04:05:06.000Z", started: "2026-12-03T04:04:31.000Z", ms: 34820, platform: "windows",
+            why: "the schedule (every 24h)", actor: "", state: "partial", rows: 812,
+            order: ["startup", "services", "shares", "network", "tasks", "printers", "accounts", "logs", "policies", "restrictions"],
+            skipped: [{ key: "license", reason: "license keys already collect themselves every 12 hour(s) through their own interval" }],
+            collections: {
+                startup: { state: "answered", rows: 5, failed: 0, reason: "" },
+                services: { state: "answered", rows: 303, failed: 0, reason: "" },
+                shares: { state: "answered", rows: 5, failed: 0, reason: "" },
+                network: { state: "answered", rows: 2, failed: 0, reason: "" },
+                tasks: { state: "answered", rows: 199, failed: 0, reason: "" },
+                printers: { state: "timeout", rows: 0, failed: 0, reason: "the engine watchdog ended the run without an answer" },
+                accounts: { state: "answered", rows: 12, failed: 0, reason: "" },
+                logs: { state: "partial", rows: 396, failed: 1, reason: "one configured log file could not be read" },
+                policies: { state: "answered", rows: 214, failed: 0, reason: "" },
+                restrictions: { state: "answered", rows: 13, failed: 0, reason: "" }
+            }
+        }
+    }
+};
+// The Linux one was NEVER collected, and its three Windows-only collections are named as Windows-only - not as
+// "the license engine is switched off", which would answer a question that device does not have.
+const icLin = {
+    intervalHours: 0, maxParallel: 2, running: 0, queued: 0, includes: icWin.includes,
+    collections: icCols({}),
+    excluded: icExcluded,
+    device: {
+        id: "node//l1", host: "srv1", given: "srv1", platform: "linux", online: true, running: false, heldBy: "prPending", due: true,
+        order: ["startup", "services", "shares", "network", "tasks", "printers", "accounts", "logs"],
+        skipped: [
+            { key: "policies", reason: "this collection is Windows-only" },
+            { key: "restrictions", reason: "this collection is Windows-only" },
+            { key: "license", reason: "this collection is Windows-only" }
+        ],
+        last: null
+    }
+};
 // ---------- 3. every branch renders, on both platforms, and explains itself when it does not apply ----------
 inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
 [WIN, LIN].forEach(function (row) {
@@ -1743,12 +1818,12 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     inv.dlApp.dlg = {
         id: row.id, row: row,
         d: (row.platform === 'linux') ? Object.assign({}, details, { device: LIN }) : details,
-        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin, sr: srWin, pr: (row.platform === 'linux') ? prLin : prWin
+        lu: lu, sy: sy, net: net, tsk: tsk, sta: (row.platform === 'linux') ? staLin : staWin, svc: (row.platform === 'linux') ? svcLin : svcWin, sh: (row.platform === 'linux') ? shLin : shWin, gp: gpWin, sr: srWin, pr: (row.platform === 'linux') ? prLin : prWin, ic: (row.platform === 'linux') ? icLin : icWin
     };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 29 branches in 12 groups', keys.length === 29 && tree.length === 12, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 30 branches in 13 groups', keys.length === 30 && tree.length === 13, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2064,14 +2139,80 @@ try {
         inv.bkExplain('srset').indexOf('its own agent executable') >= 0 && inv.bkExplain('srset').indexOf('not a way around') >= 0
         && inv.bkExplain('srlist').indexOf('READ-ONLY') >= 0 && inv.bkExplain('srlist').indexOf('Nothing is changed') >= 0);
     inv.dlSelectBranch('devlogs');
-    check('the device log branch offers the services, shared-folders, group-policy and restriction logs too',
+    check('the device log branch offers the services, shared-folders, group-policy, restriction and collection logs too',
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'templates'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'printers'; }).length === 1 &&
-        inv.DL_DEVLOGS.length === 19);
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'collections'; }).length === 1 &&
+        inv.DL_DEVLOGS.length === 20);
+
+// ---------- v6.8.0 (issue #19): the information-collection branch, executed on both platforms ----------
+const icPrevDlg = inv.dlApp.dlg, icPrevModal = inv.dlApp.modalId;
+inv.dlApp.modalId = WIN.id;
+inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWin, pr: prWin, ic: icWin };
+const icHtml = inv.icPane(Object.assign({}, WIN, { id: WIN.id }), icWin);
+check("the collection branch renders the last run with its outcome, its duration and who started it",
+    icHtml.indexOf("2026-12-03T04:05:06.000Z") >= 0 && icHtml.indexOf("partly answered") >= 0 &&
+    icHtml.indexOf("the schedule (every 24h)") >= 0 && icHtml.indexOf("35 s") >= 0, icHtml.substring(0, 120));
+check("a collection whose engine timed out is named AS A TIMEOUT, with the engine verdict - never as an empty list",
+    icHtml.indexOf("no answer (the engine watchdog ended it)") >= 0 && icHtml.indexOf("Printers") >= 0);
+check("the pane shows how many rows each engine stored, so a 0 is a fact and not a hole",
+    icHtml.indexOf("303") >= 0 && icHtml.indexOf("199") >= 0 && icHtml.indexOf("214") >= 0);
+check("a run is only done when EVERY engine answered - the pane says why partial is not done",
+    icHtml.indexOf("partial") >= 0 && icHtml.indexOf("every engine stored a fresh answer") >= 0);
+check("one partly answered collection keeps its reason visible",
+    icHtml.indexOf("one configured log file could not be read") >= 0);
+check("a collection another schedule owns is listed as skipped, WITH that reason (one automation per collection)",
+    icHtml.indexOf("already collect themselves every 12 hour(s)") >= 0 && icHtml.indexOf("skipped") >= 0);
+check("ALL SIX runs that are deliberately never automatic are listed with their reasons - the CAVE of the issue",
+    icExcluded.every(function (x) { return icHtml.indexOf(x.label.replace(/&/g, '&amp;')) >= 0 && icHtml.indexOf(x.reason.substring(0, 40)) >= 0; }) &&
+    icHtml.indexOf("never automatic") >= 0);
+check("the pane says that a collection runs at a lowered process priority and one at a time per device",
+    icHtml.indexOf("lowered process priority") >= 0 && icHtml.indexOf("one at a time per device") >= 0);
+check("the pane states the interval and that this device is due",
+    icHtml.indexOf("every <b>24</b> hour(s)") >= 0 && icHtml.indexOf("due") >= 0);
+check("the run button exists and is a start action, and nothing asks for a typed device name (it writes nothing)",
+    icHtml.indexOf('data-dlact="icrun"') >= 0 && icHtml.indexOf("Read everything now") >= 0 &&
+    icHtml.indexOf("type=&quot;text&quot;") < 0 && icHtml.toLowerCase().indexOf("type the device name") < 0);
+inv.dlApp.dlg = { id: WIN.id, row: Object.assign({}, WIN, { online: false }), d: details, ic: icWin };
+check("the run button is disabled while the device is offline - it stays readable, only the action stops",
+    inv.icPane(Object.assign({}, WIN, { online: false }), icWin).indexOf('data-dlact="icrun"') >= 0 &&
+    /data-dlact="icrun"[^>]*disabled/.test(inv.icPane(Object.assign({}, WIN, { online: false }), icWin)));
+inv.dlApp.dlg = icPrevDlg; inv.dlApp.modalId = icPrevModal;
+const icLinHtml = inv.icPane(LIN, icLin);
+check("a device that was never collected SAYS SO instead of showing an empty table",
+    icLinHtml.indexOf("never been collected by this automation") >= 0 && icLinHtml.indexOf("The last run") < 0);
+check("on Linux the three Windows-only collections are named as Windows-only, not as a switched-off engine",
+    icLinHtml.indexOf("Windows only") >= 0 && icLinHtml.indexOf("Windows-only") >= 0 &&
+    icLinHtml.indexOf("the license engine is switched off") < 0);
+check("an interval of 0 is reported as OFF, not as an empty number",
+    icLinHtml.indexOf(">off</b>") >= 0 && icLinHtml.indexOf("the interval is 0") >= 0);
+check("a device another task holds is told which map holds it - one agent runs one command session at a time",
+    icLinHtml.indexOf("prPending") >= 0 && icLinHtml.indexOf("one command session at a time") >= 0);
+check("an empty answer renders instead of throwing (the branch is fetched with the other eleven and may fail)",
+    typeof inv.icPane(WIN, {}) === "string" && inv.icPane(WIN, {}).indexOf('<div class="msec') === 0);
+check("a state the server invents later is shown verbatim, never as a blank cell",
+    inv.icStateWord("brand-new-state") === "brand-new-state" && inv.icStateWord("") === "?" &&
+    inv.icStateWord("timeout").indexOf("watchdog") >= 0);
+check("a timeout is red and an answered collection is green - the colour language of the panel",
+    inv.icStateHtml("timeout").indexOf("#a33") >= 0 && inv.icStateHtml("answered").indexOf("#1d7a3a") >= 0 &&
+    inv.icStateHtml("partial").indexOf("#a57b00") >= 0);
+check("an unknown collection key falls back to the key itself, so a label is never blank",
+    inv.icLabel(icWin, "nope") === "nope" && inv.icLabel(icWin, "printers") === "Printers" &&
+    inv.icLabel(icWin, "gpos") === "Applied group policy objects (gpresult)");
+check("the branch is the SECOND group of the Manage tree and the option the second of the bulk tree (one place to look)",
+    inv.dlTree()[1].key === "collection" && inv.dlTree()[1].items[0].key === "collections" &&
+    inv.bkTree()[1].key === "collection" && inv.bkTree()[1].items[0].key === "icall");
+check("the bulk explanation names the lowered priority, the two-device bound, the skipped devices and that nothing is written",
+    inv.bkExplain("icall").indexOf("LOWERED PROCESS PRIORITY") >= 0 && inv.bkExplain("icall").indexOf("two devices are collected at a time") >= 0 &&
+    inv.bkExplain("icall").indexOf("skipped with a reason, never queued") >= 0 && inv.bkExplain("icall").indexOf("Nothing is written") >= 0);
+check("the settings include list and the shared-save guard are defined in the composed panel script",
+    typeof inv.icRenderIncludes === "function" && typeof inv.icIncludeField === "function" && typeof inv.icFillBulk === "function");
+check("the shared save sends NOTHING for the include list when this view never rendered it - four buttons share doSaveSettings, so an empty field from another panel would have wiped the selection",
+    (function () { var f; try { f = inv.icIncludeField(); } catch (e) { f = "threw: " + e.message; } return f === null; })());
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
         !!paneEl && paneEl.innerHTML.indexOf('keine Freigabe erteilt') >= 0);
@@ -2084,7 +2225,7 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 22 && bt.length === 13, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 23 && bt.length === 14, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a

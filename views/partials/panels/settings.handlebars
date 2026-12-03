@@ -45,6 +45,27 @@
                     performance one. Lowering it does not forget a device's stored paths - it only stops sending the
                     surplus ones until it is raised again.</div></div>
 
+                <label for="setIcInterval">Collect information automatically every (hours)</label>
+                <div><input type="number" id="setIcInterval" min="0" max="8760" class="num">
+                    <select id="setIcIntervalSrc" class="srcsel"></select>
+                    <div class="hint">0 = off (the default): nothing runs automatically and every collection stays
+                    a button. With an interval, ONE run per device walks the collections ticked below - one at a
+                    time, because an agent runs one command session at a time, and every one of them at a
+                    <strong>lowered process priority</strong> on the device. A full run of eleven collections
+                    costs about 30 seconds per device (measured; 18 of those seconds are the Microsoft license
+                    read alone), two devices are collected at a time, and a device is collected only when its
+                    last run is older than this interval - so a restart neither doubles a collection nor skips
+                    one that is overdue. Reading changes nothing on any device.</div></div>
+
+                <label for="icIncludeBox">Which collections that run performs</label>
+                <div><div id="icIncludeBox" class="hint">Loading the collections...</div>
+                    <div class="hint">A collection that already automates itself (logs &amp; events, license keys)
+                    is left to its own schedule even while it is ticked, and its row says so - one automation per
+                    collection, so the same read never runs twice. The installed-program inventory is not in this
+                    list: it has its own interval and its own agent-connect hook above. What is deliberately never
+                    automatic, and why, is listed under Devices &gt; Bulk operations &gt; Information collection
+                    and in every device's Manage dialog.</div></div>
+
                 <label for="setAutoMatch">Auto-map unknown software names to CPE products</label>
                 <div><input type="checkbox" id="setAutoMatch">
                     <div class="hint">Programs without a table entry are matched against the CPE product names that actually exist in the

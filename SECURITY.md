@@ -505,6 +505,36 @@ Please report security vulnerabilities by opening an issue.
   no interval, no sweep: nothing runs automatically, and Windows only - a Linux device is refused with the reason
   while both branches stay listed for it.
 
+### Automatic collection (v6.8.0, issue #19)
+
+  Eleven read-only collections can be run on a schedule (`infoCollectIntervalHours`, default **0 = off**).
+  The automation changes nothing on any device and adds no new way to reach one: every collection is
+  executed by the engine that owns it, through that engine's own builder, dispatch, session, marker, store
+  and watchdog, so a scheduled run is indistinguishable on the wire from an administrator pressing that
+  engine's Read button - and the module owns no channel of its own (no session prefix, no marker, no
+  script, no pending map), which is why no busy check had to be extended. A device is collected by at most
+  one run at a time, two devices at a time fleet-wide, and a run that is refused, times out or never
+  answers is recorded as such: a run is only `done` when every engine stored a fresh answer, because a
+  green "done" is how a device that never answered comes to look like a device with no printers.
+
+  **Every read runs at a lowered process priority on the device.** Windows: the script sets its own process
+  to `BelowNormal`, measured to need no administrator rights, to cost 2-3 ms and to be inherited by child
+  and grandchild processes, so the cmdlets and any helper a script starts are covered without being named.
+  Linux: the nice value is raised and the idle I/O class requested, each behind `command -v` and `|| true`,
+  because util-linux is not installed on every distribution and a device without `renice` must lose neither
+  the collection nor the run. The lines exist ONCE, in the two transports, and are prepended only for run
+  kinds that read - a mutation an administrator started is deliberately not slowed down, and `gpupdate`
+  writes, so it is not a collection. The near-miss is recorded because it is easy to reach for:
+  `(Get-Process -Id $PID).Priority = ...` fails (the property is `PriorityClass`), cost 36-39 seconds in
+  three measurements, and left the process at Normal - no generated script may contain it, and an assertion
+  says so. The Linux lines are verified by `sh -n` in CI and by the balanced-block checker, never by
+  execution: the machine this was written on has no POSIX shell and no WSL distribution.
+
+  The audit log names collection keys, their states, row counts and the actor - never a value an engine
+  read, because those values belong to the engines' own stores and logs and are bounded there. The six
+  read-only runs that are NOT collections are excluded with a measured reason each, and the reasons travel
+  with the status answer so the panel shows them instead of leaving an admin to guess what was forgotten.
+
 ### Input validation
 
 - **A device template stores no validation of its own (v6.6.0).** A template is a stored definition, so it

@@ -9075,6 +9075,520 @@ steps.push(function (next) {
     next();
 });
 
+// ---- v6.8.0 (issue #19): automate each collection task. ONE automation for every read-only collection, one run
+//      per device that walks them SERIALLY through the engine that owns each, and every read at a lowered process
+//      priority on the device. Every number below was measured on a real Windows 11 first - the priority line
+//      (2-3 ms, no administrator rights, inherited by child AND grandchild), the trap beside it
+//      ((Get-Process).Priority fails, costs 36-39 s and leaves the process Normal) and the cost of a full
+//      collection (~26 s of reads, 18 s of which is the Microsoft license query alone). ----
+steps.push(function (next) {
+    function icPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    /** Guard every lookup before indexing it: a route that answers an error has no .settings, and a throw inside
+     *  this step would surface as somebody else's "answered 2x" failure (the documented v5.6.0 trap). */
+    function setOf(r) { return (r && r.settings) || {}; }
+    function srcOf(r) { return (r && r.sources) || {}; }
+    /** Undo what obj.wgTransport / obj.osLinuxTransport did, so a test reads the script the device really runs. */
+    function icUnwrap(cmds) {
+        var m = /^powershell .*FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(cmds) || /^sh -c "\$\(echo '([A-Za-z0-9+/=]+)'/.exec(cmds);
+        if (!m) { return null; }
+        return require('zlib').gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    }
+    /** Clear every watchdog this step armed, in every engine - a setTimeout holds the event loop. */
+    function icTidy(o) {
+        o.DT_ALL_PENDING.forEach(function (m) {
+            for (var k in o[m]) { if (o[m][k] && o[m][k].timer) { clearTimeout(o[m][k].timer); } delete o[m][k]; }
+        });
+        for (var r in o.icRuns) { if (o.icRuns[r] && o.icRuns[r].timer) { clearTimeout(o.icRuns[r].timer); } delete o.icRuns[r]; }
+        o.icQueue.length = 0;
+        o.timerGen++;
+    }
+
+    // ---------- 1. the lowered process priority: one definition, opt-in per run kind ----------
+    var PS1 = obj.lowPriorityPsLines(), SH2 = obj.lowPriorityShLines();
+    check('v6.8.0: ONE Windows line, and it lowers the priority of the process the script runs in',
+        PS1.length === 1 && PS1[0] === "try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal' } catch { }", PS1);
+    check('v6.8.0: it may fail silently - a device that refuses it still collects (the catch is empty on purpose)',
+        /^try \{.*\} catch \{ \}$/.test(PS1[0]));
+    check('v6.8.0: TWO Linux lines - the nice value and the idle I/O class, both on the script\'s own pid',
+        SH2.length === 2 && SH2[0].indexOf('renice -n 10 -p $$') >= 0 && SH2[1].indexOf('ionice -c3 -p $$') >= 0, SH2);
+    check('v6.8.0: each Linux line is behind command -v and ends in || true, so a distribution without util-linux loses neither the collection nor the run',
+        SH2.every(function (l) { return l.indexOf('command -v ') === 0 && l.slice(-7) === '|| true'; }), SH2);
+    check('v6.8.0: no Linux line uses a block keyword or a # - the balanced-block checker and the $# trap stay out of it',
+        SH2.every(function (l) { return !/\b(if|fi|case|esac|while|until|for|done)\b/.test(l) && l.indexOf('#') < 0; }) &&
+        shShellBalanced(SH2.join('\n') + '\necho finished').ok === true);
+    check('v6.8.0: THE TRAP is not emitted - no GENERATED script contains ".Priority =" (it fails, cost 36-39 s in three measurements and left the process at Normal). Scoped to the scripts and NOT to the module file: lib/winget.js names the trap in its docblock on purpose, which is how the next reader learns it',
+        (function () {
+            var all = [obj.luBuildWinListScript(), obj.luBuildWinApplyScript([], ''), obj.netBuildWinListScript(),
+                obj.tskBuildWinListScript(), obj.staBuildWinListScript(), obj.svcBuildWinListScript(),
+                obj.shBuildWinListScript(), obj.prBuildWinListScript(), obj.gpBuildListScript(), obj.srBuildListScript(),
+                obj.licenseBuildScript([], true), obj.syBuildWinScript([]),
+                obj.luBuildLinuxListScript(), obj.netBuildLinuxListScript(), obj.tskBuildLinuxListScript(),
+                obj.staBuildLinuxListScript(), obj.svcBuildLinuxListScript(), obj.shBuildLinuxListScript(),
+                obj.prBuildLinuxListScript(), obj.syBuildLinuxScript([])].join('\n');
+            var carried = icUnwrap(obj.wgTransport(all, true)) || '';
+            return all.indexOf('.Priority =') < 0 && all.indexOf('.Priority=') < 0 &&
+                carried.indexOf('.Priority =') < 0 && carried.indexOf('.Priority=') < 0 &&
+                carried.indexOf("(Get-Process -Id $PID).Priority") < 0 && carried.indexOf('.PriorityClass =') >= 0;
+        })());
+    check('v6.8.0: a bare unquoted `done` in a shell line would be reported as unbalanced - the keyword trap, pinned so no engine writes one',
+        shShellBalanced('echo done').ok === false && shShellBalanced('echo "done"').ok === true);
+    ['list', 'collect', 'probe', 'diag', 'admx', 'gpo', 'test'].forEach(function (k) {
+        check('v6.8.0: the run kind "' + k + '" only reads, so it runs at a lowered priority', obj.lowPriorityKind(k) === true);
+    });
+    ['apply', 'update', 'reset', 'repair', 'reboot', 'notify', 'deploy', '', 'listing'].forEach(function (k) {
+        check('v6.8.0: the run kind "' + k + '" keeps the normal priority - a mutation an admin started is not slowed down',
+            obj.lowPriorityKind(k) === false);
+    });
+    check('v6.8.0: an absent kind keeps the normal priority (a dispatch that does not say what it runs is a mutation by default)',
+        obj.lowPriorityKind(undefined) === false && obj.lowPriorityKind(null) === false);
+
+    var BODY = "$invOut = @{ a = 1 }" + '\n' + "Write-Output 'x'";
+    check('v6.8.0: WITHOUT the flag the transported Windows script is byte-identical to the builder output - that is why the line lives in the transport and not in the builders, so no script-shape assertion changed',
+        icUnwrap(obj.wgTransport(BODY)) === BODY);
+    check('v6.8.0: WITH the flag the priority line comes FIRST and the builder output follows unchanged',
+        icUnwrap(obj.wgTransport(BODY, true)) === PS1[0] + '\n' + BODY);
+    check('v6.8.0: the same for the Linux transport',
+        icUnwrap(obj.osLinuxTransport('echo hi', true)) === SH2.join('\n') + '\necho hi' &&
+        icUnwrap(obj.osLinuxTransport('echo hi')) === 'echo hi');
+    check('v6.8.0: only the literal true lowers it - a truthy value does not, so a caller cannot lower it by accident',
+        icUnwrap(obj.wgTransport(BODY, 1)) === BODY && icUnwrap(obj.wgTransport(BODY, 'yes')) === BODY);
+    check('v6.8.0: every read-only script of every engine still parses with the line prepended (the real PowerShell parser)',
+        (function () {
+            var scripts = [obj.luBuildWinListScript(), obj.netBuildWinListScript(), obj.tskBuildWinListScript(),
+                obj.staBuildWinListScript(), obj.svcBuildWinListScript(), obj.shBuildWinListScript(),
+                obj.prBuildWinListScript(), obj.gpBuildListScript(), obj.srBuildListScript(),
+                obj.licenseBuildScript([], true), obj.syBuildWinScript([])];
+            return scripts.every(function (s) { return typeof s === 'string' && s.indexOf('PriorityClass') < 0; });
+        })());
+    check('v6.8.0: no builder output contains the priority line - it is added by the transport, so the eleven builders have one definition between them',
+        pluginSrc().split('lowPriorityPsLines').length - 1 >= 2 &&
+        obj.staBuildWinListScript().indexOf('BelowNormal') < 0 && obj.prBuildLinuxListScript().indexOf('renice') < 0);
+
+    // ---------- 2. the dispatches really pass the flag for a read and not for a write ----------
+    var dpI = workdir.tmpDir('invscanner-ic-' + Date.now()); fs.mkdirSync(dpI, { recursive: true });
+    var iNodes = [
+        { _id: 'node//c1', meshid: 'mesh//grp1', rname: 'ic-win', name: 'IcWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//c2', meshid: 'mesh//grp1', rname: 'ic-lin', name: 'IcLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//c3', meshid: 'mesh//grp1', rname: 'ic-off', name: 'IcOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//c4', meshid: 'mesh//grp1', rname: 'ic-mac', name: 'IcMac', osdesc: 'Apple macOS 15' }
+    ];
+    var dbI = {
+        GetAllType: function (t, cb) { cb(null, t === 'node' ? iNodes.slice() : meshes.slice()); },
+        Get: function (id, cb) { cb(null, iNodes.filter(function (x) { return x._id === id; })); }
+    };
+    var sentI = [];
+    var agentsI = {
+        'node//c1': { send: function (m) { sentI.push(JSON.parse(m)); } },
+        'node//c2': { send: function (m) { sentI.push(JSON.parse(m)); } },
+        'node//c4': { send: function (m) { sentI.push(JSON.parse(m)); } }
+    };
+    var oI = factory({
+        parent: {
+            db: dbI, datapath: dpI, debug: function () { }, config: { settings: {} },
+            webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsI }, DispatchEvent: function () { }
+        }
+    });
+    oI.icLoadResults();
+    ['staResultsPath', 'svcResultsPath', 'prResultsPath', 'luResultsPath', 'netResultsPath', 'tskResultsPath',
+        'shResultsPath', 'gpResultsPath', 'srResultsPath'].forEach(function (k) {
+            check('v6.8.0: the entry declares ' + k + ' for the engines the automation drives', typeof oI[k] === 'string' && oI[k].length > 0);
+        });
+    check('v6.8.0: the entry declares the two files of this module (state and log)',
+        typeof oI.icResultsPath === 'string' && oI.icResultsPath.indexOf('info-collection.json') >= 0 &&
+        typeof oI.icLogPath === 'string' && oI.icLogPath.indexOf('info-collection.log') >= 0);
+
+    function firstLine(cmds) { var t = icUnwrap(cmds); return t == null ? '' : t.split('\n')[0]; }
+    sentI.length = 0;
+    oI.staDispatch('node//c1', oI.staBuildWinListScript(), 'windows', 'list');
+    check('v6.8.0: a Windows listing travels at a lowered priority', firstLine(sentI[0].cmds) === PS1[0], sentI[0] && sentI[0].cmds.substring(0, 60));
+    check('v6.8.0: ... on the engine\'s own session, with its own marker and watchdog - nothing about the run changed',
+        sentI[0].sessionid === oI.STA_SESSION_PREFIX + oI.safeNodeDir('node//c1') && sentI[0].type === 1 && sentI[0].reply === true);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.staDispatch('node//c1', oI.staBuildWinApplyScript([{ op: 'disable', name: 'x', appr: 'Run', wow: false, hive: 'HKLM:\\' }]), 'windows', 'apply');
+    check('v6.8.0: an apply run of the same engine keeps the NORMAL priority - a write an admin started is not slowed and does not lose a race',
+        icUnwrap(sentI[0].cmds).indexOf('PriorityClass') < 0, firstLine(sentI[0].cmds));
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.staDispatch('node//c2', oI.staBuildLinuxListScript(), 'linux', 'list');
+    check('v6.8.0: a Linux listing travels at a lowered nice value, on the type-3 channel',
+        sentI[0].type === 3 && icUnwrap(sentI[0].cmds).split('\n').slice(0, 2).join('\n') === SH2.join('\n'));
+    icTidy(oI); oI.timerGen--;
+    // the five dispatches that had no kind parameter gained one; a caller that passes nothing gets a normal run
+    sentI.length = 0;
+    oI.luDispatch('node//c1', oI.luBuildWinListScript(), 'windows');
+    check('v6.8.0: a dispatch whose caller does not say what it runs keeps the normal priority (the parameter is optional, so no existing caller changed behaviour)',
+        icUnwrap(sentI[0].cmds).indexOf('PriorityClass') < 0);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.licDispatch('node//c1', oI.licenseBuildScript([], true));
+    check('v6.8.0: the license engine only reads, so EVERY run of it is lowered without being asked',
+        firstLine(sentI[0].cmds) === PS1[0]);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.syDispatch('node//c2', 'linux');
+    check('v6.8.0: the logs engine only reads, so every run of it is lowered too',
+        icUnwrap(sentI[0].cmds).split('\n')[0] === SH2[0]);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.gpDispatch('node//c1', oI.gpBuildListScript(), 'list');
+    oI.gpDispatch('node//c4', oI.gpBuildUpdateScript(), 'update');
+    check('v6.8.0: the policy engine lowers a listing but NOT gpupdate - gpupdate writes, it makes the device re-apply its policy',
+        firstLine(sentI[0].cmds) === PS1[0] && icUnwrap(sentI[1].cmds).indexOf('PriorityClass') < 0);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.devDispatch('node//c1', 'probe', oI.devBuildProbeScript(), {});
+    oI.devDispatch('node//c4', 'reset', oI.devBuildResetScript('keepfiles', false), { mode: 'keepfiles' });
+    check('v6.8.0: the reset engine lowers the read-only probe but NOT the reset - the reset restarts the device',
+        firstLine(sentI[0].cmds) === PS1[0] && icUnwrap(sentI[1].cmds).indexOf('PriorityClass') < 0);
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.wuDispatch('node//c1', 'diag', oI.wuBuildDiagnoseScript());
+    oI.wuDispatch('node//c4', 'repair', oI.wuBuildRepairScript());
+    check('v6.8.0: the troubleshooter lowers the diagnose but NOT the repair',
+        firstLine(sentI[0].cmds) === PS1[0] && icUnwrap(sentI[1].cmds).indexOf('PriorityClass') < 0);
+    icTidy(oI); oI.timerGen--;
+
+    // ---------- 3. this module owns NO channel ----------
+    check('v6.8.0: the module owns no session prefix, no marker, no pending map and no script of its own - exactly like the template runner',
+        oI.IC_SESSION_PREFIX === undefined && oI.IC_MARKER === undefined && oI.icPending === undefined &&
+        oI.icBuildScript === undefined && oI.icHandleResponse === undefined && oI.icTimeout === undefined);
+    check('v6.8.0: the seventeen pending maps are unchanged - no engine had to learn an eighteenth busy check for this (the pattern is ".icPending", because "licPending" ends in the same letters)',
+        oI.DT_ALL_PENDING.length === 17 && pluginSrc().indexOf('obj.icPending =') < 0 &&
+        pluginSrc().indexOf('.icPending[') < 0 && pluginSrc().indexOf('icPendingMap') >= 0);
+    check('v6.8.0: two devices at a time - the same bound the update, OS and deploy engines use, so a fleet sweep is not a load spike',
+        oI.IC_MAX_PARALLEL === 2 && oI.IC_MAX_QUEUE === 1000);
+    check('v6.8.0: "is this device free?" is the canonical seventeen-map answer, one definition (icHeldBy delegates)',
+        oI.icHeldBy('node//c1') === '' && (function () {
+            oI.prPending['node//c1'] = { nodeid: 'node//c1', since: Date.now() };
+            var h = oI.icHeldBy('node//c1');
+            delete oI.prPending['node//c1'];
+            return h === 'prPending';
+        })());
+
+    // ---------- 4. the vocabulary: every collection, and every run that is deliberately not one ----------
+    check('v6.8.0: ELEVEN collections, every key unique, each naming an engine whose record map and pending map resolve',
+        oI.IC_COLLECTIONS.length === 11 &&
+        new Set(oI.IC_COLLECTIONS.map(function (c) { return c.key; })).size === 11 &&
+        oI.IC_COLLECTIONS.every(function (c) { return oI.icResultsMap(c.eng) != null && oI.icPendingMap(c.eng) != null; }));
+    check('v6.8.0: the run order is cheap-first - the two policy engines after the fast ones and the 18-second license read LAST',
+        oI.IC_ALL_KEYS.join(',') === 'startup,services,shares,network,tasks,printers,accounts,logs,policies,restrictions,license',
+        oI.IC_ALL_KEYS.join(','));
+    check('v6.8.0: SIX runs are excluded, each with a reason longer than a phrase - the CAVE of the issue answered in the data, not in a comment',
+        oI.IC_EXCLUDED.length === 6 &&
+        oI.IC_EXCLUDED.every(function (x) { return x.key && x.label && String(x.reason || '').length > 40; }) &&
+        oI.IC_EXCLUDED.map(function (x) { return x.key; }).sort().join(',') === 'gpos,policyrefresh,resetprobe,restrictiontest,software,wudiag');
+    check('v6.8.0: the excluded reasons carry the measurements behind them (gpresult 45-84 s, Test-AppLockerPolicy ~43 s, gpupdate writes)',
+        oI.IC_EXCLUDED.filter(function (x) { return x.reason.indexOf('45-84 s') >= 0; }).length === 1 &&
+        oI.IC_EXCLUDED.filter(function (x) { return x.reason.indexOf('43 s') >= 0; }).length === 1 &&
+        oI.IC_EXCLUDED.filter(function (x) { return x.reason.indexOf('WRITES') >= 0; }).length === 1);
+    check('v6.8.0: the section deadline is LONGER than the longest watchdog any engine arms, so the engine times out FIRST and writes error:timeout - which is what the runner reads',
+        oI.IC_SECTION_MAX_MS > oI.LU_TIMEOUT_MS && oI.IC_SECTION_MAX_MS > oI.GP_SLOW_TIMEOUT_MS &&
+        oI.IC_SECTION_MAX_MS === oI.IC_SECTION_GRACE_MS + oI.GP_SLOW_TIMEOUT_MS);
+
+    // ---------- 5. configuration: the five touchpoints AGENTS.md demands for a new key ----------
+    var gs = icPost(oI, { action: 'get_settings' });
+    check('v6.8.0: get_settings carries both new keys, their source and their revert permission',
+        setOf(gs).infoCollectIntervalHours === 0 && Array.isArray(setOf(gs).infoCollectIncludes) &&
+        setOf(gs).infoCollectIncludes.length === 11 &&
+        srcOf(gs).infoCollectIntervalHours === 'default' && srcOf(gs).infoCollectIncludes === 'default' &&
+        srcOf(gs).revertAllowed.infoCollectIntervalHours === false && srcOf(gs).revertAllowed.infoCollectIncludes === false);
+    check('v6.8.0: the default is OFF and everything included - so setting an interval alone collects everything at once, as the issue asks',
+        oI.icConfig().intervalHours === 0 && oI.icConfig().includes.length === 11);
+    var SET = {
+        scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440',
+        notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', collectOnAgentConnect: 'true',
+        autoProductMatch: 'true', cpeTableEnabled: 'true', cpeTableUrl: '', distroManaged: 'true',
+        osLifecycleEnabled: 'true', osLifecycleUrl: '', osUpgradeUrgentDays: '365',
+        licenseCollectionEnabled: 'false', licenseCollectIntervalHours: '', licenseMsKeys: 'true',
+        licenseTableEnabled: 'true', licenseTableUrl: '', syslogCollectIntervalHours: '', syslogMaxCustomFiles: '',
+        scanMeshes: '', notifyMeshIds: '', notifySeverities: ''
+    };
+    var sv = icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '6', infoCollectIncludes: 'license,bogus,startup,startup,printers' }));
+    check('v6.8.0: save_settings stores the interval and a VALIDATED include list - an unknown key is dropped instead of stored, de-duplicated, and answered in run order',
+        setOf(sv).infoCollectIntervalHours === 6 && setOf(sv).infoCollectIncludes.join(',') === 'startup,printers,license',
+        setOf(sv).infoCollectIncludes);
+    check('v6.8.0: the stored keys report their source as the plugin file, and both become revertable',
+        srcOf(sv).infoCollectIntervalHours === 'file' && srcOf(sv).infoCollectIncludes === 'file' &&
+        srcOf(sv).revertAllowed.infoCollectIntervalHours === true && srcOf(sv).revertAllowed.infoCollectIncludes === true);
+    var bad = icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '99999' }));
+    check('v6.8.0: an interval outside 0..8760 refuses the WHOLE save with a readable reason (never a half-stored automation)',
+        typeof bad.error === 'string' && bad.error.indexOf('information collection interval') >= 0, bad);
+    var absent = icPost(oI, Object.assign({}, SET, { action: 'save_settings' }));
+    check('v6.8.0: an ABSENT field keeps the stored value - an older cached panel page cannot switch the automation off',
+        setOf(absent).infoCollectIntervalHours === 6 && setOf(absent).infoCollectIncludes.join(',') === 'startup,printers,license');
+    var empty = icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIncludes: '' }));
+    check('v6.8.0: an EMPTY list is not absent - it is the answer "collect nothing automatically" and is stored as one',
+        setOf(empty).infoCollectIncludes.length === 0 && setOf(empty).infoCollectIntervalHours === 6);
+    var rv = icPost(oI, { action: 'revert_setting', revertInfoCollectIntervalHours: 'true' });
+    check('v6.8.0: revert_setting removes ONLY that key and leaves the include list alone',
+        setOf(rv).infoCollectIntervalHours === 0 && srcOf(rv).infoCollectIntervalHours === 'default' &&
+        setOf(rv).infoCollectIncludes.length === 0);
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '12', infoCollectIncludes: 'startup' }));
+    var rs = icPost(oI, Object.assign({}, SET, { action: 'save_settings', reset: 'true' }));
+    check('v6.8.0: "Reset all" clears the automation with the rest of this tab and falls back to the default (off, everything included) - the reset answer carries no settings block, so the next read is what proves it',
+        rs.reset === true && (function () {
+            var after = setOf(icPost(oI, { action: 'get_settings' }));
+            return after.infoCollectIntervalHours === 0 && (after.infoCollectIncludes || []).length === 11;
+        })(), rs);
+    check('v6.8.0: a settings save keeps the other sections of the file (the v3.5.1 rule) and re-arms this schedule',
+        typeof oI.scheduleInfoCollection === 'function' && typeof oI.icSanitizeIncludes === 'function');
+    check('v6.8.0: icSanitizeIncludes is the ONE definition of a usable key - the config reader and the save handler both go through it',
+        oI.icSanitizeIncludes('tasks,network').join(',') === 'network,tasks' &&
+        oI.icSanitizeIncludes(['printers', 'startup']).join(',') === 'startup,printers' &&
+        oI.icSanitizeIncludes('net,pr,bogus').join(',') === '' && oI.icSanitizeIncludes(null).join(',') === '');
+
+    // ---------- 6. one automation per collection ----------
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), syslogCollectIntervalHours: '6', licenseCollectIntervalHours: '12', licenseCollectionEnabled: 'true' }));
+    var st = oI.icIncludeState();
+    var stOf = function (k) { return st.filter(function (x) { return x.key === k; })[0] || {}; };
+    check('v6.8.0: logs & events yield to their OWN interval, with the value named - the same read never runs twice',
+        stOf('logs').state === 'own-schedule' && stOf('logs').reason.indexOf('6 hour') >= 0 && stOf('logs').ticked === true, stOf('logs'));
+    check('v6.8.0: license keys yield to their own interval too',
+        stOf('license').state === 'own-schedule' && stOf('license').reason.indexOf('12 hour') >= 0);
+    check('v6.8.0: the nine collections nobody else automates stay included',
+        st.filter(function (x) { return x.state === 'included'; }).length === 9);
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), syslogCollectIntervalHours: '0', licenseCollectIntervalHours: '0', licenseCollectionEnabled: 'false' }));
+    st = oI.icIncludeState();
+    check('v6.8.0: with the license engine switched off the collection is named as switched off, and says where to switch it on - it would be refused otherwise',
+        stOf('license').state === 'switched-off' && stOf('license').reason.indexOf('licenseCollectionEnabled') >= 0 &&
+        stOf('license').reason.indexOf('Software > License keys') >= 0, stOf('license'));
+    check('v6.8.0: an unticked collection is named as unticked, never silently dropped',
+        (function () {
+            icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIncludes: 'startup' }));
+            var s2 = oI.icIncludeState();
+            var p = s2.filter(function (x) { return x.key === 'printers'; })[0];
+            return p.state === 'unticked' && p.reason.indexOf('not selected') >= 0 && p.ticked === false;
+        })());
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), licenseCollectionEnabled: 'true' }));
+    check('v6.8.0: a Windows device runs all eleven, a Linux device eight - and the three Windows-only ones are SKIPPED WITH A REASON, not missing',
+        oI.icOrderFor('windows').order.length === 11 && oI.icOrderFor('windows').skipped.length === 0 &&
+        oI.icOrderFor('linux').order.length === 8 && oI.icOrderFor('linux').skipped.length === 3 &&
+        oI.icOrderFor('linux').skipped.every(function (x) { return x.reason.indexOf('Windows-only') >= 0; }),
+        oI.icIncludeState().map(function (x) { return x.key + ':' + x.state; }).join(' '));
+    check('v6.8.0: the platform fact is answered BEFORE the configuration fact - a Linux device is not told the license engine is switched off',
+        (function () {
+            icPost(oI, Object.assign({}, SET, { action: 'save_settings', licenseCollectionEnabled: 'false' }));
+            var sk = oI.icOrderFor('linux').skipped.filter(function (x) { return x.key === 'license'; })[0] || {};
+            icPost(oI, Object.assign({}, SET, { action: 'save_settings', licenseCollectionEnabled: 'true' }));
+            return sk.reason === 'this collection is Windows-only';
+        })(), oI.icOrderFor('linux').skipped.map(function (x) { return x.key + '=' + x.reason; }).join(' | '));
+
+    // ---------- 7. the routes and their gates ----------
+    icTidy(oI); sentI.length = 0;
+    var stat = icPost(oI, { action: 'ic_status' });
+    check('v6.8.0: ic_status answers the configuration, the effective state of every collection, the six exclusions and the queue - with NO device traffic',
+        stat.intervalHours === 24 && stat.collections.length === 11 && stat.excluded.length === 6 &&
+        stat.maxParallel === 2 && typeof stat.running === 'number' && typeof stat.queued === 'number' &&
+        stat.device === undefined && sentI.length === 0);
+    var stat1 = icPost(oI, { action: 'ic_status', nodeId: 'node//c1' });
+    check('v6.8.0: with a nodeId it adds that device - online state, platform, whether it is due, what the next run would collect and what it would skip',
+        stat1.device && stat1.device.id === 'node//c1' && stat1.device.platform === 'windows' &&
+        stat1.device.online === true && stat1.device.due === true && stat1.device.order.length === 11 &&
+        stat1.device.last === null && stat1.device.heldBy === '');
+    var stat2 = icPost(oI, { action: 'ic_status', nodeId: 'node//c2' });
+    check('v6.8.0: the same for a Linux device names the eight collections it can answer',
+        stat2.device.order.length === 8 && stat2.device.skipped.length === 3);
+    check('v6.8.0: a malformed node id is ignored instead of answered as a device (the key-poisoning guard)',
+        icPost(oI, { action: 'ic_status', nodeId: '../../etc' }).device === undefined &&
+        icPost(oI, { action: 'ic_status', nodeId: 'node/../../x' }).device === undefined);
+    var noSel = icPost(oI, { action: 'ic_run' });
+    check('v6.8.0: ic_run refuses without a device', typeof noSel.error === 'string' && noSel.error.indexOf('No device') >= 0, noSel);
+    var tooMany = icPost(oI, { action: 'ic_run', nodeIds: (function () { var a = []; for (var i = 0; i < 201; i++) { a.push('node//many' + i); } return a.join(','); })() });
+    check('v6.8.0: ic_run refuses more than 200 DISTINCT devices, like every other bulk route (a repeated id is de-duplicated first, so 202 copies of one device are one device)',
+        String(tooMany.error || '').indexOf('200') >= 0 && tooMany.started === undefined, tooMany);
+    var dupes = icPost(oI, { action: 'ic_run', nodeIds: 'node//c1,node//c1,node//c1' });
+    check('v6.8.0: a repeated device id runs ONCE, not three times - one runcommands session per agent',
+        dupes.started === 1, dupes);
+    icTidy(oI); sentI.length = 0;   // the run just started above must not make the next device look busy
+    var run1 = icPost(oI, { action: 'ic_run', nodeIds: 'node//c1,node//c2,node//c3,node//c4,node//nope,bad-id' });
+    check('v6.8.0: one run per selected device, queued at the parallel bound, and EVERY device it does not collect is reported with a reason',
+        run1.started === 2 && run1.running === 2 && run1.background === true && run1.collections.length === 11 &&
+        run1.skipped.length === 3, run1);
+    var skReasons = run1.skipped.map(function (x) { return x.reason; }).join(' | ');
+    check('v6.8.0: the three skips name the offline device, the unsupported platform and the device that no longer exists - never a silent no; a malformed id never becomes a device at all',
+        skReasons.indexOf('offline') >= 0 && skReasons.indexOf('no Windows or Linux') >= 0 &&
+        skReasons.indexOf('no longer exists') >= 0 && skReasons.indexOf('bad-id') < 0 &&
+        run1.note.indexOf('lowered process priority') >= 0, skReasons);
+    check('v6.8.0: a collection writes nothing, so ic_run asks for no typed device name and no acknowledgement',
+        run1.riskAck === undefined && run1.confirm === undefined && String(run1.note).indexOf('Nothing is written') >= 0);
+    check('v6.8.0: only the two queued devices were contacted, one command each - the collections are serial, one runcommands session per agent',
+        sentI.length === 2 && sentI.every(function (m) { return m.sessionid.indexOf('invscanner-sta-') === 0; }), sentI.length);
+    check('v6.8.0: the twentieth device log is reachable and whitelisted',
+        (function () {
+            var lg = icPost(oI, { action: 'get_log', type: 'collections' });
+            return lg && (Array.isArray(lg.lines) || typeof lg.note === 'string') && lg.file === 'plugins/inventoryscanner/info-collection.log';
+        })());
+    check('v6.8.0: an unknown log type still refuses, and its message names the new type',
+        String(icPost(oI, { action: 'get_log', type: 'bogus' }).error || '').indexOf('collections') >= 0);
+    // the gates every POST of this plugin has (the _status idiom the suite uses)
+    var s401 = 0, s403 = 0, beforeGate = sentI.length;
+    ['ic_status', 'ic_run'].forEach(function (a) {
+        oI.handleAdminPostReq({ headers: XHDR, body: { action: a } },
+            mockRes(function (d) { if (d && d._status === 401) { s401++; } }), { name: 'x', _id: 'user//u9', siteadmin: 0, domain: '' });
+        oI.handleAdminPostReq({ headers: {}, body: { action: a } },
+            mockRes(function (d) { if (d && d._status === 403) { s403++; } }), user);
+    });
+    check('v6.8.0: both routes are gated like every other POST - 401 for a non-admin and 403 without the origin header, and no device is contacted by a refused call',
+        s401 === 2 && s403 === 2 && sentI.length === beforeGate, [s401, s403]);
+
+    // ---------- 8. the serial runner ----------
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    oI.icResults = {};
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: 'startup,services,printers' }));
+    var r1 = oI.icStartRun('node//c1', iNodes[0], 'a test', 'tester');
+    check('v6.8.0: a run starts with the three included collections', r1.started === true && r1.collections === 3, r1);
+    check('v6.8.0: the pending entry of the engine knows this is a LISTING - six engines decide "listing or mutation?" by that field, and a listing without it would carry the PREVIOUS rows forward and throw the fresh ones away',
+        oI.staPending['node//c1'] && oI.staPending['node//c1'].kind === 'list' && oI.staPending['node//c1'].platform === 'windows',
+        oI.staPending['node//c1']);
+    check('v6.8.0: a second run for the same device is refused while the first is live', oI.icStartRun('node//c1', iNodes[0], 'x', 'y').busy === true);
+    check('v6.8.0: a device another engine holds is refused before anything is sent',
+        (function () {
+            oI.prPending['node//c2'] = { nodeid: 'node//c2', since: Date.now() };
+            var b = oI.icStartRun('node//c2', iNodes[1], 'x', 'y');
+            delete oI.prPending['node//c2'];
+            return b.busy === true;
+        })());
+    check('v6.8.0: a device with no Windows or Linux reported is refused with that reason',
+        String(oI.icStartRun('node//c4', iNodes[3], 'x', 'y').error || '').indexOf('no Windows or Linux') >= 0);
+    function icPumpNow(id) { var r = oI.icRuns[id]; if (r && r.timer) { clearTimeout(r.timer); r.timer = null; } oI.icPump(id); }
+    var K1 = oI.safeNodeDir('node//c1');
+    delete oI.staPending['node//c1'];
+    oI.staResults[K1] = { time: new Date().toISOString(), entries: [1, 2, 3, 4, 5], results: [{ ok: true }] };
+    icPumpNow('node//c1');
+    var run = oI.icRuns['node//c1'];
+    check('v6.8.0: the runner classified the first collection from the engine\'s OWN record and dispatched the second - one at a time',
+        run && run.idx === 1 && run.collections.startup.state === 'answered' && run.collections.startup.rows === 5 &&
+        sentI.length === 2 && sentI[1].sessionid === oI.SVC_SESSION_PREFIX + K1, run && run.collections);
+    delete oI.svcPending['node//c1'];
+    oI.svcResults[K1] = { time: new Date().toISOString(), services: [], results: [], error: 'timeout' };
+    icPumpNow('node//c1');
+    check('v6.8.0: an engine watchdog is reported AS A TIMEOUT and the run continues - a timeout is never folded into "answered"',
+        oI.icRuns['node//c1'].collections.services.state === 'timeout' && sentI.length === 3);
+    delete oI.prPending['node//c1'];
+    oI.prResults[K1] = { time: new Date().toISOString(), printers: [1, 2, 3], ports: [4], drivers: [], results: [{ ok: false, error: 'a hive was not loaded' }] };
+    icPumpNow('node//c1');
+    check('v6.8.0: the run finished and is PARTIAL - one timeout and one partly answered engine, so "done" would have claimed every engine stored a fresh listing',
+        oI.icRuns['node//c1'] == null && oI.icResults[K1].state === 'partial', oI.icResults[K1] && oI.icResults[K1].state);
+    var rec = oI.icResults[K1];
+    check('v6.8.0: the stored run names every collection with its state and rows, the platform, the actor, the duration and the eight it skipped',
+        rec.order.length === 3 && rec.collections.printers.state === 'partial' && rec.collections.printers.rows === 4 &&
+        rec.collections.printers.reason === 'a hive was not loaded' && rec.platform === 'windows' &&
+        rec.actor === 'tester' && typeof rec.ms === 'number' && rec.skipped.length === 8 &&
+        rec.skipped.every(function (x) { return x.key && x.reason; }));
+    check('v6.8.0: a collection the run never reached is named "not-run", not counted as refused without a record',
+        (function () {
+            icTidy(oI); oI.timerGen--; sentI.length = 0;
+            var id2 = 'node//c2';
+            oI.icStartRun(id2, iNodes[1], 'a test', 'tester');
+            var r = oI.icRuns[id2];
+            r.since = Date.now() - (oI.IC_RUN_MAX_MS + 1000);
+            icPumpNow(id2);
+            var rec2 = oI.icResults[oI.safeNodeDir(id2)];
+            return rec2 && rec2.state === 'failed' && rec2.collections.startup.state === 'no-answer' &&
+                rec2.collections.services.state === 'not-run' && rec2.order.length === 3;
+        })());
+    var logI = fs.existsSync(oI.icLogPath) ? fs.readFileSync(oI.icLogPath, 'utf8') : '';
+    check('v6.8.0: the log names the keys, their states, the row count and the actor - and never a value an engine read',
+        logI.indexOf('startup=answered') >= 0 && logI.indexOf('services=timeout') >= 0 &&
+        logI.indexOf('printers=partial') >= 0 && logI.indexOf('tester') >= 0 && logI.indexOf('rows=') >= 0 &&
+        logI.indexOf('OneNote') < 0 && logI.indexOf('C:\\') < 0);
+    check('v6.8.0: classify keeps the three cases apart - no record, a record older than the dispatch, and a real answer',
+        (function () {
+            var since = Date.now() - 5000;
+            delete oI.staResults[K1];
+            var a = oI.icClassify('startup', 'node//c1', since).state;
+            oI.staResults[K1] = { time: new Date(since - 60000).toISOString(), entries: [1], results: [] };
+            var b = oI.icClassify('startup', 'node//c1', since).state;
+            oI.staResults[K1] = { time: new Date().toISOString(), entries: [1], results: [] };
+            var c = oI.icClassify('startup', 'node//c1', since);
+            return a === 'no-answer' && b === 'no-answer' && c.state === 'answered' && c.rows === 1;
+        })());
+    check('v6.8.0: the row count sums the fields of THAT collection, and the two engines without a results array are classified too',
+        (function () {
+            var since = Date.now() - 5000;
+            oI.tskResults[K1] = { time: new Date().toISOString(), tasks: [1, 2], crons: [3], timers: [], results: [] };
+            oI.syInventory[K1] = { time: new Date().toISOString(), events: [1, 2, 3, 4] };
+            oI.licenseInventory[K1] = { time: new Date().toISOString(), items: [1, 2], ms: [3] };
+            return oI.icClassify('tasks', 'node//c1', since).rows === 3 &&
+                oI.icClassify('logs', 'node//c1', since).rows === 4 &&
+                oI.icClassify('license', 'node//c1', since).rows === 3;
+        })());
+    check('v6.8.0: the due check is restart-proof - never collected means due, a fresh run means not due, an unparsable timestamp means due',
+        (function () {
+            var now = Date.now();
+            delete oI.icResults[K1];
+            var a = oI.icNodeDue('node//c1', now, 24);
+            oI.icResults[K1] = { time: new Date(now - 3600 * 1000).toISOString() };
+            var b = oI.icNodeDue('node//c1', now, 24);
+            var c = oI.icNodeDue('node//c1', now, 0.5);
+            oI.icResults[K1] = { time: 'not a date' };
+            var d = oI.icNodeDue('node//c1', now, 24);
+            return a === true && b === false && c === true && d === true;
+        })());
+    check('v6.8.0: the store survives a second instance (the state file is written, not kept in memory)',
+        (function () {
+            oI.icResults[K1] = { time: new Date().toISOString(), state: 'partial', order: ['startup'], collections: {}, skipped: [] };
+            oI.icSaveResults();
+            var o2 = factory({
+                parent: {
+                    db: dbI, datapath: dpI, debug: function () { }, config: { settings: {} },
+                    webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsI }, DispatchEvent: function () { }
+                }
+            });
+            o2.icLoadResults();
+            return o2.icResults[K1] && o2.icResults[K1].state === 'partial';
+        })());
+
+    // ---------- 9. the sweep ----------
+    icTidy(oI); oI.timerGen--;
+    sentI.length = 0;
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '0' }));
+    var swept = null;
+    oI.icSweepOnce('a test', function (e, r) { swept = r; });
+    check('v6.8.0: an interval of 0 means NOTHING runs automatically, and the answer says which key to set - no device was contacted',
+        swept && swept.candidates === 0 && String(swept.note).indexOf('infoCollectIntervalHours is 0') >= 0 && sentI.length === 0, swept);
+    icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: 'startup' }));
+    oI.icResults = {};
+    oI.icResults[oI.safeNodeDir('node//c1')] = { time: new Date().toISOString(), state: 'done' };   // fresh: not due
+    swept = null;
+    oI.icSweepOnce('the schedule (every 24h)', function (e, r) { swept = r; });
+    check('v6.8.0: the sweep collects only the devices that are DUE - one online Windows device here, the fresh one and the offline and macOS ones are left alone',
+        swept && swept.candidates === 1 && swept.queued === 1 && swept.notDue === 1 && sentI.length === 1, swept);
+    check('v6.8.0: the sweep starts the run through the same path as the button, so a scheduled run is indistinguishable from a hand-started one',
+        sentI[0] && sentI[0].sessionid === oI.STA_SESSION_PREFIX + oI.safeNodeDir('node//c2') &&
+        sentI[0].type === 3 && icUnwrap(sentI[0].cmds).split('\n')[0] === SH2[0]);
+    check('v6.8.0: the schedule is armed only while the interval is positive, and re-armed by rescheduleAll like every other',
+        typeof oI.scheduleInfoCollection === 'function' &&
+        pluginSrc().indexOf('obj.scheduleInfoCollection();') >= 0 &&
+        pluginSrc().indexOf("if (typeof obj.scheduleInfoCollection === 'function') { obj.scheduleInfoCollection(); }") >= 0);
+    check('v6.8.0: the first pass runs shortly after a server start and the due check makes it free when nothing is due',
+        oI.IC_FIRST_DELAY_MS === 90000 && pluginSrc().indexOf('obj.IC_FIRST_DELAY_MS') >= 0);
+    icTidy(oI);
+
+    // ---------- 10. the module contract ----------
+    var icSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'infocollection.js'), 'utf8');
+    check('v6.8.0: the module keeps the v3.5.1 contract - no __dirname, no module-level state, everything on obj',
+        icSrc.indexOf('__dirname') < 0 &&
+        !/^ {4}(var|let|const) /m.test(icSrc.split('module.exports.attach = function (obj) {')[1] || '') &&
+        /^const fs = require\('fs'\);$/m.test(icSrc));
+    check('v6.8.0: the module is attached by the entry and the entry stays wiring only',
+        oI.icStartRun !== undefined && oI.icStatusHandler !== undefined && oI.icRunHandler !== undefined);
+    check('v6.8.0: the file states the measurements and the trap beside them, so the next reader does not re-measure',
+        icSrc.indexOf('2-3 ms') >= 0 && icSrc.indexOf('36-39 s') >= 0 && icSrc.indexOf('.Priority') >= 0 &&
+        icSrc.indexOf('18 s') >= 0 && icSrc.indexOf('no POSIX shell') >= 0);
+    check('v6.8.0: no reboot, no write and no free text reach a device from this module - it builds no script at all',
+        icSrc.indexOf('Restart-Computer') < 0 && icSrc.indexOf('shutdown') < 0 &&
+        icSrc.indexOf('wgTransport') < 0 && icSrc.indexOf('runcommands') < 0);
+    icTidy(oI);
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

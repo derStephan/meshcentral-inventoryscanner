@@ -501,6 +501,13 @@
                     ]
                 },
                 {
+                    // v6.8.0 (issue #19): the automation has a branch of its own, because "why is this
+                    // device's printer list empty?" is a question about the collection, not about printers.
+                    key: 'collection', label: 'Information collection', items: [
+                        { key: 'collections', label: 'Collection runs', help: 'br.collections', ok: isWL, why: noOs }
+                    ]
+                },
+                {
                     key: 'updates', label: 'Updates & restart', items: [
                         { key: 'winget', label: 'Software updates', help: 'br.winget', ok: isWin, why: 'winget is the Windows package manager. On a Linux device the distribution package manager does this - see OS updates.' },
                         { key: 'osupd', label: 'OS updates & upgrade', help: 'br.osupd', ok: isWL, why: noOs },
@@ -642,11 +649,12 @@
                 post('sh_get', { nodeId: id }).catch(function () { return {}; }),
                 post('gp_get', { nodeId: id }).catch(function () { return {}; }),
                 post('sr_get', { nodeId: id }).catch(function () { return {}; }),
-                post('pr_get', { nodeId: id }).catch(function () { return {}; })
+                post('pr_get', { nodeId: id }).catch(function () { return {}; }),
+                post('ic_status', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
-                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {} };
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {}, ic: rr[11] || {} };
                 dlApp.details[id] = dlg;
                 if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
             }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
@@ -718,6 +726,7 @@
                 case 'findings': return dlBrFindings(d);
                 case 'software': return dlBrSoftware(d);
                 case 'devlogs': return dlBrDevLogs(dev);
+                case 'collections': return icPane(dev, dlg.ic || {});
                 case 'winget': return dlBrWinget(d, dev, id);
                 case 'osupd': return dlBrOs(d, dev, id);
                 case 'wurepair': return dlBrWu(d, dev, id);
@@ -1004,6 +1013,7 @@
             { type: 'policies', label: 'Group policies (group-policies.log)' },
             { type: 'restrictions', label: 'Software restrictions (software-restrictions.log)' },
             { type: 'printers', label: 'Printers (printers.log)' },
+            { type: 'collections', label: 'Information collection (info-collection.log)' },
             { type: 'templates', label: 'Device templates (device-templates.log)' },
             { type: 'syslog', label: 'Logs & events collection (syslog-collection.log)' },
             { type: 'license', label: 'License collection (license-collection.log)' },
@@ -1130,6 +1140,7 @@
             else if (act.indexOf('gp') === 0) { gpAct(act, id, b); }
             else if (act.indexOf('sr') === 0 || act.indexOf('al') === 0) { srAct(act, id, b); }
             else if (act.indexOf('pr') === 0) { prAct(act, id, b); }
+            else if (act.indexOf('ic') === 0) { icAct(act, id, b); }
             // ---- local account mutations (data-only ops, validated server-side) ----
             else if (act === 'lupwfill') {
                 var cell0 = dlScopeOf(b);

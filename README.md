@@ -93,6 +93,21 @@ last. The packages are handed to the deployment engine once every device run has
 that restarts the machine cannot lose the configuration. A package that has left the library makes the whole
 apply refuse, naming it - a template never silently installs less than it says.
 
+- **One automation for every collection** (v6.8.0): eleven read-only collections - startup programs, services,
+  shared folders, network configuration, scheduled tasks, printers, local accounts, logs & events, group policy
+  values, software restrictions and license keys - can be collected on a schedule instead of by hand. One
+  interval plus a selection of what that run performs, both under **Settings > General**, off by default.
+  A device is collected once per pass and the collections run **one at a time**, because an agent runs one
+  command session at a time and because a collection is background work on somebody else's machine: the
+  cheap engines first, the two Windows policy engines after them, the license read last (18 of the ~26
+  seconds a full collection costs, measured), two devices at a time, and **every read at a lowered process
+  priority on the device**. Each collection is executed by the engine that owns it, so a scheduled run is
+  indistinguishable from pressing that engine's own Read button. A collection that already has its own
+  schedule keeps it - one automation per collection, and the panel says which one is running it. Nothing is
+  ever written on a device, and the six read-only runs that are deliberately not part of a collection
+  (gpresult, the AppLocker test, gpupdate, the Windows Update diagnose, the PC reset check and the core
+  software inventory, which has its own interval) are listed with their reasons in the panel.
+
 ## How the panel is organised
 
 Open it with **My Server → Plugins → Inventory & Vulnerability Scanner**, or with the *Vulnerability Assessment*

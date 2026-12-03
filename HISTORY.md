@@ -1964,3 +1964,135 @@ v6.7.0 (this release): manage the printers of a device - show, add, change, dele
   says about signed-in users). The device-list merge additionally stopped posting `gp_status` TWICE - a v6.5.0
   patch artifact whose slot the printer status now fills, so the page sends one request fewer than it did.
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.6.0 -> 6.7.0).
+
+v6.8.0 (this release): automate every read-only collection - one interval, one selection, one serial run per device at a lowered process priority (issue #19)
+- `lib/infocollection.js` (new) turns the eleven read-only collections this plugin has into ONE automation:
+  `infoCollectIntervalHours` (default 0 = off) plus `infoCollectIncludes` (default: all eleven) drive a sweep that
+  queues every online Windows/Linux device whose last run is older than the interval and walks the collections
+  SERIALLY per device. Routes `ic_status` (with an optional `nodeId`) and `ic_run`, state `info-collection.json`,
+  log `info-collection.log`, and `get_log type collections` as the twentieth device log. The collections are
+  startup programs, services, shared folders, network configuration, scheduled tasks, printers, local accounts,
+  logs & events, group policy values, software restrictions and license keys - the issue names three of them and
+  asks for the rest to be covered too.
+- THIS MODULE OWNS NO CHANNEL, exactly like the template runner of v6.6.0: no session prefix, no marker, no
+  script, no agent command and no pending map. Every collection is executed by the engine that owns it through
+  that engine's own builder, dispatch, session, marker, store and watchdog, so a scheduled run is
+  indistinguishable on the wire from pressing that engine's Read button, and no engine had to learn a second way
+  of being read. Two consequences worth the extra indirection: the device is held by whichever engine is
+  currently reading it, so all SEVENTEEN existing busy checks already see it and not one of them was extended
+  (asserted - the pattern is `.icPending`, because `licPending` ends in the same letters); and "is this device
+  free?" is `obj.dtHeldBy`, the canonical seventeen-map answer, instead of a second copy of it.
+- "Collection should always be done with low process priority" is implemented as ONE definition, not twenty-one.
+  The lines live in `lib/winget.js` (`lowPriorityPsLines`/`lowPriorityShLines`) and are prepended by the two
+  TRANSPORTS when the caller says so (`wgTransport(script, lowPriority)`, `osLinuxTransport(script, lowPriority)`);
+  which run kinds only read is one list, `LOW_PRIORITY_KINDS` (list, collect, probe, diag, admx, gpo, test),
+  tested by `lowPriorityKind(kind)`. Prepending in the transport and not in the builders is the point: every
+  generated script stays byte-identical, so not one script-shape assertion changed and there is one definition
+  instead of a copy per engine. A MUTATION keeps the normal priority on purpose - an administrator started it, it
+  is usually one write, and slowing it down lengthens the window in which a device is half-configured; gpupdate
+  writes, so it is not a collection either.
+- Measured on a real Windows 11 build 26300 WITHOUT administrator rights before the first line, and every
+  measurement changed something. `PriorityClass = 'BelowNormal'` costs 2-3 ms, needs no rights at all, and is
+  inherited by child AND grandchild processes (measured: a powershell child of a powershell child of the shell
+  reported BelowNormal), so every cmdlet and every helper a script starts is covered without being named; it is
+  per process and dies with the process, so nothing is restored. BelowNormal does not starve the reads:
+  `Win32_Service` answered 303 rows in 196-307 ms at BelowNormal against 196-198 ms at Normal over three
+  interleaved rounds. `cmd /c start /belownormal /b /wait` would also work and cost nothing (210 ms against
+  196 ms for a cold child) but was REJECTED: it would change the one transport line every engine shares,
+  including deploy and winget, and `start` needs a title argument - one more quoting trap for no gain.
+- THE TRAP BESIDE IT, pinned by an assertion: `(Get-Process -Id $PID).Priority = 'BelowNormal'` looks equivalent
+  and is not - the property is called `PriorityClass`, the assignment FAILS, it cost 36-39 seconds in three
+  separate measurements, and it left the process at Normal afterwards. Three reasons never to emit it, and no
+  generated script contains `.Priority =` (the check is scoped to the SCRIPTS, not to the module file:
+  `lib/winget.js` names the trap in its docblock on purpose, which is how the next reader learns it).
+- What one full collection costs was measured read by read, and it decided the run order: about 26 seconds of
+  reads on the audit machine, of which **18.004 s is the `SoftwareLicensingProduct` query alone** (74 licenses),
+  then the administrators group by SID 1.951 s, local accounts 1.194 s, scheduled tasks 1.047 s (199 tasks),
+  DNS servers 772 ms, events 700 ms (396), printers 701 ms, services 216 ms (303), share ACLs 112 ms. So the
+  order is cheap-first with the two Windows policy engines after the fast ones and the license read LAST, the
+  license collection stays behind its own master switch, `IC_MAX_PARALLEL` is 2 (the bound the winget, OS-update
+  and deploy engines already use), and the panel says out loud that a full run costs about 30 seconds per device
+  including the ~200 ms a cold PowerShell needs. A 200-device pass is therefore about 50 minutes of background
+  work at a lowered priority - which is what an interval in hours is for.
+- ONE AUTOMATION PER COLLECTION, and no migration of a stored value. `logs` and `license` already had their own
+  interval keys (`syslogCollectIntervalHours`, `licenseCollectIntervalHours`, both default 0); both stay exactly
+  as they were, and when one of them is positive the sweep does NOT run that collection - the row says which key
+  owns it and every N hours it runs. A server that set `syslogCollectIntervalHours = 6` two years ago therefore
+  neither falls silent nor collects twice. The license collection is additionally refused while
+  `licenseCollectionEnabled` is off, because that engine refuses every collection while it is, and the row names
+  the switch instead of letting the sweep answer eleven refusals.
+- THE CAVE OF THE ISSUE is answered in the data, not in a comment: `IC_EXCLUDED` lists the six read-only runs
+  that are deliberately NOT collections, each with its measured reason, and they travel with `ic_status` so both
+  the device branch and the bulk pane show them. The installed-program inventory (it has had its own interval and
+  its own agent-connect hook for many versions - automating the same read from two places would be a defect, not
+  a feature), `gpresult` (45-84 s measured, every round, every device), `Test-AppLockerPolicy` (~43 s cold, and
+  the answer depends on the program paths an admin names), `gpupdate /force` (it WRITES), the Windows Update
+  diagnose (the read-only half of a repair - its result means nothing unless somebody is looking at that device)
+  and the PC reset check (the gate of a resetting action, valid six hours - an automatically collected probe
+  would look like a permission to reset a device nobody asked about).
+- There is deliberately NO `collectOnAgentConnect` twin for the sweep. The core inventory has one because a
+  freshly connected device should appear in the list quickly; answering a reconnect with eleven listings is
+  precisely the performance impact the issue asks to minimise. The per-device due check catches a device that was
+  offline for a week at the next pass, and the bulk option collects it now if an admin cannot wait. The first
+  pass runs 90 seconds after a server start (agents need a moment to reconnect) and the due check makes that
+  pass free when nothing is due, so a restart neither doubles a collection nor skips one that is overdue.
+- A run is `done` ONLY when every engine stored a fresh answer. `icClassify` keeps three verdicts apart - the
+  engine answered, the engine's own watchdog ended it (`error:'timeout'`), and the engine never wrote anything
+  at all - and one timeout or one partly answered listing makes the whole run `partial`, because a green "done"
+  is how a device that never answered comes to look like a device with no printers, no services and no accounts.
+  The section deadline is the grace plus the LONGEST watchdog any engine arms (10 min), so the engine always
+  times out first and writes its own verdict; a collection the run never reached is named `not-run`, never
+  counted as refused without a record. The whole run has a one-hour deadline, the queue is bounded at 1000
+  devices, and everything beyond it is reported as skipped and stays due for the next pass.
+- `icStampKind` stamps `kind = 'list'` onto the pending entry after every dispatch, and this is not cosmetic:
+  six of the eleven engines decide "is this answer a listing or a mutation?" by that field, and a listing that
+  arrives without it takes the mutation branch - which carries the PREVIOUS rows forward and throws the freshly
+  read ones away. That is the defect class the printer engine shipped with in v6.6.0 and fixed in v6.7.0, and it
+  is pinned by an assertion on the pending entry rather than left to the reader.
+- Three corrections the tests forced before the release. (1) The platform fact is now answered BEFORE the
+  configuration fact: a Linux device was told "the license engine is switched off", which answers a question
+  that device does not have - it now reads "this collection is Windows-only". (2) The include list is sent by the
+  settings save ONLY when the Settings view really rendered it: four buttons share `doSaveSettings`, and an empty
+  field from another panel would have meant "collect nothing" and silently switched the automation off - an
+  ABSENT field keeps the stored list, which is also why the server distinguishes absent from empty. (3) A
+  repeated device id in `ic_run` runs once, not three times: ids are de-duplicated before the 200-device cap is
+  checked, so 202 copies of one device are one device and not a refusal.
+- A second trap found by measuring instead of by reading: the repository's own balanced-block checker matches
+  block keywords as WHOLE WORDS in the unquoted text, so a bare unquoted `done` anywhere in a generated shell
+  line reads as a loop closing nothing - `echo done` alone fails it, while `echo "done"` and `inv_state="done"`
+  do not (quotes are stripped first). Pinned by an assertion so no future engine writes one; the two Linux
+  priority lines avoid `if`/`fi` and any `#` for the same reason (`$#` was the v6.7.0 version of this trap).
+- UI: a new *Information collection* group in BOTH trees at the SAME position - one branch of the Manage dialog
+  and one option under Devices > Bulk operations - which is the twelfth stored answer of the dialog (`ic_status`
+  joins the one `Promise.all`), the thirteenth group and thirtieth branch, the twenty-third bulk option in
+  fourteen groups, and the twentieth device log. The branch shows the last run with one row per collection, its
+  verdict and how many rows that engine stored, every collection it skipped with the reason, the six runs that
+  are never automatic with theirs, whether this device is due and what holds it; the bulk pane shows the same
+  vocabulary for the fleet plus one Run button that sends ONE request for the whole selection. The Settings >
+  General card gained the interval field with the usual source select and revert, and the selection is rendered
+  from the server's own answer, so the view holds no second copy of the collection vocabulary. NO device-list
+  column was added: the question this answers ("why is this list empty?") is asked from the device, and a
+  nineteenth column would have widened the header, the body cells, both placeholder rows and four assertions for
+  a number nobody sorts by. No device `select` was added anywhere.
+- Tests: 115 new assertions - `tools/test-plugin.js` now 1474 PASS + 11 SKIP over 118 steps (the priority
+  vocabulary and its nine non-read kinds, both transports with and without the flag including that the unflagged
+  output is byte-identical, the forbidden `.Priority =` across twenty generated scripts, eleven dispatches
+  proving a list is lowered and an apply is not, the module contract and the no-channel invariant, the eleven
+  collections and the six exclusions with their measurements, the five settings touchpoints incl. absent-versus-
+  empty and revert and reset, one-automation-per-collection, the platform-before-configuration rule, both routes
+  with their gates and refusals, the serial runner end to end incl. a timeout that does not stop the run, a
+  deadline that names what it never reached, the store through a second instance, and the sweep), 10 in
+  `tools/test-views.js` (now 218) and 25 in `tools/test-panel.js` (now 235), which EXECUTES the branch on both
+  platforms from an answer shaped like the real one: a partial run names the timed-out printer engine instead of
+  showing an empty list, a device that was never collected says so, a Linux device is told Windows-only rather
+  than switched-off, an agent held by another task is named, and an unknown state is shown verbatim instead of
+  as a blank cell. `tools/check.js` now 353 PASS (359 help keys, 5 of them new). The frozen panel inventory was
+  regenerated in the same commit: 294 ids, 217 help texts, 5 links, 13 panels.
+- Docs: README (the feature, its order, its priority rule and the six exclusions), SECURITY.md (a section of its
+  own: no new way to reach a device, the priority measurements, the rejected `start /belownormal` alternative,
+  the trap, and the honest note that the Linux lines are verified by `sh -n` and the balance checker but never
+  executed here), AGENTS.md (module row, the two route contracts, the shared low-priority rule next to the
+  answer-transport contract, feature 23, the two state files, both settings keys, the revert keys, the
+  panel-structure and testing counts, an automation paragraph in the device-selection section - and a warning at
+  the entry file, which is at 297 of the 300 lines check.js allows).
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.7.0 -> 6.8.0).

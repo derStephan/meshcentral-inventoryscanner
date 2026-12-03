@@ -52,6 +52,11 @@
                 applyConfigSourceUi($('setLicIntervalSrc'), src.licenseCollectIntervalHours, 'revertLicenseCollectIntervalHours');
                 if (s.syslogCollectIntervalHours !== undefined) { $('setSyInterval').value = s.syslogCollectIntervalHours; }
                 applyConfigSourceUi($('setSyIntervalSrc'), src.syslogCollectIntervalHours, 'revertSyslogCollectIntervalHours');
+                if (s.infoCollectIntervalHours !== undefined) { $('setIcInterval').value = s.infoCollectIntervalHours; }
+                applyConfigSourceUi($('setIcIntervalSrc'), src.infoCollectIntervalHours, 'revertInfoCollectIntervalHours');
+                // the include list is rendered from the SERVER's answer, so the states and the reasons an admin
+                // sees are the ones the runner really applies - no second copy of the vocabulary here
+                post('ic_status', {}).then(function (ic) { icRenderIncludes(ic); }).catch(function () { });
                 if (s.syslogMaxCustomFiles !== undefined) { $('setSyMaxFiles').value = s.syslogMaxCustomFiles; }
                 applyConfigSourceUi($('setSyMaxFilesSrc'), src.syslogMaxCustomFiles, 'revertSyslogMaxCustomFiles');
                 setBool('setLicMsKeys', s.licenseMsKeys);
@@ -148,10 +153,16 @@
                 licenseTableUrl: $('setLicTableUrl').value.trim(),
                 syslogCollectIntervalHours: $('setSyInterval').value.trim(),
                 syslogMaxCustomFiles: $('setSyMaxFiles').value.trim(),
+                infoCollectIntervalHours: $('setIcInterval').value.trim(),
                 scanMeshes: (allChecked || !anyChecked) ? '' : scanIds.join(','),
                 notifyMeshIds: notifyIds.join(','),
                 notifySeverities: notifySevs.join(',')
             };
+            // FOUR buttons share this save path, so a save started from another panel must not wipe the
+            // automation's selection: an ABSENT field keeps the stored value, an empty one would mean
+            // "collect nothing". icIncludeField() answers null unless this view really rendered the list.
+            var icInc = icIncludeField();
+            if (icInc !== null) { body.infoCollectIncludes = icInc; }
             post('save_settings', body).then(function (d) {
                 if (d.error) { showMsg(msgId, d.error, false); return; }
                 showMsg(msgId, 'Settings saved to scanner-settings.json and applied immediately (they override config.json).', true);

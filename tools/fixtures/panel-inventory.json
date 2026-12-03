@@ -52,6 +52,8 @@
   "bkGpPath",
   "bkGpType",
   "bkGpValue",
+  "bkIcList",
+  "bkIcState",
   "bkMsg",
   "bkOsRef",
   "bkPane",
@@ -141,6 +143,7 @@
   "helpBox",
   "helpText",
   "helpTitle",
+  "icIncludeBox",
   "invFloat",
   "invModal",
   "invModalBody",
@@ -194,6 +197,8 @@
   "setCpeTableUrl",
   "setCpeTableUrlSrc",
   "setDistroManaged",
+  "setIcInterval",
+  "setIcIntervalSrc",
   "setInterval",
   "setIntervalSrc",
   "setLicCollect",
@@ -324,6 +329,14 @@
   {
    "head": "How many own log file paths ONE device may have (1-50, default 12); the paths th",
    "len": 406
+  },
+  {
+   "head": "0 = off (the default): nothing runs automatically and every collection stays a b",
+   "len": 660
+  },
+  {
+   "head": "A collection that already automates itself (logs &amp; events, license keys) is ",
+   "len": 489
   },
   {
    "head": "Programs without a table entry are matched against the CPE product names that ac",
@@ -1100,6 +1113,34 @@
   {
    "head": "The log names the template, the sections, the operation names, the device count ",
    "len": 179
+  },
+  {
+   "head": "A collection run is in flight on this device right now - the collections run one",
+   "len": 134
+  },
+  {
+   "head": "Another task holds this device ( ' + esc(d.heldBy) + ' ). A collection waits for",
+   "len": 157
+  },
+  {
+   "head": "This device has never been collected by this automation. Whatever the other bran",
+   "len": 154
+  },
+  {
+   "head": "The next run would collect: ' + (would.length ? (' ' + would.join(', ') + ' ') :",
+   "len": 141
+  },
+  {
+   "head": "A run is partial as soon as one collection timed out or was refused - \"done\" is ",
+   "len": 230
+  },
+  {
+   "head": "This is the server\\'s own answer, so it cannot drift from what a run really does",
+   "len": 315
+  },
+  {
+   "head": "Runs that are never part of a collection, each with its reason, are listed under",
+   "len": 173
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

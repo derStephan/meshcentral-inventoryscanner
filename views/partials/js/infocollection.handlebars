@@ -1,0 +1,204 @@
+        // ---------- information collection (v6.8.0, issue #19) ----------
+        // One automation for every read-only collection this plugin has. This fragment owns NO vocabulary of its
+        // own: the collection keys, their labels, their platforms, their effective state and the six runs that are
+        // deliberately not collections all come from `ic_status`, so the panel cannot drift from what a run does.
+
+        /** @brief The label of a collection key, from the server's own answer - never a second copy of it. */
+        function icLabel(ans, key) {
+            var list = (ans && ans.collections) || [];
+            for (var i = 0; i < list.length; i++) { if (list[i].key === key) { return list[i].label; } }
+            var ex = (ans && ans.excluded) || [];
+            for (var j = 0; j < ex.length; j++) { if (ex[j].key === key) { return ex[j].label; } }
+            return String(key || '');
+        }
+
+        /** @brief One phrase per state. A state the server invents later is shown verbatim, never as blank. */
+        function icStateWord(st) {
+            var s = String(st || '');
+            return {
+                answered: 'answered', partial: 'partly answered', timeout: 'no answer (the engine watchdog ended it)',
+                'no-answer': 'the engine never answered', error: 'error', refused: 'refused',
+                'not-run': 'not reached', waiting: 'waiting for the device', running: 'running',
+                skipped: 'skipped', done: 'done', failed: 'failed', 'nothing-to-do': 'nothing to do',
+                included: 'collected by the sweep', unticked: 'not selected',
+                'own-schedule': 'already automated on its own', 'switched-off': 'its engine is switched off'
+            }[s] || s || '?';
+        }
+
+        /** @brief The state in the panel's colour language: green for answered, amber for partial or in flight,
+         * red for anything that means "this device has no fresh answer". */
+        function icStateHtml(st) {
+            var s = String(st || '');
+            var bad = (s === 'timeout') || (s === 'no-answer') || (s === 'error') || (s === 'failed') || (s === 'refused') || (s === 'not-run');
+            var mid = (s === 'partial') || (s === 'waiting') || (s === 'running') || (s === 'unticked') || (s === 'own-schedule') || (s === 'switched-off') || (s === 'skipped') || (s === 'nothing-to-do');
+            return '<b style="color:' + (bad ? '#a33' : (mid ? '#a57b00' : '#1d7a3a')) + '">' + esc(icStateWord(s)) + '</b>';
+        }
+
+        /** @brief A table of the collections with their state and reason - shared by the branch and the bulk pane
+         * so one run is described the same way everywhere. */
+        function icStateTable(ans, list, withExcluded) {
+            var h = '<div class="table-container" style="max-height:300px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default">Collection</th><th style="cursor:default">Platforms</th>'
+                + '<th style="cursor:default">State</th><th style="cursor:default">Why</th></tr></thead><tbody>';
+            list.forEach(function (s) {
+                h += '<tr><td>' + esc(s.label) + '</td>'
+                    + '<td class="hint">' + ((s.win && s.nix) ? 'Windows &amp; Linux' : (s.win ? 'Windows only' : 'Linux only')) + '</td>'
+                    + '<td>' + icStateHtml(s.state) + '</td>'
+                    + '<td class="hint">' + esc(s.reason || '') + '</td></tr>';
+            });
+            if (withExcluded) {
+                ((ans && ans.excluded) || []).forEach(function (x) {
+                    h += '<tr><td>' + esc(x.label) + '</td><td class="hint">-</td>'
+                        + '<td><b style="color:#a57b00">never automatic</b></td><td class="hint">' + esc(x.reason) + '</td></tr>';
+                });
+            }
+            return h + '</tbody></table></div>';
+        }
+
+        /**
+         * @brief The Manage-dialog branch: what the automation last did on this device, what it would do next, and
+         * which runs are deliberately not collections. This is the answer to "why is this device's printer list
+         * empty?" - either the collection never ran, or it ran and one engine timed out, and the row says which.
+         */
+        function icPane(dev, ans) {
+            var d = (ans && ans.device) || {};
+            var last = d.last || null;
+            var states = (ans && ans.collections) || [];
+            var id = esc(dev.id || '');
+            var interval = (ans && typeof ans.intervalHours === 'number') ? ans.intervalHours : 0;
+            var fact = function (label, value) { return '<div class="f"><span>' + label + '</span>' + value + '</div>'; };
+
+            var b = '<div class="mfacts">'
+                + fact('Automatic collection', (interval > 0) ? ('every <b>' + esc(String(interval)) + '</b> hour(s)') : '<b style="color:#a57b00">off</b> (the interval is 0)')
+                + fact('Devices collected at a time', esc(String((ans && ans.maxParallel) || 2)))
+                + fact('This device', d.due ? '<b>due</b> - the next pass collects it' : 'not due yet')
+                + fact('Platform', esc(String(d.platform || 'not reported')))
+                + '</div>';
+            if (d.running === true) {
+                b += '<div class="hint">A collection run is in flight on this device right now - the collections run one at a time, so what is stored fills in as they answer.</div>';
+            } else if (d.heldBy) {
+                b += '<div class="hint">Another task holds this device (<code>' + esc(d.heldBy) + '</code>). A collection waits for it instead of interrupting it: one agent runs one command session at a time.</div>';
+            }
+
+            if (!last) {
+                b += '<div class="hint" style="margin-top:8px">This device has never been collected by this automation. Whatever the other branches show came from a <em>Read</em> button of that engine or from a bulk run of it.</div>';
+                // what the NEXT run would do here - without it a device that was never collected shows no reason
+                // for the three collections it cannot answer, and that reads like a bug instead of like a platform
+                var would = (d.order || []).map(function (k) { return esc(icLabel(ans, k)); });
+                b += '<div class="hint" style="margin-top:6px">The next run would collect: ' + (would.length ? ('<b>' + would.join(', ') + '</b>') : '<b style="color:#a33">nothing</b> - no collection is included for this device') + '.</div>';
+                if ((d.skipped || []).length) {
+                    b += '<div class="table-container" style="max-height:200px;overflow:auto"><table>'
+                        + '<thead><tr><th style="cursor:default">Not collected here</th><th style="cursor:default">Why</th></tr></thead><tbody>'
+                        + d.skipped.map(function (x) {
+                            return '<tr><td>' + esc(icLabel(ans, x.key)) + '</td><td class="hint">' + esc(x.reason || '') + '</td></tr>';
+                        }).join('') + '</tbody></table></div>';
+                }
+            } else {
+                var rows = '<div class="table-container" style="max-height:300px;overflow:auto"><table>'
+                    + '<thead><tr><th style="cursor:default">Collection</th><th style="cursor:default">Outcome</th>'
+                    + '<th style="cursor:default">Rows stored</th><th style="cursor:default">Why</th></tr></thead><tbody>';
+                (last.order || []).forEach(function (k) {
+                    var c = (last.collections || {})[k] || {};
+                    rows += '<tr><td>' + esc(icLabel(ans, k)) + '</td><td>' + icStateHtml(c.state) + '</td>'
+                        + '<td>' + esc((c.rows == null) ? '-' : String(c.rows)) + '</td>'
+                        + '<td class="hint">' + esc(c.reason || '') + '</td></tr>';
+                });
+                (last.skipped || []).forEach(function (s) {
+                    rows += '<tr><td>' + esc(icLabel(ans, s.key)) + '</td><td>' + icStateHtml('skipped') + '</td>'
+                        + '<td>-</td><td class="hint">' + esc(s.reason || '') + '</td></tr>';
+                });
+                rows += '</tbody></table></div>';
+                b += '<h4 style="margin-top:12px">The last run</h4><div class="mfacts">'
+                    + fact('Finished', esc(last.time || ''))
+                    + fact('Outcome', icStateHtml(last.state))
+                    + fact('Started by', esc(last.actor || last.why || ''))
+                    + fact('Duration', esc(String(Math.round((last.ms || 0) / 1000)) + ' s'))
+                    + fact('Platform', esc(String(last.platform || '')))
+                    + '</div>' + rows
+                    + '<div class="hint" style="margin-top:4px">A run is <b>partial</b> as soon as one collection timed out or was refused - "done" is reserved for a run in which every engine stored a fresh answer. The rows are what that engine stored, so a 0 means the device really has none of them.</div>';
+            }
+
+            b += '<h4 style="margin-top:12px">What one run collects</h4>'
+                + icStateTable(ans, states, true)
+                + '<div class="hint" style="margin-top:4px">This is the server\'s own answer, so it cannot drift from what a run really does. Change the interval and the selection under Settings &gt; General. '
+                + 'Every collection runs at a <b>lowered process priority</b> on the device, one at a time per device, because a collection is background work on somebody else\'s machine.</div>'
+                + '<div class="controls" style="margin-top:8px">'
+                + '<button class="rowbtn act" data-dlact="icrun" data-id="' + id + '" data-help="dl.icrun"' + dlDis() + '>Read everything now</button>'
+                + '<button class="rowbtn" data-dlact="icrefresh" data-id="' + id + '" data-help="dl.icrefresh">Refresh</button>'
+                + '<span class="hint">A full run of eleven collections costs about 30 seconds on this device, measured - the Microsoft license read alone is 18 of them.</span>'
+                + '</div>';
+            return dlCard('Information collection', b);
+        }
+
+        /** @brief The actions of that branch. A collection writes nothing, so no name is typed and nothing is
+         * acknowledged - the same rule the read-only listings of every engine follow. */
+        function icAct(act, id, b) {
+            if (act === 'icrun') {
+                post('ic_run', { nodeId: id }).then(function (d) {
+                    if (d.error) { dlSay(d.error, false); return; }
+                    dlSay('Information collection started on this device: ' + (d.collections || []).join(', ')
+                        + '. One collection at a time, each at a lowered process priority. Nothing is written on the device.', true);
+                    // a full run takes about 30 s measured, so look twice instead of showing a stale answer
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 6000);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 30000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+            if (act === 'icrefresh') { dlLoadDlg(id, true); return; }
+        }
+
+        /** @brief The bulk pane's live part: what one run would collect, straight from the server, plus what is
+         * never automatic and why - the CAVE of the issue, answered where an admin starts a fleet run. */
+        function icFillBulk() {
+            var host = $('bkIcList');
+            var info = $('bkIcState');
+            post('ic_status', {}).then(function (d) {
+                if (!host) { return; }
+                var all = d.collections || [];
+                var inc = all.filter(function (s) { return s.state === 'included'; });
+                if (info) {
+                    info.innerHTML = 'Automatic collection: '
+                        + ((d.intervalHours > 0) ? ('every <b>' + esc(String(d.intervalHours)) + '</b> hour(s)') : '<b style="color:#a57b00">off</b> - this button runs it once, now')
+                        + '. <b>' + inc.length + '</b> of ' + all.length + ' collections would run, one at a time per device, '
+                        + esc(String(d.maxParallel || 2)) + ' devices at a time, each at a lowered process priority.'
+                        + ((d.running || d.queued) ? (' Right now: ' + esc(String(d.running || 0)) + ' running, ' + esc(String(d.queued || 0)) + ' queued.') : '');
+                }
+                host.innerHTML = icStateTable(d, all, true);
+            }).catch(function (e) { if (info) { info.textContent = e.message; } });
+        }
+
+        /**
+         * @brief The include list of Settings > General: one checkbox per collection, each with the state it
+         * effectively has. A collection another schedule already owns stays ticked but says so - unticking it
+         * would not stop that other schedule, and pretending otherwise would be the confusing part.
+         */
+        function icRenderIncludes(ans) {
+            var host = $('icIncludeBox');
+            if (!host) { return; }
+            var h = '';
+            ((ans && ans.collections) || []).forEach(function (s) {
+                h += '<label class="dlselall" data-help="set.icinc"><input type="checkbox" class="ic-inc" value="' + esc(s.key) + '"'
+                    + (s.ticked ? ' checked' : '') + '> ' + esc(s.label)
+                    + ' <span class="hint">' + ((s.win && s.nix) ? '' : ((s.win ? '(Windows only) ' : '(Linux only) ')) + icStateWord(s.state)) + '</span>'
+                    + (s.reason ? '<div class="hint" style="margin:-2px 0 4px 22px">' + esc(s.reason) + '</div>' : '')
+                    + '</label>';
+            });
+            h += '<div class="hint" style="margin-top:6px">Runs that are never part of a collection, each with its reason, are listed under Devices &gt; Bulk operations &gt; Information collection and in the device\'s Manage dialog.</div>';
+            host.innerHTML = h;
+        }
+
+        /**
+         * @brief What the settings save sends for the include list - and, importantly, when it sends NOTHING.
+         * `doSaveSettings` is shared by several panels, and a panel that never filled this list must not wipe it:
+         * an absent field keeps the stored value server-side, an empty one would mean "collect nothing".
+         * @returns {string|null} the csv of ticked keys, or null when the list was never rendered.
+         */
+        function icIncludeField() {
+            var host = $('icIncludeBox');
+            if (!host) { return null; }
+            var boxes = host.querySelectorAll('.ic-inc');
+            if (!boxes.length) { return null; }
+            var out = [];
+            for (var i = 0; i < boxes.length; i++) { if (boxes[i].checked) { out.push(String(boxes[i].value || '')); } }
+            return out.join(',');
+        }

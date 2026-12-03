@@ -34,6 +34,13 @@
                     ]
                 },
                 {
+                    // v6.8.0 (issue #19): the fleet side of the automation, at the same position in the tree
+                    // as the branch of the Manage dialog - one place to look, whichever way an admin came.
+                    key: 'collection', label: 'Information collection', items: [
+                        { key: 'icall', label: 'Read everything now', help: 'bk.icall', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                    ]
+                },
+                {
                     key: 'updates', label: 'Updates & restart', items: [
                         { key: 'appupdates', label: 'Software updates (winget)', help: 'bk.appupdates', fit: win, online: true, why: 'winget is the Windows package manager' },
                         { key: 'osupdate', label: 'OS updates', help: 'bk.osupdate', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
@@ -244,6 +251,10 @@
             } else if (key === 'asset') {
                 extra = '<div class="hint">This is the only action that lets data LEAVE the server, and it works from what is stored - the devices do not have to be online. The target, the credentials and the mapping are configured under Settings &gt; Asset management.</div>';
             }
+            else if (key === 'icall') {
+                extra = '<div id="bkIcState" class="hint"></div>'
+                    + '<div id="bkIcList" style="margin-top:6px"></div>';
+            }
             else if (key === 'dtapply') {
                 extra = '<div class="mbar"><label class="hint">Template</label>'
                     + '<select class="filter-select" id="bkDtTemplate" data-help="bk.dttemplate"><option value="">loading...</option></select></div>'
@@ -267,6 +278,7 @@
             dpBind('bkTargetBody', 'bkSelInfo');
             // the select is filled once the pane exists in the DOM - it lists the stored templates with what
             // each one writes, so an admin can see the difference before running, not after
+            if (key === 'icall') { icFillBulk(); }
             if (key === 'dtapply') { dtFillBulkSelect(); }
             var ref = $('bkOsRef');
             if (ref) {
@@ -279,6 +291,7 @@
         /** @brief One sentence per option: what it does to the selected devices and what it never does. */
         function bkExplain(key) {
             switch (key) {
+                case 'icall': return 'Runs the information collection on every selected online device now, once: ONE run per device that walks the collections selected under Settings &gt; General one at a time, each through the engine that owns it with that engine\'s own script, session, marker and store - so on the wire this is indistinguishable from pressing Read in each of those branches. Every collection runs at a LOWERED PROCESS PRIORITY on the device, two devices are collected at a time, and offline, unsupported and busy devices are reported as skipped with a reason, never queued. The list below is the server\'s own answer, so this pane cannot drift from what a run really does - including the six runs that are deliberately never automatic. Nothing is written on any device, so no name is typed and nothing is acknowledged.';
                 case 'appupdates': return 'Runs the winget update on the selected ONLINE Windows devices: every pending package except the ones on the ignore list. Nothing reboots a device; a pending restart is only reported.';
                 case 'osupdate': return 'Installs the pending operating-system updates. Windows uses the built-in Windows Update agent (feature upgrades excluded), Linux the distribution package manager. Never reboots - a needed restart is reported per device.';
                 case 'osupgrade': return 'Upgrades to the NEXT operating-system release (Windows 10 to the current Windows 11 release, Ubuntu to the next LTS) - only devices that are provably outdated and have an upgrade path. This run does not reboot; the device must be restarted afterwards, so plan a maintenance window.';
@@ -459,6 +472,15 @@
                     if (d.error) { showMsg('bkMsg', d.error, false); return; }
                     var sk = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
                     showMsg('bkMsg', 'Policy write started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                    bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'icall') {
+                post('ic_run', { nodeIds: csv }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var sk3 = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    showMsg('bkMsg', 'Information collection started on ' + d.started + ' device(s): ' + (d.collections || []).join(', ') + '. One collection at a time per device, each at a lowered process priority; ' + (d.running || 0) + ' running, ' + (d.queued || 0) + ' queued.' + (sk3 ? ' Skipped: ' + sk3 : ''), true);
                     bkAfterRun({ started: true }, 0);
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
