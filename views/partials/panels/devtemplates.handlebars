@@ -1,0 +1,47 @@
+        <div class="tab-content" id="tab-templates" data-main="devices" data-sub="templates">
+            <div class="info">
+                A <strong>device template</strong> is a stored definition of what a device should have: packages to
+                install plus configuration in seven areas - startup programs, services, shared folders, network
+                settings, scheduled tasks, group policies and software restrictions. Applying it pushes all of that
+                to the devices you select in one run, which is what a newly installed agent otherwise needs by hand.
+                <br><br>
+                A template is <strong>additive only</strong>: it creates and configures, it never deletes, stops,
+                removes or restarts anything, and it never carries a local account (creating one needs a password,
+                and this plugin never stores a password). A definition outside that vocabulary is refused
+                <strong>with its reason</strong> in the editor, so nothing disappears silently - the list of every
+                refused operation and why is at the bottom of the editor.
+                <br><br>
+                A template <strong>bypasses no guard</strong>. Every section is executed by the engine that owns it,
+                through that engine's own validation, its own device-side refusals and its own script - a template
+                run is indistinguishable on the wire from pressing the same button in that engine's dialog. The
+                sections run <strong>one at a time per device</strong> (an agent runs one command session at a
+                time), the slow policy engines last, and the packages are handed to the deployment engine once
+                every device run has finished. Offline, unsupported and busy devices are reported as skipped with
+                a reason, never queued.
+            </div>
+            <div id="dtMsg"></div>
+            <div class="controls">
+                <button class="green" id="dtNewBtn" data-help="dt.new">New template</button>
+                <button class="small" id="dtReloadBtn" data-help="dt.reload">Reload</button>
+                <button class="small" id="dtLogBtn" data-help="dt.log">Template log</button>
+                <span class="hint" id="dtCount"></span>
+            </div>
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="cursor:default">Template</th>
+                            <th style="cursor:default">Packages</th>
+                            <th style="cursor:default">Configuration</th>
+                            <th style="cursor:default">Changed</th>
+                            <th style="cursor:default;width:260px">Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="dtListBody"><tr><td colspan="5" class="hint">loading...</td></tr></tbody>
+                </table>
+            </div>
+            <div id="dtLogBox" style="display:none"></div>
+            <section class="mpane" id="dtPane">
+                <div class="msec wide"><div class="hint">Choose a template above, or create one.</div></div>
+            </section>
+        </div>

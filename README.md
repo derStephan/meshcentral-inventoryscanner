@@ -70,6 +70,18 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
 
 ---
 
+* **Device templates** - store what a new device should have and push it in one run: packages from the
+installer library plus configuration in seven areas (startup programs, services, shared folders, network
+settings, scheduled tasks, group policies, software restrictions). Under **Devices  Templates**, and as one
+option under **Devices  Bulk operations**. A template is **additive only**: it never deletes, stops,
+restarts or removes anything, and it carries no local account and no password - every operation it does not
+allow is listed in the editor **with the reason**, so nothing disappears silently. It bypasses no guard
+either: each section is run by the engine that owns it, with that engine's own checks on the device, and the
+sections run one at a time per device (an agent runs one command session at a time), the slow policy engines
+last. The packages are handed to the deployment engine once every device run has finished, so an installer
+that restarts the machine cannot lose the configuration. A package that has left the library makes the whole
+apply refuse, naming it - a template never silently installs less than it says.
+
 ## How the panel is organised
 
 Open it with **My Server → Plugins → Inventory & Vulnerability Scanner**, or with the *Vulnerability Assessment*

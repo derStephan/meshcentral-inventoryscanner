@@ -1712,3 +1712,112 @@ v6.5.0 (repo maintenance, NO version bump): the release history moves out of AGE
   test-panel 178 PASS). `tools/check.js` reads no Markdown file, and the three apparent references to AGENTS.md
   in the tools turned out to be case-insensitive matches on the word "history" - nothing in the suite depends
   on this file, which is why the move needed no test change.
+
+v6.6.0 (this release): device templates - one stored definition of packages plus configuration, applied to many devices (issue #22)
+- `lib/devtemplates.js` (new, prefix `dt`) stores a definition of what a device should have - packages from the
+  installer library plus configuration in seven areas: startup programs, services, shared folders, network
+  settings, scheduled tasks, group policies and software restrictions - and applies it to the selected devices in
+  one run. That is the workflow the issue asks for: install the agent on a new machine, then push its programs
+  and its configuration instead of clicking through seven dialogs. State `device-templates.json` (server-wide,
+  one object per template, <= 50) and `device-template-runs.json` (the last run per device), log
+  `device-templates.log`, routes `dt_list`/`dt_get`/`dt_save`/`dt_add_op`/`dt_remove_op`/`dt_delete`/`dt_apply`/
+  `dt_status`, and `get_log type templates` as the eighteenth device log.
+- THE MODULE OWNS NO CHANNEL, and that is the whole safety argument: no session prefix, no marker, no script, no
+  agent command and no `dtPending` of its own (asserted by reading the module source). Every section is executed
+  by the engine that owns it, through that engine's own sanitizer, its own guard members, its own
+  `*BuildApplyScript` and its own `*Dispatch`, so a template run is indistinguishable on the wire from pressing
+  the same button in that engine's Manage branch. A template therefore bypasses no guard: the restriction
+  lock-out check against the agent's own executable, the agent-service taboo, the `\Microsoft\` taboo, the
+  default-route refusal and the administrative-share refusal all run per device, unchanged. The runner calls
+  `svcUnknownTarget`/`svcProtectedTarget`, `staUnknownTarget`, `shUnknownTarget`/`shProtectedTarget` and
+  `tskProtectedTarget` itself, because those guards live in the handlers, not in the dispatches - calling a
+  dispatch directly would have skipped them, which is the one way this feature could have become dangerous.
+- A TEMPLATE IS ADDITIVE ONLY (`DT_ALLOWED`), and every operation outside it is refused WITH A REASON by
+  `dtRefusal` instead of being dropped: no delete, remove, revoke, stop, restart, run, block or unblock, no
+  `net setip` (a static address belongs to one machine and can drop it off the network) and no localusers at all.
+  The reason is stated where the admin reads it - the editor lists all 19 refused operations with their reason -
+  because a definition that vanished silently would make a template look complete. Local accounts are out because
+  a template is a STORED file and this plugin has never stored a password (v5.7.0); an account without one is
+  useless. For the same reason `net addwifi` is accepted only with auth `open`: a secured profile's passphrase
+  would end up in the state file. A test pins that the whole vocabulary of all seven engines is partitioned into
+  allowed and refused-with-reason, with no overlap and no silent drop.
+- The sections run SERIALLY per device (`dtRunSection` + one `dtPump` timer per run), because an agent runs one
+  runcommands session at a time. The runner holds nothing itself: `dtHeldBy` checks all SIXTEEN `*Pending` maps
+  of the plugin, and as soon as no engine holds the device, `dtClassify` reads the OWNING engine's stored record
+  to tell "answered" from "timeout" (every engine writes `error:'timeout'` when its watchdog fires) and from
+  "never answered" (no record, or one older than the dispatch). A template run must never report ok for a section
+  whose engine never answered, so a section the device partly rejected makes the whole run `partial`, not `done`.
+  The order is fast engines first and the two Windows-only policy engines last (`DT_SECTIONS`), because the first
+  `Test-AppLockerPolicy` of a session costs ~43 s and would otherwise hold every later section behind it. A run
+  has a hard deadline (`DT_RUN_MAX_MS`, 30 min) so a device that stays busy with an unrelated task cannot keep
+  its batch open forever - the batch is what deploys the packages.
+- CONFIGURATION FIRST, PACKAGES LAST, and the packages are ONE deploy task per package for the whole batch
+  (`dtDeployBatch`, created when every device run has finished) rather than one task per device: `SW_MAX_TASKS`
+  is 100, so a 50-device run with three packages would have overflowed the task store. The deploy engine is
+  reused verbatim (`swCreateTask` + `swSaveTasks` + `swEnqueueDevices`) - its own queue, staging, per-dispatch
+  download cookie, SHA-256 verification, two-hour watchdog and reconnect handling - so a template invents no
+  delivery path. An installer that restarts the machine therefore cannot lose configuration already written.
+- A stale package reference refuses the WHOLE apply, naming the package ("nothing was sent to any device"), and
+  the editor marks it as broken. Saving it is allowed on purpose: refusing the save would delete the rest of a
+  template the admin cannot repair, and the honest place to refuse is the apply. A reference is resolved against
+  `swFiles` both when the editor opens and when the run starts, so a package deleted DURING a run is reported too.
+- Applying needs one explicit `riskAck` for the run instead of a typed device name per device - exactly the
+  substitution `gp_bulk_apply` and `sr_bulk_apply` already make, and the only workable one for 50 devices
+  (typing 50 names is friction, not a safeguard). Offline, unsupported-platform and busy devices are reported as
+  skipped WITH a reason and never queued; a device is checked for an agent connection before its run starts, so
+  an offline machine is reported as skipped rather than started into a run whose every section then fails.
+- UI: a new sub-tab **Devices > Templates** (`panels/devtemplates.handlebars` + `js/devtemplates.handlebars`,
+  `loadTemplatesSection`) with the list, the editor and the apply sheet, plus ONE option in the Bulk tree
+  ("Apply a device template", the twelfth group). Both apply surfaces call ONE function (`dtRunWith`) and use the
+  shared picker with `omit: true`, so there is still exactly one device selection in this plugin and the
+  Templates pane contains no device `select` at all (asserted). The editor offers, per section, a select of the
+  operations that section may carry and a JSON field prefilled by a field skeleton (`DT_SKELETONS`, 28 of them,
+  one per allowed operation, each asserted to parse and to name its own operation). Duplicating the seven
+  engines' dialog forms was rejected: it would have created a second definition of every operation shape, while
+  the server validates a definition with the owning engine's sanitizer anyway - and a JSON field is an
+  established surface here (Settings > Asset management has had one since v5.0.0).
+- `dt_get` returns each definition TWICE: `target`, the short label a list row and a log line may show (a
+  restriction rule as its level, a policy value as its name - never a path, a pattern, a value or a SID), and
+  `full`, the stored definition itself. The second one is not a leak but a necessity: an editor that re-saved
+  from its own labels would have dropped every field of every definition. Privacy belongs to the log and the
+  label, not to the admin's own editor - and the log is asserted to carry neither a path, a pattern, a policy
+  value, a SID nor a package argument.
+- `DT_CAVEATS` states in the panel what a template stores that a single-device run does not, instead of leaving
+  it in a comment: a share permission travels as a SID, and a LOCAL account's SID means nothing on another
+  machine (a well-known or domain SID does); a scheduled-task definition carries its command text into the state
+  file (never into the log); a STALE listing is what blocks a definition that names an existing entry, while a
+  device that was never read is the easy case; and the packages become one deploy task per package after the
+  configuration runs.
+- Measured before writing a line, because four design decisions depended on it: (1) every one of the seven
+  sanitizers is IDEMPOTENT on its own output, which is what makes storing the sanitized form safe and the
+  per-device re-validation a check rather than a transformation; (2) their platform argument only GATES, it never
+  RESHAPES - `tsk` and `net` produce byte-identical output for Windows and Linux, while `svc create` is simply
+  refused on Linux; (3) `svcUnknownTarget`/`svcProtectedTarget` return '' when the device was NEVER listed ("the
+  device answers instead"), so a brand-new device is the easy case and only a stale listing blocks a run - the
+  first draft of the caveat text said the opposite and was corrected; (4) `addwifi` needs name, ssid, auth,
+  cipher and autoConnect (an ssid alone is refused) and `sh create` needs at least one permission entry on
+  Windows and a `client` on Linux, so a template must not store a half definition.
+- Two defects found by writing the tests, both fixed before the release: a batch whose device runs all finished
+  synchronously (every section refused) deployed its packages with an EMPTY device list, because the batch was
+  sealed after the walk instead of counting open runs before each start - there is now one counter, incremented
+  before `dtStartRun` and decremented again when the device did not start; and an excluded section answered
+  "unknown section" instead of its own reason, because the section lookup ran before the exclusion list.
+- Tests: 50 new assertions - 34 in `tools/test-plugin.js` (now 1300 PASS + 10 SKIP, 116 steps) covering the
+  vocabulary partition, the refusal reasons, the open-WLAN rule, the store and its file round-trip through a
+  second instance, the eight routes and their gates (401/403, riskAck, the 200-device cap, the broken package),
+  the serial runner end to end (one command in flight at a time, the correct engine session per section, the
+  startup -> grouppolicy -> restrictions order, the three classifications answered/timeout/no-answer, a stale
+  record recognised as stale, the two engine guards called, a busy device refused, a Linux device running the
+  cross-platform sections on type 3 while the Windows-only ones are refused with their reason), the deploy batch
+  (one task per package, created only after the runs finished) and the log content; 6 in `tools/test-views.js`
+  (now 195) for the sub-tab, the eight routes, the shared picker and the one shared apply function; 10 in
+  `tools/test-panel.js` (now 188) which EXECUTES the new renderers - all 28 skeletons, the editor with its seven
+  sections and no refused operation selectable anywhere, the broken-reference notice, and an apply sheet with no
+  device select. `tools/check.js` now 337 PASS (304 help keys, 21 of them new). The frozen panel inventory was
+  regenerated in the same commit: 271 ids, 192 help texts, 13 panels.
+- Docs: README (the feature and its two rules), SECURITY.md (a template adds no validator of its own and stores
+  no secret - with the measurements behind it), AGENTS.md (module row, the eight route contracts, the three state
+  files, feature 21, the nav list, the panel-structure and testing counts, and a device-selection paragraph that
+  records why the editor is a JSON field). The panel inventory fixture and this history entry are part of the
+  same commit.
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.5.0 -> 6.6.0).

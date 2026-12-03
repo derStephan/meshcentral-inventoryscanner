@@ -44,6 +44,9 @@
   "asTokenHint",
   "asUsername",
   "bkDry",
+  "bkDtState",
+  "bkDtSummary",
+  "bkDtTemplate",
   "bkGpHive",
   "bkGpName",
   "bkGpPath",
@@ -96,6 +99,22 @@
   "dlTree",
   "dlTskTotal",
   "dlUsersTotal",
+  "dtCount",
+  "dtListBody",
+  "dtLogBox",
+  "dtLogBtn",
+  "dtMsg",
+  "dtName",
+  "dtNewBtn",
+  "dtNote",
+  "dtPane",
+  "dtPkgArgs",
+  "dtPkgFile",
+  "dtReloadBtn",
+  "dtRunInfo",
+  "dtRunState",
+  "dtSelInfo",
+  "dtTargetBody",
   "filterSeverity",
   "filterStatus",
   "filterText",
@@ -235,6 +254,7 @@
   "tab-settings",
   "tab-swlist",
   "tab-syslog",
+  "tab-templates",
   "tab-updates",
   "updateNvdInfo",
   "updateNvdNowBtn",
@@ -382,6 +402,14 @@
   {
    "head": "Choose an option on the left.",
    "len": 29
+  },
+  {
+   "head": "A device template is a stored definition of what a device should have: packages ",
+   "len": 1365
+  },
+  {
+   "head": "Choose a template above, or create one.",
+   "len": 39
   },
   {
    "head": "This page is the FLEET part: a search over the error/warning events this server ",
@@ -964,6 +992,34 @@
    "len": 140
   },
   {
+   "head": "A template is validated with the sanitizers of the engines that own its sections",
+   "len": 164
+  },
+  {
+   "head": "Packages are installed by the deployment engine - SHA-256 verified on the device",
+   "len": 253
+  },
+  {
+   "head": "No definition in this section.",
+   "len": 30
+  },
+  {
+   "head": "One run per device. The sections are executed one at a time - an agent runs one ",
+   "len": 725
+  },
+  {
+   "head": "This template cannot be applied: ' + miss.map(function (m) { return esc(m.name) ",
+   "len": 221
+  },
+  {
+   "head": "What it writes: ' + secs.map(function (s) { return esc(s.label) + ' (' + s.ops.l",
+   "len": 320
+  },
+  {
+   "head": "The log names the template, the sections, the operation names, the device count ",
+   "len": 179
+  },
+  {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",
    "len": 101
   },
@@ -999,6 +1055,7 @@
   "devices/bulk",
   "devices/devicelist",
   "devices/syslog",
+  "devices/templates",
   "settings/asset",
   "settings/general",
   "software/deploy",

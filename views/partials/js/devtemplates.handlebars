@@ -1,0 +1,588 @@
+        // ---------- device templates (v6.6.0, issue #22) ----------
+
+        /**
+         * The state of the Templates sub-tab. `list` is the dt_list answer (sections, vocabulary, caveats,
+         * limits), `current` the dt_get answer of the open template, `mode` either 'edit' or 'apply' - ONE of the
+         * two is in the pane at a time, the same rule the Manage dialog and the bulk tree follow.
+         */
+        var dtApp = { list: null, current: null, mode: '', files: [], run: null, poll: null };
+
+        /** A template runs on Windows and Linux devices; which sections apply is decided per device, per section. */
+        var dtFitWl = function (d) { return d.platform === 'windows' || d.platform === 'linux'; };
+
+        /**
+         * The field skeleton of every operation a template may carry, per section. It is a HINT for the editor,
+         * never a validator: the server validates a definition with the OWNING engine's sanitizer (dt_add_op) and
+         * refuses an unusable one with that engine's reason. Each skeleton below is a shape that sanitizer was
+         * measured to accept, so filling in the values is enough - and when an engine's vocabulary changes, the
+         * refusal names it instead of a stale skeleton silently producing a broken definition.
+         */
+        var DT_SKELETONS = {
+            startup: {
+                enable: { op: 'enable', kind: 'run', name: 'OneDrive', appr: 'Run' },
+                disable: { op: 'disable', kind: 'run', name: 'OneDrive', appr: 'Run' }
+            },
+            services: {
+                start: { op: 'start', name: 'Spooler' },
+                enable: { op: 'enable', name: 'Spooler' },
+                disable: { op: 'disable', name: 'Spooler' },
+                change: { op: 'change', name: 'Spooler', start: 'automatic' },
+                create: { op: 'create', name: 'InvProbeSvc', path: 'C:\\Tools\\probe.exe', start: 'automatic', display: 'Inventory probe' }
+            },
+            shares: {
+                create: { op: 'create', name: 'InvData', path: 'C:\\Tools', description: 'shared by a template', perms: [{ who: 'Everyone', sid: 'S-1-1-0', right: 'read' }] },
+                change: { op: 'change', name: 'InvData', description: 'changed by a template' },
+                grant: { op: 'grant', name: 'InvData', sid: 'S-1-5-32-545', right: 'change' }
+            },
+            network: {
+                setdns: { op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.1', '10.0.0.2'] },
+                setdhcp: { op: 'setdhcp', iface: 'Ethernet' },
+                addroute: { op: 'addroute', dest: '10.9.0.0', prefixLen: 16, nextHop: '10.0.0.1' },
+                addwifi: { op: 'addwifi', name: 'InvOpen', ssid: 'InvOpen', auth: 'open', cipher: 'none', autoConnect: true },
+                connectwifi: { op: 'connectwifi', name: 'InvOpen' }
+            },
+            tasks: {
+                enable: { op: 'enable', name: 'InvProbeTask' },
+                disable: { op: 'disable', name: 'InvProbeTask' },
+                create: { op: 'create', name: 'InvProbeTask', command: 'C:\\Tools\\probe.exe' },
+                change: { op: 'change', name: 'InvProbeTask', command: 'C:\\Tools\\probe.exe' }
+            },
+            grouppolicy: {
+                set: { op: 'set', hive: 'HKLM', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate', name: 'TargetReleaseVersion', type: 'dword', value: '1' }
+            },
+            restrictions: {
+                srp_default: { op: 'srp_default', level: '262144' },
+                srp_add_path: { op: 'srp_add_path', level: '0', path: 'C:\\Tools\\*', description: 'allowed by a template' },
+                srp_add_hash: { op: 'srp_add_hash', level: '0', file: 'C:\\Tools\\probe.exe', description: 'allowed by a template' },
+                srp_flag: { op: 'srp_flag', name: 'authenticodeenabled', value: 1 },
+                al_add_path: { op: 'al_add_path', collection: 'exe', action: 'allow', name: 'InvProbe path', path: 'C:\\Tools\\probe.exe', sid: 'S-1-1-0' },
+                al_add_publisher: { op: 'al_add_publisher', collection: 'exe', action: 'allow', name: 'InvProbe publisher', file: 'C:\\Tools\\probe.exe', sid: 'S-1-1-0' },
+                al_add_hash: { op: 'al_add_hash', collection: 'exe', action: 'allow', name: 'InvProbe hash', file: 'C:\\Tools\\probe.exe', sid: 'S-1-1-0' },
+                al_mode: { op: 'al_mode', collection: 'exe', mode: 'auditonly' }
+            }
+        };
+
+        /** @brief The skeleton of one operation as indented JSON, so the admin edits values instead of writing JSON. */
+        function dtSkeleton(sec, op) {
+            var s = (DT_SKELETONS[sec] || {})[op];
+            if (s == null) { return '{' + String.fromCharCode(10) + '  "op": "' + esc(op) + '"' + String.fromCharCode(10) + '}'; }
+            return JSON.stringify(s, null, 2);
+        }
+
+        /** @brief The nav loader of this sub-tab: read the store, then the installer library the packages come from. */
+        function loadTemplatesSection() {
+            dtLoad();
+        }
+
+        function dtLoad() {
+            post('dt_list', {}).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                dtApp.list = d;
+                dtRenderList();
+                return post('sw_files', {});
+            }).then(function (f) {
+                if (f && !f.error) { dtApp.files = f.files || []; }
+                if (dtApp.mode === 'edit') { dtRenderPane(); }
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtSectionOf(key) {
+            var secs = (dtApp.list && dtApp.list.sections) || [];
+            for (var i = 0; i < secs.length; i++) { if (secs[i].key === key) { return secs[i]; } }
+            return null;
+        }
+
+        function dtRenderList() {
+            var body = $('dtListBody');
+            if (!body) { return; }
+            var l = dtApp.list || {};
+            var ts = l.templates || [];
+            var cnt = $('dtCount');
+            if (cnt) {
+                cnt.textContent = ts.length + ' template(s) of at most ' + ((l.limits || {}).templates || 50) +
+                    ' · ' + ((l.running || 0) > 0 ? (l.running + ' run(s) in flight') : 'no run in flight');
+            }
+            if (ts.length === 0) {
+                body.innerHTML = '<tr><td colspan="5" class="hint">No template yet. Create one - a template is a stored definition, so nothing runs until you apply it to devices.</td></tr>';
+                return;
+            }
+            body.innerHTML = ts.map(function (t) {
+                var c = t.counts || {};
+                var secs = ((dtApp.list || {}).sections || []).filter(function (s) { return (c[s.key] || 0) > 0; })
+                    .map(function (s) { return esc(s.label) + ' ' + c[s.key]; }).join(', ');
+                var miss = (t.missing || 0) > 0
+                    ? ' <span class="bad" title="a package this template names is no longer in the installer library">' + t.missing + ' package reference(s) broken</span>' : '';
+                return '<tr data-id="' + esc(t.id) + '">'
+                    + '<td><strong>' + esc(t.name) + '</strong>' + (t.note ? '<div class="hint">' + esc(t.note) + '</div>' : '') + miss + '</td>'
+                    + '<td>' + (c.packages || 0) + '</td>'
+                    + '<td>' + (secs === '' ? '<span class="hint">none</span>' : secs) + '</td>'
+                    + '<td class="hint">' + esc(String(t.modified || '').substring(0, 16).replace('T', ' ')) + '<br>' + esc(t.modifiedBy || '') + '</td>'
+                    + '<td><div class="cellacts">'
+                    + '<button class="rowbtn" data-dtact="edit" data-id="' + esc(t.id) + '" data-help="dt.edit">Edit</button>'
+                    + '<button class="rowbtn act" data-dtact="apply" data-id="' + esc(t.id) + '" data-help="dt.apply">Apply...</button>'
+                    + '<button class="rowbtn warn" data-dtact="delete" data-id="' + esc(t.id) + '" data-help="dt.delete">Delete</button>'
+                    + '</div></td></tr>';
+            }).join('');
+        }
+
+        function dtOpen(id, mode) {
+            post('dt_get', { templateId: id }).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                dtApp.current = d;
+                dtApp.mode = mode;
+                dtRenderPane();
+                if (mode === 'apply') { dtPollIfBusy(); }
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtNew() {
+            dtApp.current = {
+                template: {
+                    id: '', name: '', note: '', packages: [], counts: { total: 0, packages: 0 },
+                    sections: ((dtApp.list || {}).sections || []).map(function (s) { return { key: s.key, label: s.label, platforms: s.platforms, ops: [] }; })
+                },
+                missing: [], caveats: (dtApp.list || {}).caveats || [], refusals: []
+            };
+            dtApp.mode = 'edit';
+            dtRenderPane();
+        }
+
+        /** @brief Render the ONE pane that is open: either the editor or the apply sheet. */
+        function dtRenderPane() {
+            var pane = $('dtPane');
+            if (!pane) { return; }
+            pane.innerHTML = (dtApp.mode === 'apply') ? dtApplyHtml() : dtEditorHtml();
+            if (dtApp.mode === 'apply') {
+                // the picker exists once (js/devpicker) - a template never gets a device selection of its own, and
+                // a device it cannot use is OMITTED, exactly as in Bulk operations
+                dpRender('dtTargetBody', {
+                    applicable: dtFitWl, omit: true,
+                    why: 'a template runs on Windows and Linux devices only', infoId: 'dtSelInfo'
+                });
+                dpBind('dtTargetBody', 'dtSelInfo');
+            }
+        }
+
+        function dtEditorHtml() {
+            var d = dtApp.current || {};
+            var t = d.template || {};
+            var isNew = !t.id;
+            var h = '<div class="msec wide"><h4>' + (isNew ? 'New template' : 'Edit "' + esc(t.name) + '"') + '</h4>'
+                + '<div class="mbar"><label class="hint">Name</label>'
+                + '<input type="text" class="filter-input" id="dtName" style="min-width:260px" maxlength="60" value="' + esc(t.name || '') + '">'
+                + '<label class="hint">Note</label>'
+                + '<input type="text" class="filter-input" id="dtNote" style="min-width:320px" maxlength="300" value="' + esc(t.note || '') + '">'
+                + '<button class="green" data-dtact="save" data-help="dt.save">' + (isNew ? 'Create this template' : 'Save') + '</button>'
+                + (isNew ? '' : '<button class="red" data-dtact="delete" data-id="' + esc(t.id) + '" data-help="dt.delete">Delete this template</button>')
+                + '</div>'
+                + '<div class="hint">A template is validated with the sanitizers of the engines that own its sections - one unusable definition refuses the whole save, and the refusal names the reason.</div>'
+                + '</div>';
+
+            // ---- packages: chosen from the installer library, which is server-wide ----
+            var pk = t.packages || [];
+            var opts = (dtApp.files || []).map(function (f) {
+                return '<option value="' + esc(f.id) + '">' + esc(f.name) + ' (' + esc(f.ext) + ', ' + esc(String(f.size || 0)) + ' bytes)</option>';
+            }).join('');
+            h += '<div class="msec wide"><h4>Packages <span class="hint">' + pk.length + ' of at most ' + (((dtApp.list || {}).limits || {}).packages || 20) + '</span></h4>'
+                + '<table><thead><tr><th style="cursor:default">Package</th><th style="cursor:default">Source</th><th style="cursor:default">Arguments</th><th style="cursor:default;width:90px"></th></tr></thead><tbody>';
+            if (pk.length === 0) {
+                h += '<tr><td colspan="4" class="hint">No package. A template without packages only configures.</td></tr>';
+            } else {
+                h += pk.map(function (p, ix) {
+                    var st = (p.exists === false)
+                        ? ' <span class="bad">' + esc(p.missing || 'no longer in the library') + '</span>'
+                        : (p.exists === true ? ' <span class="hint">in the library</span>' : ' <span class="hint">Server files</span>');
+                    return '<tr><td>' + esc(p.name || p.fileName || p.fileId || '') + st + '</td>'
+                        + '<td class="hint">' + (p.source === 'library' ? 'installer library' : 'Server files of a group') + '</td>'
+                        + '<td class="hint">' + (p.args ? esc(p.args) : '<span class="hint">none</span>') + '</td>'
+                        + '<td><button class="rowbtn warn" data-dtact="rmpkg" data-index="' + ix + '" data-help="dt.rmpkg">Remove</button></td></tr>';
+                }).join('');
+            }
+            h += '</tbody></table>'
+                + '<div class="mbar"><select class="filter-select" id="dtPkgFile" data-help="dt.pkgfile">'
+                + '<option value="">choose a package from the installer library...</option>' + opts + '</select>'
+                + '<label class="hint">Arguments</label><input type="text" class="filter-input" id="dtPkgArgs" style="min-width:200px" maxlength="500" placeholder="/qn">'
+                + '<button class="small" data-dtact="addpkg" data-help="dt.addpkg">Add this package</button></div>'
+                + '<div class="hint">Packages are installed by the deployment engine - SHA-256 verified on the device before anything runs, and an offline device installs as soon as it reconnects. A package reference that no longer resolves makes the whole apply refuse, naming the package.</div>'
+                + '</div>';
+
+            // ---- the seven configuration sections ----
+            (t.sections || []).forEach(function (s) {
+                var sec = dtSectionOf(s.key) || { allowed: [] };
+                var n = (t.counts || {})[s.key] || (s.ops || []).length;
+                h += '<div class="msec wide"><h4>' + esc(s.label) + ' <span class="hint">' + esc(s.platforms || '') + ' · ' + n + ' definition(s)</span></h4>';
+                if ((s.ops || []).length === 0) {
+                    h += '<div class="hint">No definition in this section.</div>';
+                } else {
+                    h += '<table><thead><tr><th style="cursor:default">Operation</th><th style="cursor:default">Target</th><th style="cursor:default;width:90px"></th></tr></thead><tbody>'
+                        + s.ops.map(function (o, ix) {
+                            return '<tr><td><code>' + esc(o.op) + '</code></td>'
+                                + '<td>' + (o.target ? esc(o.target) : '<span class="hint">see the definition</span>') + '</td>'
+                                + '<td><button class="rowbtn warn" data-dtact="rmdef" data-sec="' + esc(s.key) + '" data-index="' + ix + '" data-help="dt.rmdef">Remove</button></td></tr>';
+                        }).join('') + '</tbody></table>';
+                }
+                h += '<div class="mbar"><select class="filter-select dt-op" data-sec="' + esc(s.key) + '" data-help="dt.op">'
+                    + '<option value="">choose an operation...</option>'
+                    + (sec.allowed || []).map(function (a) { return '<option value="' + esc(a) + '">' + esc(a) + '</option>'; }).join('')
+                    + '</select>'
+                    + '<button class="small" data-dtact="fill" data-sec="' + esc(s.key) + '" data-help="dt.fill">Fill in the fields</button></div>'
+                    + '<textarea class="filter-input dt-json" data-sec="' + esc(s.key) + '" rows="4" style="width:100%;font-family:monospace" data-help="dt.json" placeholder="one definition as JSON - the fields this operation needs"></textarea>'
+                    + '<div class="controls"><button class="small" data-dtact="adddef" data-sec="' + esc(s.key) + '" data-help="dt.adddef">Add this definition</button>'
+                    + '<span class="hint">Allowed here: ' + (sec.allowed || []).map(function (a) { return '<code>' + esc(a) + '</code>'; }).join(', ') + '.</span></div>'
+                    + '</div>';
+            });
+
+            // ---- what a template stores that a per-device run does not ----
+            var cav = d.caveats || [];
+            if (cav.length) {
+                h += '<div class="msec wide"><h4>What a template stores that a single-device run does not</h4><ul class="hint">';
+                cav.forEach(function (c) { h += '<li style="margin-bottom:6px">' + esc(c.text) + '</li>'; });
+                h += '</ul></div>';
+            }
+
+            // ---- every refused operation, with its reason: nothing disappears silently ----
+            var ref = d.refusals || [];
+            if (ref.length) {
+                h += '<div class="msec wide"><h4>What a template never carries <span class="hint">' + ref.length + ' operations, each with its reason</span></h4>'
+                    + '<div class="table-container" style="max-height:280px;overflow:auto"><table>'
+                    + '<thead><tr><th style="cursor:default">Section</th><th style="cursor:default">Operation</th><th style="cursor:default">Why it is refused</th></tr></thead><tbody>'
+                    + ref.map(function (r) {
+                        return '<tr><td>' + esc(r.label) + '</td><td><code>' + esc(r.op) + '</code></td><td class="hint">' + esc(r.reason) + '</td></tr>';
+                    }).join('') + '</tbody></table></div></div>';
+            }
+            return h;
+        }
+
+        function dtApplyHtml() {
+            var d = dtApp.current || {};
+            var t = d.template || {};
+            var secs = (t.sections || []).filter(function (s) { return (s.ops || []).length > 0; });
+            var miss = d.missing || [];
+            var h = '<div class="msec wide"><h4>Apply "' + esc(t.name) + '"</h4>'
+                + '<div class="hint" style="margin-bottom:6px">One run per device. The sections are executed <strong>one at a time</strong> - an agent runs one command session at a time - in this order: '
+                + (secs.length ? secs.map(function (s) { return esc(s.label); }).join(' → ') : 'none') + '. '
+                + 'Each section is the owning engine\'s own run with its own validation and its own device-side refusals; a device that is offline, of an unsupported platform or busy with another task is reported as skipped with a reason, never queued.'
+                + ((t.packages || []).length ? ' The ' + (t.packages || []).length + ' package(s) are handed to the deployment engine as one task per package when every device run has finished - configuration first, so an installer that restarts the machine cannot lose it.' : '')
+                + '</div>';
+            if (miss.length) {
+                h += '<div class="info" style="margin-bottom:8px"><strong>This template cannot be applied:</strong> '
+                    + miss.map(function (m) { return esc(m.name) + ' (' + esc(m.reason) + ')'; }).join(', ')
+                    + '. Repair it in the editor first - the run is refused for every device, not silently shortened.</div>';
+            }
+            h += '<div class="hint">What it writes: '
+                + secs.map(function (s) { return esc(s.label) + ' (' + s.ops.length + ')'; }).join(', ')
+                + ((t.packages || []).length ? (secs.length ? ', ' : '') + 'packages (' + (t.packages || []).length + ')' : '')
+                + '. A template never deletes, stops or restarts anything, and it carries no account and no password.</div>'
+                + '<h4 style="margin-top:12px">Devices</h4>'
+                + '<div class="mbar"><span class="hint">Tick whole locations and/or single devices - devices a template cannot use are not listed.</span>'
+                + '<button class="small" data-dtact="refresh" data-help="dt.refresh">Refresh the device list</button></div>'
+                + '<div class="table-container" style="max-height:340px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default;width:320px">Location</th><th style="cursor:default">Devices</th></tr></thead>'
+                + '<tbody id="dtTargetBody"><tr><td colspan="2" style="color:#888">Loading...</td></tr></tbody></table></div>'
+                + '<div class="controls" style="margin-top:8px"><span id="dtSelInfo" class="hint"></span></div>'
+                + '<div class="controls"><button class="green" data-dtact="run" data-help="dt.run">Apply to the selected devices</button>'
+                + '<span id="dtRunInfo" class="hint"></span></div>'
+                + '<div id="dtRunState"></div>'
+                + '</div>';
+            return h;
+        }
+
+        /** @brief The editor's Save: one POST for the whole template, so a half-saved template cannot exist. The
+         *  definitions are re-sent exactly as they were stored (`full`), never reconstructed from what the pane
+         *  shows - the pane shows a short label, and saving from a label would drop every field of a definition. */
+        function dtSave() {
+            var t = ((dtApp.current || {}).template) || {};
+            var name = (($('dtName') || {}).value || '').trim();
+            var note = (($('dtNote') || {}).value || '').trim();
+            if (!name) { showMsg('dtMsg', 'A template needs a name.', false); return; }
+            var full = {};
+            (t.sections || []).forEach(function (s) {
+                full[s.key] = (s.ops || []).map(function (o) { return o.full || { op: o.op }; });
+            });
+            var body = { action: 'dt_save', name: name, note: note, packages: JSON.stringify(t.packages || []), sections: JSON.stringify(full) };
+            if (t.id) { body.templateId = t.id; }
+            post('dt_save', body).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                showMsg('dtMsg', 'Template "' + esc((d.template || {}).name || name) + '" saved.', true);
+                dtApp.mode = '';
+                dtLoad();
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtAddDef(sec) {
+            var t = ((dtApp.current || {}).template) || {};
+            if (!t.id) { showMsg('dtMsg', 'Create the template first (Save), then add definitions to it.', false); return; }
+            var ta = document.querySelector('.dt-json[data-sec="' + sec + '"]');
+            var txt = ta ? ta.value.trim() : '';
+            if (!txt) { showMsg('dtMsg', 'Fill in the definition first - "Fill in the fields" starts from the shape this operation needs.', false); return; }
+            post('dt_add_op', { templateId: t.id, section: sec, op: txt }).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                showMsg('dtMsg', 'Definition added to ' + esc(d.section) + ' - ' + d.count + ' in that section.', true);
+                dtOpen(t.id, 'edit');
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtRemoveDef(sec, ix) {
+            var t = ((dtApp.current || {}).template) || {};
+            post('dt_remove_op', { templateId: t.id, section: sec, index: ix }).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                showMsg('dtMsg', 'Definition removed - ' + d.count + ' left in ' + esc(d.section) + '.', true);
+                dtOpen(t.id, 'edit');
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtAddPkg() {
+            var t = ((dtApp.current || {}).template) || {};
+            var id = (($('dtPkgFile') || {}).value || '');
+            var args = (($('dtPkgArgs') || {}).value || '').trim();
+            if (!id) { showMsg('dtMsg', 'Choose a package from the installer library. Uploading one is under Software &gt; Deployment.', false); return; }
+            var f = null;
+            (dtApp.files || []).forEach(function (x) { if (x.id === id) { f = x; } });
+            var list = (t.packages || []).slice();
+            list.push({ source: 'library', fileId: id, name: f ? f.name : '', args: args });
+            t.packages = list;
+            // an existing template is saved through the same route, so the store never holds two truths
+            if (t.id) { dtSaveWith(list); } else { dtRenderPane(); }
+        }
+
+        function dtRemovePkg(ix) {
+            var t = ((dtApp.current || {}).template) || {};
+            var list = (t.packages || []).slice();
+            list.splice(ix, 1);
+            t.packages = list;
+            if (t.id) { dtSaveWith(list); } else { dtRenderPane(); }
+        }
+
+        /** @brief Persist a template whose only change is its package list (the editor's package buttons). */
+        function dtSaveWith(list) {
+            var t = ((dtApp.current || {}).template) || {};
+            var full = {};
+            (t.sections || []).forEach(function (s) {
+                full[s.key] = (s.ops || []).map(function (o) { return o.full || { op: o.op }; });
+            });
+            var body = {
+                action: 'dt_save', templateId: t.id, name: (($('dtName') || {}).value || t.name || '').trim(),
+                note: (($('dtNote') || {}).value || t.note || '').trim(),
+                packages: JSON.stringify(list), sections: JSON.stringify(full)
+            };
+            post('dt_save', body).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                showMsg('dtMsg', 'Packages saved.', true);
+                dtOpen(t.id, 'edit');
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        function dtDelete(id, name) {
+            if (!window.confirm('Delete the template "' + (name || '') + '"?' + String.fromCharCode(10) + String.fromCharCode(10)
+                + 'Nothing is changed on any device by deleting it - a template is only a stored definition. A run that is already in flight finishes normally.')) { return; }
+            post('dt_delete', { templateId: id }).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                showMsg('dtMsg', 'Template "' + esc(d.name || '') + '" deleted.', true);
+                dtApp.mode = '';
+                dtApp.current = null;
+                dtRenderPane();
+                dtLoad();
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        /** @brief The apply itself: the shared picker's selection, one confirmation that names the device count and
+         *  what will be written, one POST. The acknowledgement is the confirmation - the same shape every other
+         *  fleet mutation of this panel uses (gp_bulk_apply, sr_bulk_apply, lu_setpw), so there is one language for
+         *  "this writes on many devices" instead of two. */
+        function dtRun() {
+            var t = ((dtApp.current || {}).template) || {};
+            var secs = (t.sections || []).filter(function (s) { return (s.ops || []).length > 0; })
+                .map(function (s) { return s.label + ' (' + s.ops.length + ')'; });
+            dtRunWith('dtTargetBody', t.id, t.name, secs.join(', ') || 'none', (t.packages || []).length, 'dtRunInfo', 'dtRunState');
+        }
+
+        /**
+         * The ONE definition of "apply a template to the devices this picker holds" - used by the Templates sub-tab
+         * AND by the Bulk operations tree, so the two cannot drift apart in what they ask or what they send.
+         * @param {string} bodyId - The picker's tbody id.
+         * @param {string} id - The template id.
+         * @param {string} name - Its name, for the confirmation text.
+         * @param {string} describe - What it writes, as human text.
+         * @param {number} pkgCount - How many packages it carries.
+         * @param {string} infoId - Where the short outcome goes.
+         * @param {string|null} stateId - Where the run/batch tables go (null in the bulk pane, which has its own).
+         */
+        function dtRunWith(bodyId, id, name, describe, pkgCount, infoId, stateId) {
+            if (!id) { showMsg('dtMsg', 'Choose a template first.', false); return; }
+            var sel = dpSelection(bodyId);
+            if (!sel || sel.nodeIds.length === 0) { showMsg(infoId === 'bkRunInfo' ? 'bkMsg' : 'dtMsg', 'Select devices or whole locations first.', false); return; }
+            var ids = sel.onlineIds || [];
+            var skipped = sel.nodeIds.length - ids.length;
+            var msgHost = (infoId === 'bkRunInfo') ? 'bkMsg' : 'dtMsg';
+            if (ids.length === 0) { showMsg(msgHost, 'None of the selected devices is online - a template needs the device to answer.', false); return; }
+            var cap = (((dtApp.list || {}).limits || {}).devices) || 200;
+            if (ids.length > cap) { showMsg(msgHost, 'At most ' + cap + ' devices per template run.', false); return; }
+            if (!window.confirm('Apply the template "' + (name || '') + '" to ' + ids.length + ' online device(s)?'
+                + String.fromCharCode(10) + String.fromCharCode(10)
+                + 'It writes: ' + describe + '. Packages: ' + pkgCount + (pkgCount ? ' (deployed after the configuration runs).' : '.')
+                + String.fromCharCode(10) + String.fromCharCode(10)
+                + 'The sections run ONE AT A TIME per device, each through the engine that owns it, with that engine\'s own guards - a definition a device refuses is reported per device, and a template never deletes, stops or restarts anything.'
+                + (skipped ? (String.fromCharCode(10) + skipped + ' selected device(s) are offline and will be reported as skipped, never queued.') : ''))) { return; }
+            post('dt_apply', { templateId: id, nodeIds: ids.join(','), riskAck: 'true' }).then(function (d) {
+                if (d.error) { showMsg(msgHost, d.error, false); return; }
+                var sk = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                showMsg(msgHost, 'Template started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                var info = $(infoId);
+                if (info) { info.textContent = 'started on ' + d.started + ' device(s), batch ' + String(d.batchId || '').substring(0, 8); }
+                dtApp.batch = d.batchId || '';
+                dtPollIfBusy(stateId);
+            }).catch(function (e) { showMsg(msgHost, e.message || String(e), false); });
+        }
+
+        /** @brief The Bulk-tree variant: the template comes from a select, the picker is the bulk one. */
+        function dtBulkRun() {
+            var selEl = $('bkDtTemplate');
+            var id = selEl ? selEl.value : '';
+            if (!id) { showMsg('bkMsg', 'Choose a template. They are maintained under Devices &gt; Templates.', false); return; }
+            var opt = selEl.options[selEl.selectedIndex];
+            var name = opt ? (opt.getAttribute('data-name') || opt.textContent) : '';
+            var describe = opt ? (opt.getAttribute('data-describe') || '') : '';
+            var pkgs = opt ? parseInt(opt.getAttribute('data-packages'), 10) : 0;
+            dtRunWith('bkTargetBody', id, name, describe || 'the definitions of this template', pkgs || 0, 'bkRunInfo', null);
+        }
+
+        /** @brief Fill the Bulk pane's template select from the store, with what each one writes in its option. */
+        function dtFillBulkSelect() {
+            var selEl = $('bkDtTemplate');
+            if (!selEl) { return; }
+            post('dt_list', {}).then(function (d) {
+                if (!d || d.error) { selEl.innerHTML = '<option value="">could not be read</option>'; return; }
+                dtApp.list = d;
+                var labels = {};
+                (d.sections || []).forEach(function (s) { labels[s.key] = s.label; });
+                var ts = d.templates || [];
+                selEl.innerHTML = '<option value="">choose a template...</option>' + ts.map(function (t) {
+                    var c = t.counts || {};
+                    var secs = (d.sections || []).filter(function (s) { return (c[s.key] || 0) > 0; })
+                        .map(function (s) { return s.label + ' (' + c[s.key] + ')'; }).join(', ');
+                    var broken = (t.missing || 0) > 0 ? ' - BROKEN PACKAGE REFERENCE' : '';
+                    return '<option value="' + esc(t.id) + '" data-name="' + esc(t.name) + '" data-packages="' + (c.packages || 0)
+                        + '" data-describe="' + esc(secs || 'none') + '">' + esc(t.name) + ' - ' + esc(secs || 'no configuration')
+                        + ', ' + (c.packages || 0) + ' package(s)' + esc(broken) + '</option>';
+                }).join('');
+                var sum = $('bkDtSummary');
+                if (sum) {
+                    sum.textContent = ts.length
+                        ? (ts.length + ' template(s). A template is additive only: it never deletes, stops or restarts anything, and it carries no account and no password.')
+                        : 'No template exists yet - create one under Devices > Templates.';
+                }
+            }).catch(function (e) { showMsg('bkMsg', e.message || String(e), false); });
+        }
+
+        /**
+         * Poll the run state while one of the two views that can start a run is open and a run is in flight - and
+         * stop as soon as the view changes, because a poll for a hidden panel is pure traffic (the rule every other
+         * poller of this panel follows).
+         */
+        function dtPollIfBusy() {
+            if (dtApp.poll) { clearTimeout(dtApp.poll); dtApp.poll = null; }
+            var open = (typeof currentSub === 'undefined') || (currentSub === 'templates') || (currentSub === 'bulk');
+            if (!open) { return; }
+            post('dt_status', {}).then(function (d) {
+                if (d && !d.error) { dtRenderRunState(d); }
+                var busy = !!(d && ((d.running || 0) > 0 || (d.batches || []).some(function (b) { return !b.deployed; })));
+                if (busy && ((typeof currentSub === 'undefined') || (currentSub === 'templates') || (currentSub === 'bulk'))) {
+                    dtApp.poll = setTimeout(dtPollIfBusy, 5000);
+                }
+            }).catch(function () { });
+        }
+
+        function dtRenderRunState(d) {
+            // the Templates pane and the Bulk pane each have their own host; only the open one exists in the DOM
+            var host = $('dtRunState') || $('bkDtState');
+            if (!host) { return; }
+            var runs = d.runs || [];
+            var batches = d.batches || [];
+            var h = '';
+            if (runs.length) {
+                h += '<h4 style="margin-top:12px">Runs in flight</h4><table><thead><tr><th style="cursor:default">Device</th><th style="cursor:default">Section</th><th style="cursor:default">Progress</th></tr></thead><tbody>'
+                    + runs.map(function (r) {
+                        return '<tr><td>' + esc(String(r.node || r.templateName || '')) + '</td>'
+                            + '<td>' + esc(r.current || 'between sections') + '</td>'
+                            + '<td class="hint">' + (r.idx || 0) + ' of ' + (r.total || 0) + ' done</td></tr>';
+                    }).join('') + '</tbody></table>';
+            }
+            if (batches.length) {
+                h += '<h4 style="margin-top:12px>Batches</h4><table><thead><tr><th style="cursor:default">Template</th><th style="cursor:default">Devices</th><th style="cursor:default">Open</th><th style="cursor:default">Deploy tasks</th></tr></thead><tbody>'
+                    + batches.map(function (b) {
+                        var tk = (b.taskIds || []).map(function (x) {
+                            return x.taskId ? (esc(x.package) + ' → task ' + esc(String(x.taskId).substring(0, 8)) + ' (' + x.devices + ' device(s))')
+                                : (esc(x.package) + ' → ' + esc(x.error || 'not created'));
+                        }).join('<br>');
+                        return '<tr><td>' + esc(b.templateName) + '</td><td>' + (b.devices || 0) + '</td>'
+                            + '<td>' + (b.open || 0) + (b.deployed ? ' <span class="hint">(deployed)</span>' : '') + '</td>'
+                            + '<td class="hint">' + (tk || 'the packages are deployed once every device run finished') + '</td></tr>';
+                    }).join('') + '</tbody></table>';
+            }
+            host.innerHTML = h || '<div class="hint">No run in flight.</div>';
+        }
+
+        function dtShowLog() {
+            var box = $('dtLogBox');
+            if (!box) { return; }
+            post('get_log', { type: 'templates' }).then(function (d) {
+                if (d.error) { showMsg('dtMsg', d.error, false); return; }
+                box.style.display = '';
+                box.innerHTML = '<div class="msec wide"><h4>Template log <span class="hint">' + esc(d.file || '') + ' - the last ' + ((d.lines || []).length) + ' lines</span></h4>'
+                    + '<div class="hint" style="margin-bottom:6px">The log names the template, the sections, the operation names, the device count and who ran it. It never names a path, a rule pattern, a policy value, a SID or a package argument.</div>'
+                    + '<pre class="logbox" style="max-height:320px;overflow:auto">' + esc((d.lines || []).join(String.fromCharCode(10))) + '</pre>'
+                    + '<div class="controls"><button class="small" data-dtact="closelog" data-help="dt.closelog">Close</button>'
+                    + '<button class="small" data-dtact="reloadlog" data-help="dt.log">Reload</button></div></div>';
+            }).catch(function (e) { showMsg('dtMsg', e.message || String(e), false); });
+        }
+
+        /** @brief One delegated handler for the list rows. */
+        function dtListClick(e) {
+            var b = e.target;
+            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-dtact'))) { b = b.parentNode; }
+            if (!b || b === this) { return; }
+            var act = b.getAttribute('data-dtact');
+            var id = b.getAttribute('data-id') || '';
+            var row = b;
+            while (row && row.tagName !== 'TR') { row = row.parentNode; }
+            var name = '';
+            if (row) { var st = row.querySelector('strong'); if (st) { name = st.textContent; } }
+            if (act === 'edit') { dtOpen(id, 'edit'); return; }
+            if (act === 'apply') { dtOpen(id, 'apply'); return; }
+            if (act === 'delete') { dtDelete(id, name); return; }
+        }
+
+        /** @brief One delegated handler for everything inside the pane (editor and apply sheet). */
+        function dtPaneClick(e) {
+            var b = e.target;
+            while (b && b !== this && !(b.getAttribute && b.getAttribute('data-dtact'))) { b = b.parentNode; }
+            if (!b || b === this) { return; }
+            var act = b.getAttribute('data-dtact');
+            var sec = b.getAttribute('data-sec') || '';
+            var ix = parseInt(b.getAttribute('data-index'), 10);
+            var t = ((dtApp.current || {}).template) || {};
+            if (act === 'save') { dtSave(); return; }
+            if (act === 'delete') { dtDelete(t.id, t.name); return; }
+            if (act === 'adddef') { dtAddDef(sec); return; }
+            if (act === 'rmdef') { dtRemoveDef(sec, ix); return; }
+            if (act === 'addpkg') { dtAddPkg(); return; }
+            if (act === 'rmpkg') { dtRemovePkg(ix); return; }
+            if (act === 'fill') {
+                var selEl = document.querySelector('.dt-op[data-sec="' + sec + '"]');
+                var op = selEl ? selEl.value : '';
+                if (!op) { showMsg('dtMsg', 'Choose an operation first.', false); return; }
+                var ta = document.querySelector('.dt-json[data-sec="' + sec + '"]');
+                if (ta) { ta.value = dtSkeleton(sec, op); }
+                return;
+            }
+            if (act === 'refresh') { dpRender('dtTargetBody', { applicable: dtFitWl, omit: true, why: 'a template runs on Windows and Linux devices only', infoId: 'dtSelInfo' }); dpBind('dtTargetBody', 'dtSelInfo'); return; }
+            if (act === 'run') { dtRun(); return; }
+            if (act === 'closelog') { var box = $('dtLogBox'); if (box) { box.style.display = 'none'; box.innerHTML = ''; } return; }
+            if (act === 'reloadlog') { dtShowLog(); return; }
+        }
+
+        $('dtNewBtn').addEventListener('click', dtNew);
+        $('dtReloadBtn').addEventListener('click', dtLoad);
+        $('dtLogBtn').addEventListener('click', dtShowLog);
+        $('dtListBody').addEventListener('click', dtListClick);
+        $('dtPane').addEventListener('click', dtPaneClick);

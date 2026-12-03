@@ -7964,6 +7964,475 @@ steps.push(function (next) {
     next();
 });
 
+// ---- v6.6.0 (issue #22): device templates - ONE stored definition applied to many devices, serially, through the
+//      engines that own it. Additive only, no channel of its own, and every guard is the owning engine's. ----
+steps.push(function (next) {
+    // The mock db answers synchronously, so a route call reads like a function (the flat pattern the v6.5.0 step
+    // established - a throw inside twenty nested callbacks surfaces as somebody else's failure).
+    function dtPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    function b64(x) { return Buffer.from(JSON.stringify(x), 'utf8').toString('base64'); }
+    /** End one section exactly the way the owning engine would: drop its pending entry (and its watchdog, so no
+     *  stray timer fires later in the suite) and store the record the runner then classifies. */
+    function settle(o, eng, nodeid, rec) {
+        var pm = o[eng + 'Pending'];
+        var e = pm[nodeid];
+        if (e && e.timer) { clearTimeout(e.timer); }
+        delete pm[nodeid];
+        o[eng + 'Results'][o.safeNodeDir(nodeid)] = rec;
+    }
+    function rec(results, error) {
+        return { time: new Date().toISOString(), platform: 'windows', results: results || [], error: error || '' };
+    }
+    /** One section of a stored run record, guarded - an assertion that throws inside a mockRes callback is
+     *  reported as somebody else's failure (the trap AGENTS.md names), so every lookup is guarded before indexing. */
+    function sec(d, k) { return (((d || {}).sections) || {})[k] || {}; }
+    /** Clear every timer this step armed, so the process can exit (a watchdog setTimeout holds the event loop). */
+    function tidy(o) {
+        for (var nid in o.dtRuns) {
+            var r = o.dtRuns[nid];
+            if (r && r.timer) { clearTimeout(r.timer); }
+            delete o.dtRuns[nid];
+        }
+        o.DT_ALL_PENDING.forEach(function (pn) {
+            var m = o[pn];
+            for (var k in m) { if (m[k] && m[k].timer) { clearTimeout(m[k].timer); } delete m[k]; }
+        });
+    }
+
+    var dpT = workdir.tmpDir('invscanner-dt-' + Date.now()); fs.mkdirSync(dpT, { recursive: true });
+    var tNodes = [
+        { _id: 'node//t1', meshid: 'mesh//grp1', rname: 'dt-win', name: 'DtWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//t2', meshid: 'mesh//grp1', rname: 'dt-lin', name: 'DtLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//t3', meshid: 'mesh//grp1', rname: 'dt-off', name: 'DtOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//t4', meshid: 'mesh//grp1', rname: 'dt-mac', name: 'DtMac', osdesc: 'Apple macOS 15' },
+        { _id: 'node//t5', meshid: 'mesh//grp1', rname: 'dt-win2', name: 'DtWin2', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbT = {
+        GetAllType: function (t, cb) { cb(null, t === 'node' ? tNodes.slice() : meshes.slice()); },
+        Get: function (id, cb) { cb(null, tNodes.filter(function (x) { return x._id === id; })); }
+    };
+    var sentT = [];
+    // t3 has NO agent (offline), t4 is macOS (an unsupported platform although online)
+    var agentsT = {
+        'node//t1': { send: function (m) { sentT.push(JSON.parse(m)); } },
+        'node//t2': { send: function (m) { sentT.push(JSON.parse(m)); } },
+        'node//t4': { send: function (m) { sentT.push(JSON.parse(m)); } },
+        'node//t5': { send: function (m) { sentT.push(JSON.parse(m)); } }
+    };
+    var oT = factory({
+        parent: {
+            db: dbT, datapath: dpT, debug: function () { }, config: { settings: {} },
+            webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsT }, DispatchEvent: function () { }
+        }
+    });
+    oT.dtLoadState();
+
+    // the seven definitions a template is built from in this step - each one a shape the OWNING sanitizer accepts
+    var DEF = {
+        startup: { op: 'disable', kind: 'run', name: 'OneDrive', appr: 'Run' },
+        services: { op: 'create', name: 'InvProbeSvc', path: 'C:\\Tools\\probe.exe', start: 'automatic' },
+        shares: { op: 'create', name: 'InvProbe', path: 'C:\\Tools', perms: [{ who: 'Everyone', sid: 'S-1-1-0', right: 'read' }] },
+        network: { op: 'setdns', iface: 'Ethernet', servers: ['10.0.0.1'] },
+        tasks: { op: 'enable', name: 'InvProbeTask' },
+        grouppolicy: { op: 'set', hive: 'HKLM', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsUpdate', name: 'TargetReleaseVersion', type: 'dword', value: '1' },
+        restrictions: { op: 'srp_add_path', level: '0', path: 'C:\\Tools\\*', description: 'Ordner beschreibbar' }
+    };
+
+    // (a) the store: what dt_list answers before anything exists
+    check('v6.6.0 dt_list: an empty store still names the seven sections with their additive vocabulary, the excluded engines and the caveats',
+        (function () {
+            var l = dtPost(oT, { action: 'dt_list' });
+            return Array.isArray(l.templates) && l.templates.length === 0 && l.sections.length === 7 &&
+                l.sections[0].key === 'startup' && l.sections[6].key === 'restrictions' &&
+                l.sections[6].platforms === 'windows' && l.sections[0].platforms === 'windows+linux' &&
+                l.sections[6].allowed.join(',') === obj.DT_ALLOWED.sr.join(',') &&
+                /never stores a password/.test(l.excluded.localusers || '') &&
+                l.caveats.length === 4 && l.limits.devices === 200 && l.limits.ops === 20 && l.running === 0;
+        })());
+
+    // (b) dt_save: the gates
+    check('v6.6.0 dt_save: refused without a name, with a destructive definition, and with an excluded section - each WITH its reason',
+        (function () {
+            var noName = dtPost(oT, { action: 'dt_save', sections: JSON.stringify({ startup: [DEF.startup] }) });
+            var destructive = dtPost(oT, { action: 'dt_save', name: 'X', sections: JSON.stringify({ services: [{ op: 'stop', name: 'Spooler' }] }) });
+            var accounts = dtPost(oT, { action: 'dt_save', name: 'X', sections: JSON.stringify({ localusers: [{ op: 'add', name: 'bob' }] }) });
+            var empty = dtPost(oT, { action: 'dt_save', name: 'X', sections: JSON.stringify({}) });
+            return /needs a name/.test(noName.error || '') && /per-device decision/.test(destructive.error || '') &&
+                /never stores a password/.test(accounts.error || '') && /at least one definition/.test(empty.error || '') &&
+                Object.keys(oT.dtTemplates).length === 0;
+        })());
+    check('v6.6.0 dt_save: a secured WLAN profile is refused because a template is a stored file, an open one is accepted',
+        (function () {
+            var sec = dtPost(oT, { action: 'dt_save', name: 'X', sections: JSON.stringify({ network: [{ op: 'addwifi', name: 'InvSec', ssid: 'InvSec', auth: 'WPA2PSK', cipher: 'AES' }] }) });
+            var open = dtPost(oT, { action: 'dt_save', name: 'WLAN offen', sections: JSON.stringify({ network: [{ op: 'addwifi', name: 'InvOpen', ssid: 'InvOpen', auth: 'open', cipher: 'none' }] }) });
+            var tid = open.template ? open.template.id : '';
+            if (tid && oT.dtTemplates[tid]) { delete oT.dtTemplates[tid]; }
+            return /never stores a secret/.test(sec.error || '') && open.saved === true &&
+                open.template.sections.filter(function (s) { return s.key === 'network'; })[0].ops.length === 1;
+        })());
+
+    var saved = dtPost(oT, {
+        action: 'dt_save', name: 'Neuer Arbeitsplatz', note: 'Standard fuer neue Geraete',
+        packages: JSON.stringify([{ source: 'library', fileId: 'bbbbbbbbbbbb', name: 'probe.msi', args: '/qn' }]),
+        sections: JSON.stringify({ startup: [DEF.startup], grouppolicy: [DEF.grouppolicy], restrictions: [DEF.restrictions] })
+    });
+    var TID = saved.template ? saved.template.id : '';
+    var ST = oT.dtTemplates[TID] || {};
+    check('v6.6.0 dt_save: three sections plus a package are stored, the id is generated here (twelve hex) and never taken from the request',
+        saved.saved === true && /^[a-f0-9]{12}$/.test(TID) && (ST.startup || []).length === 1 &&
+        (ST.grouppolicy || []).length === 1 && (ST.restrictions || []).length === 1 &&
+        (ST.services || []).length === 0 && (ST.packages || []).length === 1 && ST.createdBy === 'admin');
+    check('v6.6.0 dt_save: the stored definition is the OWNING sanitizer\'s output, not the submitted object (measured: every sanitizer is idempotent, so re-validating per device is a check, not a transformation)',
+        ((ST.grouppolicy || [])[0] || {}).hive === 'hklm' && ((ST.grouppolicy || [])[0] || {}).value === 1 &&
+        ((ST.startup || [])[0] || {}).scope === 'machine');
+    check('v6.6.0 reference integrity: a package that is not in the library is STORED but reported missing - refusing the save would delete a template the admin cannot repair',
+        (function () {
+            var ms = (saved && Array.isArray(saved.missing)) ? saved.missing : [];
+            return ms.length === 1 && ms[0].name === 'probe.msi' &&
+                /no longer in the installer library/.test(ms[0].reason || '');
+        })());
+
+    check('v6.6.0 dt_get: answers the definitions, the refusal table and the caveats; an unknown and a malformed id are refused',
+        (function () {
+            var g = dtPost(oT, { action: 'dt_get', templateId: TID });
+            var bad = dtPost(oT, { action: 'dt_get', templateId: 'zzzzzzzzzzzz' });
+            var proto = dtPost(oT, { action: 'dt_get', templateId: '__proto__' });
+            var tv = g.template || {};
+            return tv.name === 'Neuer Arbeitsplatz' && (tv.counts || {}).total === 4 &&
+                ((tv.packages || [])[0] || {}).exists === false && (g.missing || []).length === 1 &&
+                (g.refusals || []).length > 15 && (g.caveats || []).length === 4 &&
+                /Unknown template/.test(bad.error || '') && /Unknown template/.test(proto.error || '');
+        })());
+    check('v6.6.0 dt_get: the LABEL of a definition carries no path, no pattern and no value (it is what a list row and a log line may show), while the definition itself travels in full so the editor cannot lose a field when it re-saves',
+        (function () {
+            var g = dtPost(oT, { action: 'dt_get', templateId: TID });
+            var secs = (g.template || {}).sections || [];
+            var sr = secs.filter(function (s) { return s.key === 'restrictions'; })[0] || { ops: [] };
+            var gp = secs.filter(function (s) { return s.key === 'grouppolicy'; })[0] || { ops: [] };
+            var labels = JSON.stringify(secs.map(function (s) { return (s.ops || []).map(function (o) { return o.target; }); }));
+            return ((sr.ops || [])[0] || {}).target === 'level 0' && ((gp.ops || [])[0] || {}).target === 'TargetReleaseVersion' &&
+                labels.indexOf('C:\\Tools\\*') < 0 && labels.indexOf('WindowsUpdate') < 0 && labels.indexOf('S-1-') < 0 &&
+                (((sr.ops || [])[0] || {}).full || {}).path === 'C:\\Tools\\*' &&
+                (((gp.ops || [])[0] || {}).full || {}).name === 'TargetReleaseVersion';
+        })());
+
+    check('v6.6.0 dt_add_op / dt_remove_op: one definition is appended by index and removed again - this is the route that lets the panel reuse each engine\'s existing form instead of a second one',
+        (function () {
+            var add = dtPost(oT, { action: 'dt_add_op', templateId: TID, section: 'services', op: JSON.stringify(DEF.services) });
+            var afterAdd = ((oT.dtTemplates[TID] || {}).services || []).length;
+            var add2 = dtPost(oT, { action: 'dt_add_op', templateId: TID, section: 'services', op: JSON.stringify({ op: 'stop', name: 'Spooler' }) });
+            var rm = dtPost(oT, { action: 'dt_remove_op', templateId: TID, section: 'services', index: 0 });
+            var rmBad = dtPost(oT, { action: 'dt_remove_op', templateId: TID, section: 'services', index: 9 });
+            return add.added === true && add.count === 1 && afterAdd === 1 &&
+                /per-device decision/.test(add2.error || '') &&
+                ((oT.dtTemplates[TID] || {}).services || []).length === 0 &&
+                rm.removed === true && rm.count === 0 && /does not exist/.test(rmBad.error || '');
+        })());
+    check('v6.6.0 the state file round-trips: a second instance over the same datapath loads the template (dtLoadState in the lifecycle)',
+        (function () {
+            var oT2 = factory({
+                parent: {
+                    db: dbT, datapath: dpT, debug: function () { }, config: { settings: {} },
+                    webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: {} }, DispatchEvent: function () { }
+                }
+            });
+            oT2.dtLoadState();
+            var t = oT2.dtTemplates[TID];
+            return !!t && t.name === 'Neuer Arbeitsplatz' && t.startup.length === 1 && t.packages.length === 1 &&
+                Object.keys(oT2.dtResults).length === 0;
+        })());
+
+    // (c) the apply gates. The library file is created BEFORE them on purpose: a missing package reference is
+    //     refused first, which is the right order in the handler (a template that cannot install what it names
+    //     must not run at all), so the cap and the selection checks are only reachable with a usable template.
+    oT.swFiles['bbbbbbbbbbbb'] = { id: 'bbbbbbbbbbbb', name: 'probe.msi', ext: 'msi', size: 2048, sha256: new Array(65).join('a'), time: new Date().toISOString() };
+    check('v6.6.0 dt_apply: refused without the explicit acknowledgement, for an unknown template, for too many devices and for no device at all - nothing is sent in any of the four cases',
+        (function () {
+            var noAck = dtPost(oT, { action: 'dt_apply', templateId: TID, nodeIds: 'node//t1' });
+            var unk = dtPost(oT, { action: 'dt_apply', templateId: 'cccccccccccc', nodeIds: 'node//t1', riskAck: 'true' });
+            var ids = [];
+            for (var zi = 0; zi < 202; zi++) { ids.push('node//over' + zi); }
+            var many = dtPost(oT, { action: 'dt_apply', templateId: TID, riskAck: 'true', nodeIds: ids.join(',') });
+            var none = dtPost(oT, { action: 'dt_apply', templateId: TID, riskAck: 'true', nodeIds: 'nonsense,node//a:b' });
+            return /explicit acknowledgement/.test(noAck.error || '') && /Unknown template/.test(unk.error || '') &&
+                /At most 200 devices/.test(many.error || '') && /No usable device/.test(none.error || '') && sentT.length === 0;
+        })());
+    check('v6.6.0 dt_apply: a template whose package left the library is refused FOR THE WHOLE RUN, naming the package - never silently skipped',
+        (function () {
+            var brk = dtPost(oT, {
+                action: 'dt_save', name: 'Kaputtes Paket',
+                packages: JSON.stringify([{ source: 'library', fileId: 'deadbeefdead', name: 'gone.msi' }]),
+                sections: JSON.stringify({})
+            });
+            var idB = (brk.template || {}).id;
+            if (!idB) { return false; }
+            // saving it is allowed (refusing the save would delete a template the admin cannot repair), applying is not
+            var savedOk = brk.saved === true && (brk.missing || []).length === 1;
+            var r = dtPost(oT, { action: 'dt_apply', templateId: idB, riskAck: 'true', nodeIds: 'node//t1' });
+            var out = savedOk && /no longer exist in the installer library/.test(r.error || '') && /gone\.msi/.test(r.error || '') &&
+                /Nothing was sent to any device/.test(r.error || '') && sentT.length === 0 && Object.keys(oT.dtRuns).length === 0;
+            delete oT.dtTemplates[idB];
+            return out;
+        })());
+    check('v6.6.0 dt_apply: 401 for a non-admin and 403 without the request header - the same gate as every other POST',
+        (function () {
+            var s1 = null, s2 = null;
+            oT.handleAdminPostReq({ headers: XHDR, body: { action: 'dt_apply', templateId: TID, riskAck: 'true', nodeIds: 'node//t1' } },
+                mockRes(function (d) { s1 = d; }), { name: 'x', _id: 'user//u9', siteadmin: 0, domain: '' });
+            oT.handleAdminPostReq({ headers: {}, body: { action: 'dt_apply', templateId: TID, riskAck: 'true', nodeIds: 'node//t1' } },
+                mockRes(function (d) { s2 = d; }), user);
+            return s1._status === 401 && s2._status === 403 && sentT.length === 0;
+        })());
+
+    // (d) the serial runner - the safety-critical part.
+    // The round-trip check above built a SECOND instance, which advanced the process-wide generation - and
+    // obj.timerValid() lets only the NEWEST instance act on its timer chains (that is how an instance replaced by
+    // the installer stops by itself). The runner is driven by exactly such a chain, so this instance is made the
+    // current one again, which is what a restart would do. Without it every dtPump call would silently drop the run.
+    global.__inventoryscannerInstanceGen = oT.instanceGen;
+    var enq = [];
+    var realEnq = oT.swEnqueueDevices;
+    // recorded instead of really queued: the deploy engine's own pump would stage files and dispatch to the agents,
+    // which is the deploy engine's contract and already tested - here the question is only WHAT the template hands over
+    oT.swEnqueueDevices = function (taskId, ids) { enq.push({ taskId: taskId, ids: (ids || []).slice() }); };
+
+    // t5 is busy with a restriction run of its own, so the runner must skip it instead of queueing behind it
+    oT.srPending['node//t5'] = { nodeid: 'node//t5', since: Date.now(), kind: 'list' };
+    var ap = dtPost(oT, { action: 'dt_apply', templateId: TID, riskAck: 'true', nodeIds: 'node//t1,node//t3,node//t4,node//t5' });
+    check('v6.6.0 dt_apply: offline, unsupported-platform and busy devices are SKIPPED WITH A REASON and never queued; the run answers immediately',
+        ap.started === 1 && (ap.devices || []).join(',') === 'node//t1' && ap.background === true && ap.packages === 1 &&
+        (ap.sections || []).join(',') === 'startup,grouppolicy,restrictions' &&
+        (ap.skipped || []).length === 3 &&
+        (ap.skipped || []).filter(function (s) { return s.node === 'node//t3' && s.reason === 'offline'; }).length === 1 &&
+        (ap.skipped || []).filter(function (s) { return s.node === 'node//t4' && /platform/.test(s.reason || ''); }).length === 1 &&
+        (ap.skipped || []).filter(function (s) { return s.node === 'node//t5' && /busy/.test(s.reason || ''); }).length === 1 &&
+        /configuration sections run first/.test(ap.note || ''));
+    delete oT.srPending['node//t5'];
+    check('v6.6.0 SERIAL: exactly ONE command is in flight although the template has three sections - and it is the FIRST one, sent by the STARTUP engine on its own session',
+        sentT.length === 1 && sentT[0].action === 'runcommands' && sentT[0].type === 1 && sentT[0].runAsUser === 0 &&
+        String(sentT[0].sessionid).indexOf('invscanner-sta-') === 0 &&
+        oT.staPending['node//t1'] != null && oT.gpPending['node//t1'] == null && oT.srPending['node//t1'] == null);
+    check('v6.6.0 the run is visible while it works: dt_status names the section in flight, how many are done and which template it is',
+        (function () {
+            var st = dtPost(oT, { action: 'dt_status', nodeId: 'node//t1' });
+            var d = st.device || {};
+            return st.running === 1 && st.runs.length === 1 && d.running === true && d.total === 3 && d.idx === 0 &&
+                d.current === 'startup' && d.templateName === 'Neuer Arbeitsplatz' &&
+                d.order.join(',') === 'startup,grouppolicy,restrictions' &&
+                st.batches.length === 1 && st.batches[0].deployed === false;
+        })());
+    check('v6.6.0 dt_delete is refused while a run of that template is in flight',
+        (function () {
+            var r = dtPost(oT, { action: 'dt_delete', templateId: TID });
+            return /still in flight/.test(r.error || '') && oT.dtTemplates[TID] != null;
+        })());
+    check('v6.6.0 the packages are NOT deployed while a configuration run is open - one deploy task per package, after every device run finished',
+        enq.length === 0 && Object.keys(oT.swTasks).length === 0);
+
+    settle(oT, 'sta', 'node//t1', rec([{ op: 'disable', target: 'OneDrive', ok: true, error: '' }]));
+    oT.dtPump('node//t1');
+    check('v6.6.0 SERIAL: when the startup engine answered and released the device, the NEXT section is dispatched - by the group-policy engine, on its own session',
+        (function () {
+            var r = oT.dtRuns['node//t1'] || {};
+            return sentT.length === 2 && String((sentT[1] || {}).sessionid || '').indexOf('invscanner-gp-') === 0 &&
+                oT.staPending['node//t1'] == null && oT.gpPending['node//t1'] != null &&
+                r.idx === 1 && r.current === 'grouppolicy' &&
+                sec(r, 'startup').state === 'answered' && sec(r, 'startup').ok === 1;
+        })());
+    check('v6.6.0 a section that reported a refusal on the device is counted as partial, not as answered - a template run must not say ok for a definition the device rejected',
+        (function () {
+            settle(oT, 'gp', 'node//t1', rec([{ op: 'set', target: 'TargetReleaseVersion', ok: false, error: 'access denied' }]));
+            oT.dtPump('node//t1');
+            var r = oT.dtRuns['node//t1'] || {};
+            return sentT.length === 3 && String((sentT[2] || {}).sessionid || '').indexOf('invscanner-sr-') === 0 &&
+                sec(r, 'grouppolicy').state === 'partial' && sec(r, 'grouppolicy').failed === 1 &&
+                /access denied/.test(sec(r, 'grouppolicy').reason || '');
+        })());
+    check('v6.6.0 the third section is the restrictions one - the slow engine runs LAST, so a 43-second AppLocker test never holds the fast sections behind it',
+        (oT.dtRuns['node//t1'] || {}).current === 'restrictions' && (oT.dtRuns['node//t1'] || {}).idx === 2);
+    settle(oT, 'sr', 'node//t1', rec([{ op: 'srp_add_path', target: 'SRP rule', ok: true, error: '' }]));
+    oT.dtPump('node//t1');
+    check('v6.6.0 when the last section answered the run closes: its record names the outcome of EVERY section, and a partial section makes the whole run partial',
+        (function () {
+            var d = oT.dtResults['t1'];
+            return oT.dtRuns['node//t1'] == null && !!d && d.state === 'partial' && d.templateName === 'Neuer Arbeitsplatz' &&
+                sec(d, 'startup').state === 'answered' && sec(d, 'grouppolicy').state === 'partial' &&
+                sec(d, 'restrictions').state === 'answered' && (d.order || []).length === 3 && d.actor === 'admin';
+        })());
+    check('v6.6.0 the batch deploys its packages once every device run finished: ONE task per package for every device of the run, through the deploy engine',
+        (function () {
+            var ids = Object.keys(oT.swTasks);
+            var bt = oT.dtBatches[ap.batchId] || {};
+            return enq.length === 1 && ids.length === 1 && enq[0].taskId === ids[0] &&
+                (enq[0].ids || []).join(',') === 'node//t1' && (oT.swTasks[ids[0]] || {}).fileName === 'probe.msi' &&
+                bt.deployed === true && (bt.taskIds || []).length === 1;
+        })());
+    oT.swEnqueueDevices = realEnq;
+    tidy(oT);
+
+    // (e) the three classifications a runner must tell apart
+    check('v6.6.0 an engine WATCHDOG is reported as a timeout, not as an answer - every engine writes error:"timeout" into its record',
+        (function () {
+            var t2 = dtPost(oT, { action: 'dt_save', name: 'Nur Startup', sections: JSON.stringify({ startup: [DEF.startup] }) });
+            var id2 = (t2.template || {}).id;
+            if (!id2) { return false; }
+            dtPost(oT, { action: 'dt_apply', templateId: id2, riskAck: 'true', nodeIds: 'node//t1' });
+            settle(oT, 'sta', 'node//t1', rec([], 'timeout'));
+            oT.dtPump('node//t1');
+            var d = oT.dtResults['t1'];
+            var out = sec(d, 'startup').state === 'timeout' && /watchdog/.test(sec(d, 'startup').reason || '') && (d || {}).state === 'failed';
+            delete oT.dtTemplates[id2];
+            tidy(oT);
+            return out;
+        })());
+    check('v6.6.0 a section whose engine never answered is reported as no-answer - the runner may not read an OLD record of that device as this run\'s result',
+        (function () {
+            var t3 = dtPost(oT, { action: 'dt_save', name: 'Nur Dienste', sections: JSON.stringify({ services: [DEF.services] }) });
+            var id3 = (t3.template || {}).id;
+            if (!id3) { return false; }
+            dtPost(oT, { action: 'dt_apply', templateId: id3, riskAck: 'true', nodeIds: 'node//t1' });
+            // the pending entry is dropped but NO record is written: the device answered nothing at all
+            var pm = oT.svcPending['node//t1'];
+            if (pm && pm.timer) { clearTimeout(pm.timer); }
+            delete oT.svcPending['node//t1'];
+            delete oT.svcResults['t1'];
+            oT.dtPump('node//t1');
+            var d = oT.dtResults['t1'];
+            var out = sec(d, 'services').state === 'no-answer' && (d || {}).state === 'failed';
+            // and an OLD record of the same device must not be mistaken for this run's answer
+            delete oT.dtTemplates[id3];
+            tidy(oT);
+            return out;
+        })());
+    check('v6.6.0 a stale record is recognised as stale: a result older than the dispatch counts as no-answer',
+        (function () {
+            var t4 = dtPost(oT, { action: 'dt_save', name: 'Alt', sections: JSON.stringify({ startup: [DEF.startup] }) });
+            var id4 = (t4.template || {}).id;
+            if (!id4) { return false; }
+            dtPost(oT, { action: 'dt_apply', templateId: id4, riskAck: 'true', nodeIds: 'node//t1' });
+            var old = rec([{ op: 'disable', target: 'OneDrive', ok: true, error: '' }]);
+            old.time = new Date(Date.now() - 3600000).toISOString();
+            settle(oT, 'sta', 'node//t1', old);
+            oT.dtPump('node//t1');
+            var d4 = oT.dtResults['t1'];
+            var out = sec(d4, 'startup').state === 'no-answer' && /older than the run/.test(sec(d4, 'startup').reason || '');
+            delete oT.dtTemplates[id4];
+            tidy(oT);
+            return out;
+        })());
+
+    // (f) the owning engines' guards are called, not bypassed
+    check('v6.6.0 a service definition naming a service the STORED listing does not have is refused by the service engine\'s own guard - and nothing is sent',
+        (function () {
+            oT.svcResults['t1'] = { time: new Date().toISOString(), platform: 'windows', services: [{ name: 'Spooler' }], results: [], error: '' };
+            var t5 = dtPost(oT, { action: 'dt_save', name: 'Dienst aendern', sections: JSON.stringify({ services: [{ op: 'change', name: 'NotThere', start: 'automatic' }] }) });
+            var id5 = (t5.template || {}).id;
+            if (!id5) { delete oT.svcResults['t1']; return false; }
+            var before = sentT.length;
+            dtPost(oT, { action: 'dt_apply', templateId: id5, riskAck: 'true', nodeIds: 'node//t1' });
+            var d = oT.dtResults['t1'];
+            var out = sentT.length === before && sec(d, 'services').state === 'refused' &&
+                /not in the stored listing/.test(sec(d, 'services').reason || '');
+            delete oT.svcResults['t1'];
+            delete oT.dtTemplates[id5];
+            tidy(oT);
+            return out;
+        })());
+    check('v6.6.0 an operating-system task under \\Microsoft\\ is refused by the task engine\'s own taboo, although a template carries no command of its own',
+        (function () {
+            oT.tskResults['t1'] = {
+                time: new Date().toISOString(), platform: 'windows',
+                tasks: [{ name: '\\Microsoft\\Windows\\UpdateOrchestrator\\Reboot', path: '\\Microsoft\\Windows\\UpdateOrchestrator' }],
+                results: [], error: ''
+            };
+            var t6 = dtPost(oT, {
+                action: 'dt_save', name: 'OS Task',
+                sections: JSON.stringify({ tasks: [{ op: 'disable', name: '\\Microsoft\\Windows\\UpdateOrchestrator\\Reboot' }] })
+            });
+            if (t6.error) { return /Microsoft|unusable/.test(t6.error); }
+            var id6 = (t6.template || {}).id;
+            if (!id6) { delete oT.tskResults['t1']; return false; }
+            var before = sentT.length;
+            dtPost(oT, { action: 'dt_apply', templateId: id6, riskAck: 'true', nodeIds: 'node//t1' });
+            var d = oT.dtResults['t1'];
+            var out = sentT.length === before && sec(d, 'tasks').state === 'refused' &&
+                /operating-system task/.test(sec(d, 'tasks').reason || '');
+            delete oT.tskResults['t1'];
+            delete oT.dtTemplates[id6];
+            tidy(oT);
+            return out;
+        })());
+    check('v6.6.0 a device another engine holds is refused by the runner instead of being queued behind it - one runcommands session per agent',
+        (function () {
+            var t7 = dtPost(oT, { action: 'dt_save', name: 'Beschaeftigt', sections: JSON.stringify({ startup: [DEF.startup] }) });
+            var id7 = (t7.template || {}).id;
+            if (!id7) { return false; }
+            oT.srPending['node//t1'] = { nodeid: 'node//t1', since: Date.now(), kind: 'list' };
+            var before = sentT.length;
+            var r = dtPost(oT, { action: 'dt_apply', templateId: id7, riskAck: 'true', nodeIds: 'node//t1' });
+            var out = r.started === 0 && /No device could be started/.test(r.error || '') &&
+                (r.skipped || []).filter(function (s) { return /busy/.test(s.reason || ''); }).length === 1 && sentT.length === before;
+            delete oT.srPending['node//t1'];
+            delete oT.dtTemplates[id7];
+            tidy(oT);
+            return out;
+        })());
+
+    // (g) a Linux device runs the sections that exist there and reports the ones that do not
+    check('v6.6.0 on a Linux device the cross-platform sections run (type 3, the Linux transport) and the Windows-only ones are refused WITH the reason - one verdict per section, not one for the device',
+        (function () {
+            var t8 = dtPost(oT, {
+                action: 'dt_save', name: 'Linux Geraet',
+                sections: JSON.stringify({ network: [DEF.network], grouppolicy: [DEF.grouppolicy] })
+            });
+            if (t8.error) { return false; }
+            var id8 = (t8.template || {}).id;
+            if (!id8) { return false; }
+            var before = sentT.length;
+            var r = dtPost(oT, { action: 'dt_apply', templateId: id8, riskAck: 'true', nodeIds: 'node//t2' });
+            if (r.started !== 1) { delete oT.dtTemplates[id8]; tidy(oT); return false; }
+            var last = sentT[sentT.length - 1] || {};
+            var dispatched = sentT.length === before + 1 && String(last.sessionid || '').indexOf('invscanner-net-') === 0 && last.type === 3;
+            settle(oT, 'net', 'node//t2', { time: new Date().toISOString(), platform: 'linux', results: [{ op: 'setdns', target: 'Ethernet', ok: true, error: '' }], error: '' });
+            oT.dtPump('node//t2');
+            var d = oT.dtResults['t2'];
+            var out = dispatched && sec(d, 'network').state === 'answered' && sec(d, 'grouppolicy').state === 'refused' &&
+                /Windows facilit/.test(sec(d, 'grouppolicy').reason || '') && (d || {}).state === 'partial';
+            delete oT.dtTemplates[id8];
+            tidy(oT);
+            return out;
+        })());
+
+    // (h) what this module is NOT
+    check('v6.6.0 a template owns no channel: no session prefix, no marker, no transport, no pending map and no script of its own',
+        oT.DT_MARKER === undefined && oT.DT_SESSION_PREFIX === undefined && oT.dtPending === undefined &&
+        obj.DT_MARKER === undefined && obj.dtPending === undefined);
+    check('v6.6.0 no automation: there is no schedule, no sweep, no due check and no settings key - a template runs only because an admin selected devices',
+        oT.scheduleDtTemplates === undefined && oT.dtSweepOnce === undefined && oT.dtNodeDue === undefined &&
+        oT.scheduleTemplates === undefined && oT.dtStartBatch === undefined);
+    check('v6.6.0 get_log tails the template log, and the log names the template, the sections and the actor - never a path, a pattern, a value or a package argument',
+        (function () {
+            var l = dtPost(oT, { action: 'get_log', type: 'templates' });
+            var txt = (l.lines || []).join(String.fromCharCode(10));
+            return l.file === 'plugins/inventoryscanner/device-templates.log' && (l.lines || []).length > 3 &&
+                txt.indexOf('Neuer Arbeitsplatz') >= 0 && txt.indexOf('startup=1') >= 0 && txt.indexOf('admin') >= 0 &&
+                txt.indexOf('C:\\Tools\\*') < 0 && txt.indexOf('WindowsUpdate') < 0 && txt.indexOf('/qn') < 0 &&
+                txt.indexOf('probe.exe') < 0 && txt.indexOf('S-1-1-0') < 0;
+        })());
+    check('v6.6.0 an unknown log type still names the whitelist, which now includes templates',
+        (function () {
+            var l = dtPost(oT, { action: 'get_log', type: 'nonsense' });
+            return /Unknown log type/.test(l.error || '') && /templates/.test(l.error || '');
+        })());
+
+    tidy(oT);
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 6.5.0
+ * @version 6.6.0
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -112,7 +112,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
  */
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
-    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'startup', 'services', 'shares', 'grouppolicy', 'softrestrict', 'fleetindex', 'assetmgmt',
+    'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'startup', 'services', 'shares', 'grouppolicy', 'softrestrict', 'devtemplates', 'fleetindex', 'assetmgmt',
     'swstore', 'swdeploy', 'swdeploy-handlers',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
@@ -257,14 +257,22 @@ module.exports.inventoryscanner = function (parent) {
     obj.shResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'shared-folders.json');
     /** @type {string} share audit log - operations, shares and outcomes (rotated at ~5 MB). */
     obj.shLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'shared-folders.log');
-/** @type {string} last group-policy state per device (state file, lib/grouppolicy.js, v6.4.0). */
-obj.gpResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'group-policies.json');
-/** @type {string} policy audit log - operations, value names and outcomes, never a value (rotated ~5 MB). */
-obj.gpLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'group-policies.log');
-/** @type {string} last software-restriction state per device (state file, lib/softrestrict.js, v6.5.0). */
-obj.srResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'software-restrictions.json');
-/** @type {string} restriction audit log - run kinds, operations and outcomes, never a rule pattern. */
-obj.srLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'software-restrictions.log');
+    /** @type {string} last group-policy state per device (state file, lib/grouppolicy.js, v6.4.0). */
+    obj.gpResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'group-policies.json');
+    /** @type {string} policy audit log - operations, value names and outcomes, never a value (rotated ~5 MB). */
+    obj.gpLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'group-policies.log');
+    /** @type {string} last software-restriction state per device (state file, lib/softrestrict.js, v6.5.0). */
+    obj.srResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'software-restrictions.json');
+    /** @type {string} restriction audit log - run kinds, operations and outcomes, never a rule pattern. */
+    obj.srLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'software-restrictions.log');
+    /** @type {string} the device templates themselves (state file, lib/devtemplates.js, v6.6.0). Server-wide: */
+    /**              a template is a definition, not a per-device record. */
+    obj.dtTemplatesPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'device-templates.json');
+    /** @type {string} the last template run per device (state file, lib/devtemplates.js, v6.6.0). */
+    obj.dtRunsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'device-template-runs.json');
+    /** @type {string} template audit log - template name, sections, op names, counts, actor. Never a value, a */
+    /**              path, a rule pattern or a package argument (rotated at ~5 MB). */
+    obj.dtLogPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'device-templates.log');
     /** @type {string} last asset-management push per device (state file, lib/assetmgmt.js, v5.0.0). */
     obj.asResultsPath = path.join(obj.meshServer.datapath, 'plugins', 'inventoryscanner', 'asset-sync.json');
     /** @type {string} asset-management push log - status only, never a payload or a secret (rotated ~5 MB). */

@@ -52,7 +52,8 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'gpLocalPane', 'gpGpoPane', 'gpHitsHtml', 'gpKindText',
     'srSrpPane', 'srAlPane', 'srTestBox', 'srLevelWord', 'srModeWord', 'srSidText', 'srRightsNote', 'srFilterRows',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
-    'netIfaceOptions', 'tskHex', 'syRenderEvents'];
+    'netIfaceOptions', 'tskHex', 'syRenderEvents',
+    'dtApp', 'dtSkeleton', 'DT_SKELETONS', 'dtEditorHtml', 'dtApplyHtml', 'dtFitWl'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -1998,6 +1999,7 @@ try {
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'services'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'shares'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'policies'; }).length === 1 &&
+        inv.DL_DEVLOGS.filter(function (l) { return l.type === 'templates'; }).length === 1 &&
         inv.DL_DEVLOGS.filter(function (l) { return l.type === 'restrictions'; }).length === 1);
     inv.dlSelectBranch('events');
     check('the events branch renders the stored event text with its Umlaut intact',
@@ -2011,7 +2013,151 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 19 && bt.length === 11, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 20 && bt.length === 12, lost);
+
+    // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
+    //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
+    //           field the route never sends only fails when an admin opens it. ----------
+    check('v6.6.0 the bulk tree offers the template apply, and its explanation says the two things that matter: one section at a time, and never deletes',
+        (function () {
+            var t = (inv.bkTree() || []).filter(function (g) { return g.key === 'templates'; })[0];
+            if (!t) { return false; }
+            var it = (t.items || []).filter(function (x) { return x.key === 'dtapply'; })[0];
+            var ex = inv.bkExplain('dtapply') || '';
+            return !!it && it.help === 'bk.dtapply' && it.online === true && typeof it.fit === 'function' &&
+                /ONE AT A TIME/.test(ex) && /never deletes/.test(ex) && /bypasses nothing/.test(ex) &&
+                /Devices &gt; Templates/.test(ex);
+        })());
+    check('v6.6.0 the picker predicate of a template accepts Windows and Linux and refuses anything else - a template is not Windows-only, but two of its sections are',
+        inv.dtFitWl({ platform: 'windows' }) === true && inv.dtFitWl({ platform: 'linux' }) === true &&
+        inv.dtFitWl({ platform: 'other' }) === false && inv.dtFitWl({}) === false);
+    check('v6.6.0 the editor has a field skeleton for EVERY operation a template may carry (28 in seven sections), and each one parses and names its own operation',
+        (function () {
+            var WANT = {
+                startup: ['enable', 'disable'],
+                services: ['create', 'start', 'enable', 'disable', 'change'],
+                shares: ['create', 'change', 'grant'],
+                network: ['setdns', 'setdhcp', 'addroute', 'addwifi', 'connectwifi'],
+                tasks: ['create', 'enable', 'disable', 'change'],
+                grouppolicy: ['set'],
+                restrictions: ['srp_default', 'srp_add_path', 'srp_add_hash', 'srp_flag', 'al_add_path', 'al_add_publisher', 'al_add_hash', 'al_mode']
+            };
+            var total = 0, bad = [];
+            Object.keys(WANT).forEach(function (sec) {
+                var have = inv.DT_SKELETONS[sec] || {};
+                WANT[sec].forEach(function (op) {
+                    total++;
+                    var sk = have[op];
+                    if (sk == null) { bad.push(sec + '/' + op + ' missing'); return; }
+                    if (sk.op !== op) { bad.push(sec + '/' + op + ' names ' + sk.op); return; }
+                    var txt = inv.dtSkeleton(sec, op);
+                    var back = null;
+                    try { back = JSON.parse(txt); } catch (e) { bad.push(sec + '/' + op + ' does not parse'); return; }
+                    if (back.op !== op) { bad.push(sec + '/' + op + ' skeleton text names ' + back.op); }
+                });
+                Object.keys(have).forEach(function (op) {
+                    // a skeleton for an operation the server refuses would invite an admin to write a definition
+                    // that can never be stored - so the two vocabularies must agree exactly
+                    if (WANT[sec].indexOf(op) < 0) { bad.push(sec + '/' + op + ' is NOT in the additive vocabulary'); }
+                });
+            });
+            return total === 28 && bad.length === 0 ? true : (console.log('       skeletons: ' + bad.join('; ')), false);
+        })());
+    check('v6.6.0 the WLAN skeleton is an OPEN profile - the editor never offers a passphrase field, because a template is stored',
+        (function () {
+            var w = JSON.parse(inv.dtSkeleton('network', 'addwifi'));
+            return w.auth === 'open' && w.cipher === 'none' && JSON.stringify(w).indexOf('key') < 0;
+        })());
+    var dtMock = {
+        template: {
+            id: 'aabbccddeeff', name: 'Neuer Arbeitsplatz', note: 'Standard', packages: [
+                { source: 'library', fileId: 'bbbbbbbbbbbb', name: 'probe.msi', ext: 'msi', size: 2048, args: '/qn', exists: true, missing: null },
+                { source: 'library', fileId: 'deadbeefdead', name: 'gone.msi', ext: 'msi', size: 0, args: '', exists: false, missing: 'this package is no longer in the installer library' }],
+            counts: { startup: 1, services: 0, shares: 0, network: 0, tasks: 0, grouppolicy: 1, restrictions: 0, packages: 2, total: 4 },
+            sections: [
+                { key: 'startup', label: 'Startup programs', platforms: 'Windows and Linux', ops: [{ op: 'disable', target: 'OneDrive', full: { op: 'disable', kind: 'run', name: 'OneDrive' } }] },
+                { key: 'services', label: 'Services', platforms: 'Windows and Linux', ops: [] },
+                { key: 'shares', label: 'Shared folders', platforms: 'Windows and Linux', ops: [] },
+                { key: 'network', label: 'Network settings', platforms: 'Windows and Linux', ops: [] },
+                { key: 'tasks', label: 'Scheduled tasks', platforms: 'Windows and Linux', ops: [] },
+                { key: 'grouppolicy', label: 'Group policies', platforms: 'Windows only', ops: [{ op: 'set', target: 'TargetReleaseVersion', full: { op: 'set', hive: 'hklm', name: 'TargetReleaseVersion' } }] },
+                { key: 'restrictions', label: 'Software restrictions', platforms: 'Windows only', ops: [] }]
+        },
+        missing: [{ index: 1, name: 'gone.msi', reason: 'this package is no longer in the installer library' }],
+        caveats: [{ key: 'sid', text: 'A share permission travels as a SID.' }, { key: 'command', text: 'A scheduled-task definition carries its COMMAND TEXT.' }],
+        refusals: [{ section: 'services', label: 'Services', op: 'stop', reason: 'Stopping a service can take a machine out of service.' },
+            { section: 'localusers', label: 'localusers', op: '*', reason: 'Local accounts are never part of a template.' }]
+    };
+    inv.dtApp.list = {
+        sections: [{ key: 'startup', label: 'Startup programs', allowed: ['enable', 'disable'] },
+            { key: 'services', label: 'Services', allowed: ['create', 'start', 'enable', 'disable', 'change'] },
+            { key: 'shares', label: 'Shared folders', allowed: ['create', 'change', 'grant'] },
+            { key: 'network', label: 'Network settings', allowed: ['setdns', 'setdhcp', 'addroute', 'addwifi', 'connectwifi'] },
+            { key: 'tasks', label: 'Scheduled tasks', allowed: ['create', 'enable', 'disable', 'change'] },
+            { key: 'grouppolicy', label: 'Group policies', allowed: ['set'] },
+            { key: 'restrictions', label: 'Software restrictions', allowed: ['srp_default', 'srp_add_path'] }],
+        limits: { templates: 50, devices: 200, ops: 20, packages: 20 }, caveats: dtMock.caveats, templates: []
+    };
+    inv.dtApp.files = [{ id: 'bbbbbbbbbbbb', name: 'probe.msi', ext: 'msi', size: 2048 }];
+    inv.dtApp.current = dtMock;
+    check('v6.6.0 the editor renders all seven sections, both packages, a Remove button per stored definition, and the operation select of each section offers ONLY the additive vocabulary',
+        (function () {
+            var h = inv.dtEditorHtml();
+            var ok = ['Startup programs', 'Services', 'Shared folders', 'Network settings', 'Scheduled tasks', 'Group policies', 'Software restrictions']
+                .every(function (x) { return h.indexOf(x) >= 0; }) &&
+                h.indexOf('probe.msi') >= 0 && h.indexOf('gone.msi') >= 0 &&
+                (h.match(/data-dtact="rmdef"/g) || []).length === 2 &&
+                (h.match(/data-dtact="rmpkg"/g) || []).length === 2 &&
+                (h.match(/class="filter-select dt-op"/g) || []).length === 7 &&
+                h.indexOf('value="disable"') >= 0 && h.indexOf('value="setdns"') >= 0;
+            // a refused operation must not be selectable anywhere in the editor
+            var noBad = ['value="stop"', 'value="delete"', 'value="remove"', 'value="setip"', 'value="run"', 'value="revoke"', 'value="srp_del"', 'value="al_del"', 'value="delwifi"']
+                .every(function (x) { return h.indexOf(x) < 0; });
+            return ok && noBad;
+        })());
+    check('v6.6.0 the editor names a broken package reference loudly, lists what a template stores that a single run does not, and every refused operation with its reason',
+        (function () {
+            var h = inv.dtEditorHtml();
+            return h.indexOf('no longer in the installer library') >= 0 &&
+                h.indexOf('What a template stores that a single-device run does not') >= 0 &&
+                h.indexOf('A share permission travels as a SID.') >= 0 && h.indexOf('carries its COMMAND TEXT') >= 0 &&
+                h.indexOf('What a template never carries') >= 0 &&
+                h.indexOf('Stopping a service can take a machine out of service.') >= 0 &&
+                h.indexOf('Local accounts are never part of a template.') >= 0;
+        })());
+    check('v6.6.0 the editor carries the FULL definition of every stored op, so saving cannot drop a field - the short label is what a row shows, not what is stored',
+        (function () {
+            var secs = inv.dtApp.current.template.sections;
+            var st = secs.filter(function (x) { return x.key === 'startup'; })[0];
+            var gp = secs.filter(function (x) { return x.key === 'grouppolicy'; })[0];
+            return st.ops[0].full.kind === 'run' && st.ops[0].target === 'OneDrive' &&
+                gp.ops[0].full.hive === 'hklm' && gp.ops[0].target === 'TargetReleaseVersion';
+        })());
+    check('v6.6.0 the apply sheet uses the SHARED picker and has no device selection of its own - there is exactly one device picker in this plugin',
+        (function () {
+            var h = inv.dtApplyHtml();
+            return h.indexOf('id="dtTargetBody"') >= 0 && h.indexOf('dtSelInfo') >= 0 &&
+                h.indexOf('one at a time') >= 0 && h.indexOf('never deletes, stops or restarts') >= 0 &&
+                h.indexOf('deployment engine') >= 0 &&
+                (h.match(/<select/g) || []).length === 0;
+        })());
+    check('v6.6.0 the apply sheet of a template with a broken package says so instead of offering a run that would be refused',
+        (function () {
+            var h = inv.dtApplyHtml();
+            return h.indexOf('This template cannot be applied') >= 0 && h.indexOf('gone.msi') >= 0 &&
+                h.indexOf('Repair it in the editor first') >= 0;
+        })());
+    check('v6.6.0 a template with no broken reference offers the run and names the sections and packages it writes',
+        (function () {
+            inv.dtApp.current = { template: JSON.parse(JSON.stringify(dtMock.template)), missing: [], caveats: [], refusals: [] };
+            inv.dtApp.current.template.packages = [dtMock.template.packages[0]];
+            var h = inv.dtApplyHtml();
+            var out = h.indexOf('This template cannot be applied') < 0 && h.indexOf('data-dtact="run"') >= 0 &&
+                h.indexOf('Startup programs') >= 0 && h.indexOf('Group policies') >= 0 &&
+                h.indexOf('1 package(s) are handed to the deployment engine') >= 0;
+            inv.dtApp.current = dtMock;
+            return out;
+        })());
     check('every bulk option has an explanation, a device filter and an online policy',
         bkeys.every(function (k) {
             let it = null;

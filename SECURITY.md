@@ -506,6 +506,23 @@ Please report security vulnerabilities by opening an issue.
   while both branches stay listed for it.
 
 ### Input validation
+
+- **A device template stores no validation of its own (v6.6.0).** A template is a stored definition, so it
+  is the one place where an operation list outlives the request that carried it. It therefore adds no
+  validator: every definition is passed to the sanitizer of the engine that owns its section
+  (`svcSanitizeOps`, `gpSanitizeOps`, `srSanitizeOps`, ...), the sanitized OUTPUT is what gets stored, and
+  that output is sanitized AGAIN per device with that device's platform before a script is built. Measured:
+  every one of these sanitizers is idempotent on its own output, and its platform argument only gates (it
+  refuses an operation that does not exist there), it never reshapes - so storing the sanitized form cannot
+  widen an injection surface the engine already closed. The engine's per-device guards
+  (`svcProtectedTarget`, `tskProtectedTarget`, ...) and every device-side refusal run unchanged.
+- **No secret is ever stored in a template.** Local accounts are excluded entirely (creating one needs a
+  password, and a password travels base64 in a one-shot script and appears in no state file), and a WLAN
+  profile is accepted only as an OPEN one - a secured profile's passphrase would end up in
+  `device-templates.json`. What a template does store that a single-device run does not is stated in the
+  panel (`DT_CAVEATS`), not hidden: a share permission as a SID, and a scheduled-task definition's command
+  text. The template log names operation names and counts only - never a path, a pattern, a policy value, a
+  SID or a package argument.
 - Severity values whitelisted (CRITICAL, HIGH, MEDIUM, LOW, UNKNOWN); numeric settings range-checked
   (scan interval 0-87600 h, feed refresh 1-87600 h, collection 0-525600 min, license, asset and log schedules
   0-8760 h, urgency window 0-3650 days, own log files per device 1-50); comments = 1000 characters;

@@ -26,6 +26,14 @@
             var all = function () { return true; };
             return [
                 {
+                    // v6.6.0 (issue #22): a template is the one option that spans every group below, so it gets
+                    // its own - and it shares the apply function with Devices > Templates (dtRunWith), which is
+                    // what keeps the two from drifting apart in what they ask and what they send.
+                    key: 'templates', label: 'Device templates', items: [
+                        { key: 'dtapply', label: 'Apply a device template', help: 'bk.dtapply', fit: wl, online: true, why: 'a template runs on Windows and Linux devices' }
+                    ]
+                },
+                {
                     key: 'updates', label: 'Updates & restart', items: [
                         { key: 'appupdates', label: 'Software updates (winget)', help: 'bk.appupdates', fit: win, online: true, why: 'winget is the Windows package manager' },
                         { key: 'osupdate', label: 'OS updates', help: 'bk.osupdate', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
@@ -202,6 +210,12 @@
             } else if (key === 'asset') {
                 extra = '<div class="hint">This is the only action that lets data LEAVE the server, and it works from what is stored - the devices do not have to be online. The target, the credentials and the mapping are configured under Settings &gt; Asset management.</div>';
             }
+            else if (key === 'dtapply') {
+                extra = '<div class="mbar"><label class="hint">Template</label>'
+                    + '<select class="filter-select" id="bkDtTemplate" data-help="bk.dttemplate"><option value="">loading...</option></select></div>'
+                    + '<div id="bkDtSummary" class="hint"></div>'
+                    + '<div id="bkDtState"></div>';
+            }
             pane.innerHTML = '<div class="msec wide"><h4>' + esc(item.label) + '</h4>'
                 + '<div class="hint" style="margin-bottom:6px">' + bkExplain(key) + '</div>'
                 + extra
@@ -217,6 +231,9 @@
                 + '</div>';
             dpRender('bkTargetBody', { applicable: item.fit, omit: true, why: item.why, infoId: 'bkSelInfo' });
             dpBind('bkTargetBody', 'bkSelInfo');
+            // the select is filled once the pane exists in the DOM - it lists the stored templates with what
+            // each one writes, so an admin can see the difference before running, not after
+            if (key === 'dtapply') { dtFillBulkSelect(); }
             var ref = $('bkOsRef');
             if (ref) {
                 var cur = (osApp.status && osApp.status.current) || {};
@@ -247,6 +264,7 @@
                 case 'licenses': return 'Reads the license keys with the configured rules - read-only, as SYSTEM, only while the master switch under Software &gt; License keys is on. The keys stay on this server and are never logged.';
                 case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
                 case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
+            case 'dtapply': return 'Applies ONE stored device template to every selected online device: the packages it names plus its configuration in up to seven areas (startup programs, services, shared folders, network settings, scheduled tasks, group policies, software restrictions). The sections run ONE AT A TIME per device, each through the engine that owns it with that engine\'s own validation and device-side guards - a template bypasses nothing. It is additive only: it never deletes, stops or restarts anything, and it carries no local account and no password. The packages are handed to the deployment engine when every device run has finished, so an installer that restarts the machine cannot lose configuration. Offline, unsupported and busy devices are reported as skipped with a reason, never queued. Templates are maintained under Devices &gt; Templates.';
                 default: return '';
             }
         }
@@ -363,6 +381,7 @@
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
+            if (key === 'dtapply') { dtBulkRun(); return; }
             if (key === 'gpforce') {
                 if (!window.confirm('Force ' + ids.length + ' selected online device(s) to re-read their policy now (gpupdate /force)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'About 75 seconds per device, all runs in parallel. Nothing is written by this plugin, but each device applies the policy the domain and the local machine define.')) { return; }
                 post('gp_bulk_update', { nodeIds: csv }).then(function (d) {

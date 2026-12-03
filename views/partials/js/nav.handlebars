@@ -12,7 +12,7 @@
         // device list (its Details dialog and the batch row), so a page of its own held nothing but prose.
         var navTree = {
             devices: {
-                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'bulk', label: 'Bulk operations', help: 'nav.bulk' }, { key: 'syslog', label: 'Logs & events', help: 'nav.syslog' } ],
+                panels: [ { key: 'devicelist', label: 'Device list', help: 'nav.devicelist' }, { key: 'bulk', label: 'Bulk operations', help: 'nav.bulk' }, { key: 'templates', label: 'Templates', help: 'nav.templates' }, { key: 'syslog', label: 'Logs & events', help: 'nav.syslog' } ],
                 links: [ { href: base + '&action=deviceReport', label: 'Device report', help: 'nav.devreport' } ]
             },
             software: {
@@ -34,7 +34,7 @@
         };
         var subTitles = {
             devicelist: 'Devices', softwarelist: 'Installed Software (all devices)',
-            updates: 'Software Updates (winget)', bulk: 'Bulk Operations',
+            updates: 'Software Updates (winget)', bulk: 'Bulk Operations', templates: 'Device Templates',
             syslog: 'Logs & Events',
             deploy: 'Deploy Software', license: 'Software License Keys',
             assessment: 'Vulnerability Assessment',
@@ -44,7 +44,7 @@
         var subLoaders = {
             devicelist: function () { loadDeviceList(); }, softwarelist: function () { loadSwFleet(); },
             updates: function () { loadWgTab(); },
-            deploy: function () { loadSwTab(); }, bulk: function () { loadBulkSection(); },
+            deploy: function () { loadSwTab(); }, bulk: function () { loadBulkSection(); }, templates: function () { loadTemplatesSection(); },
             syslog: function () { loadSyslogSection(); },
             license: function () { loadLicenseSection(); }, asset: function () { loadAssetSection(); },
             cpe: function () { loadCpeTable(); }, nvd: function () { loadNvdLog(); }

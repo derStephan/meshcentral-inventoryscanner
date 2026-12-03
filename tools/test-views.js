@@ -277,7 +277,7 @@ try {
     console.log(((a.indexOf('id="tab-bulk"') >= 0 && a.indexOf('data-main="devices" data-sub="bulk"') >= 0 && an.indexOf('function loadBulkSection') >= 0 && an.indexOf('function bkTree') >= 0 && a.indexOf("'nav.bulk'") >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.0.0: Devices > Bulk operations is its own register with its own tree and loader');
     console.log(((an.indexOf('function dpLoad') >= 0 && an.indexOf('function dpRender') >= 0 && an.indexOf('function dpSelection') >= 0 && an.indexOf("dpRender('swTargetBody'") >= 0 && an.indexOf("dpRender('bkTargetBody'") >= 0 && an.indexOf("dpSelection('swTargetBody')") >= 0 && an.indexOf("dpSelection('bkTargetBody')") >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.0.0: the location/device picker exists ONCE and is used by both Software > Deployment and Bulk operations (no second copy to drift)');
     console.log(((an.indexOf('omit: true') >= 0 && an.indexOf('omit: false') >= 0 && an.indexOf('left out of that option') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.0.0: a bulk option OMITS the devices it cannot use, while the deploy picker still shows them disabled with the reason');
-    var bulkOps = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'licenses', 'users', 'syslogs', 'netlist', 'tsklist', 'setpw', 'asset'];
+    var bulkOps = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'licenses', 'users', 'syslogs', 'netlist', 'tsklist', 'setpw', 'asset', 'dtapply'];
     var missingOps = bulkOps.filter(function (k) { return a.indexOf("key: '" + k + "'") < 0; });
     console.log(((missingOps.length === 0 && an.indexOf('osFleetUpdates()') >= 0 && an.indexOf("osUpgradeFleet('urgent')") >= 0 && an.indexOf("osUpgradeFleet('all')") >= 0 && a.indexOf('lu_setpw') >= 0 && a.indexOf('as_push') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.0.0: all ELEVEN former batch operations are still reachable, plus the three fleet-wide OS runs', missingOps);
     var rowActs = ['wgdry', 'wgrun', 'wgexcl', 'wgincl', 'osupd', 'osupg', 'wudiag', 'wurepair', 'rbnotify', 'rbreboot', 'liccollect', 'lulist', 'lusetpw', 'luenable', 'ludisable', 'lurename', 'ludelete', 'luadd', 'lusetpwnow', 'ludelprof', 'sycollect', 'sysetpaths', 'drprobe', 'drkeep', 'drclean', 'netread', 'netdns', 'netip', 'netdhcp', 'netrouteadd', 'netroutedel', 'netwificonnect', 'netwifidisconnect', 'netwifidel', 'netwifiadd', 'tskread', 'tskrun', 'tskdisable', 'tskenable', 'tskedit', 'tskdelete', 'tskcreate', 'tskchange', 'staread', 'staenable', 'stadisable', 'svcread', 'svcstart', 'svcstop', 'svcrestart', 'svcenable', 'svcdisable', 'svcedit', 'svccreate', 'svcchange', 'shread', 'shcreate', 'shchange', 'shdelete', 'shgrant', 'shrevoke', 'shblock', 'shunblock', 'shedit', 'shaddperm', 'shgrantone', 'shclearperm', 'dlrefresh', 'devlog'];
@@ -384,6 +384,31 @@ try {
     console.log(((count(an, /srTestBox\(d, id, off\)/g) >= 2 && an.indexOf('an indication, not a guarantee') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.5.0: the "would these programs run?" box is in BOTH branches and says that the computed SRP verdict is an indication, not a guarantee');
     console.log(((['sr_status', 'sr_list', 'sr_get', 'sr_test', 'sr_apply', 'sr_bulk_apply'].every(function (r) { return an.indexOf(String.fromCharCode(39) + r + String.fromCharCode(39)) >= 0; })) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.5.0: all six restriction routes are reachable from the panel - four of them through the srAct helper, not a literal post() call');
     console.log(((a.indexOf("{ type: 'restrictions', label:") >= 0 && count(a, /\{ type: '[a-z]+', label:/g) >= 17) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.5.0: the software-restriction log is one of the logs the device branch offers');
+    // v6.6.0 (issue #22): device templates - a stored definition, its own sub-tab under Devices, and ONE apply
+    // function shared by that sub-tab and the Bulk tree, so the two cannot drift apart.
+    console.log(((a.indexOf('id="tab-templates"') >= 0 && a.indexOf('data-main="devices" data-sub="templates"') >= 0 &&
+        an.indexOf('function loadTemplatesSection') >= 0 && a.indexOf("'nav.templates'") >= 0 &&
+        an.indexOf("templates: function () { loadTemplatesSection(); }") >= 0) ? 'PASS ' : (failed++, 'FAIL ')) +
+        'v6.6.0: the Templates sub-tab exists under Devices, is reachable by its hash and has its own loader');
+    console.log(((['dt_list', 'dt_get', 'dt_save', 'dt_add_op', 'dt_remove_op', 'dt_delete', 'dt_apply', 'dt_status'].every(function (r) {
+        return an.indexOf(String.fromCharCode(39) + r + String.fromCharCode(39)) >= 0;
+    })) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.6.0: all eight template routes are called from the panel');
+    console.log(((an.indexOf("dpRender('dtTargetBody'") >= 0 && an.indexOf("dpRender('bkTargetBody'") >= 0 &&
+        an.indexOf("dpRender('swTargetBody'") >= 0 && an.indexOf("dtRunWith('dtTargetBody'") >= 0 &&
+        an.indexOf("dtRunWith('bkTargetBody'") >= 0 &&
+        an.indexOf('dtRunWith(') >= 0 && count(an, /function dtRunWith\(/g) === 1) ? 'PASS ' : (failed++, 'FAIL ')) +
+        'v6.6.0: applying a template uses the SHARED picker (the third host beside deployment and bulk) and ONE apply function - the Templates pane and the Bulk option both call it');
+    console.log(((an.indexOf("{ type: 'templates', label: 'Device templates (device-templates.log)' }") >= 0 &&
+        count(a, /\{ type: '[a-z]+', label:/g) >= 18) ? 'PASS ' : (failed++, 'FAIL ')) +
+        'v6.6.0: the template log is the eighteenth log the device log branch offers');
+    console.log(((an.indexOf("key: 'dtapply'") >= 0 && an.indexOf("help: 'bk.dtapply'") >= 0 &&
+        an.indexOf('function dtFillBulkSelect') >= 0 && an.indexOf('function dtBulkRun') >= 0 &&
+        an.indexOf('bkDtTemplate') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) +
+        'v6.6.0: the Bulk tree offers the template apply with its own template select, filled from the same store');
+    console.log(((an.indexOf('function dtSkeleton') >= 0 && an.indexOf('DT_SKELETONS') >= 0 &&
+        a.indexOf('additive only') >= 0 && a.indexOf('no guard') >= 0 &&
+        an.indexOf('Templates are maintained under Devices &gt; Templates.') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) +
+        'v6.6.0: the editor offers a field skeleton per operation, and the panel states the rules a template lives by - additive only, no bypassed guard, no stored account or password');
 } catch (e) { failed++; console.log('FAIL nav checks: ' + e.message); }
 
 console.log(failed === 0 ? '\ntest-views: ALL PASSED' : '\ntest-views: ' + failed + ' FAILURE(S)');
