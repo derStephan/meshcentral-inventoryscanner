@@ -1,0 +1,321 @@
+        // ---------- windows privacy (v6.10.0, issue #25) ----------
+        //
+        // The privacy-relevant group policies of a Windows device, resolved from the Administrative Templates OF
+        // THAT DEVICE, with a small curated set of recommendations on top. This fragment owns NO vocabulary of its
+        // own: the recommendations, their groups, their reasons, the exclusions and the coverage numbers all come
+        // from `pv_get`/`pv_status`, so the pane cannot drift from what a run really writes.
+        //
+        // Three rules this pane has to keep, because they are the difference to a downloaded tweak list:
+        //  - the DEVICE is the authority. Every row is re-checked against that machine's own definitions, and a
+        //    policy this build does not define is reported instead of being written to a guessed path.
+        //  - "not set" and "never looked" are different states and are shown differently. Collapsing them is how
+        //    a device nobody ever read comes to look like a device with clean privacy settings.
+        //  - the GAP is stated: how many privacy policies this build has, how many of them this plugin has an
+        //    opinion about, and which categories nobody curated yet. A new Windows category shows up by itself.
+
+        /** @brief One phrase per state. A state the server invents later is shown verbatim, never as blank. */
+        function pvStateWord(st) {
+            var s = String(st || '');
+            return {
+                recommended: 'already the recommended value', differs: 'set to something else',
+                'not-set': 'not set on this device', 'never-listed': 'this device was never read',
+                missing: 'this build does not define it', defined: 'defined by this build'
+            }[s] || s || '?';
+        }
+
+        /** @brief The panel's colour language: green where the device already matches, amber where it differs or
+         *  was never read, red where a write would be refused or the build does not know the policy. */
+        function pvStateHtml(st) {
+            var s = String(st || '');
+            var good = (s === 'recommended') || (s === 'defined');
+            var bad = (s === 'missing');
+            return '<b style="color:' + (good ? '#1d7a3a' : (bad ? '#a33' : '#a57b00')) + '">' + esc(pvStateWord(s)) + '</b>';
+        }
+
+        /** @brief The allowed values of a row as one short sentence, so the recommendation is not a bare number. */
+        function pvAllowed(row) {
+            var a = (row && row.allowedValues) || [];
+            if (!a.length) { return '0 or 1'; }
+            return a.join(' / ');
+        }
+
+        /**
+         * @brief The gap report: what this build knows and this plugin has no opinion about. It is built from the
+         * device's OWN category census, so it needs no keyword list to be maintained - a category a future
+         * Windows release adds appears here by itself.
+         */
+        function pvGapHtml(pv) {
+            var c = pv && pv.census;
+            if (!c) {
+                return '<div class="hint" style="margin-top:6px">No category census for this device yet - <em>Check against this device</em> asks it what it defines, which is what makes this gap report possible.</div>';
+            }
+            var h = '<div class="mfacts">'
+                + '<div class="f"><span>Privacy policies on this build</span><b>' + esc(String(c.privacyPolicies)) + '</b></div>'
+                + '<div class="f"><span>This plugin has an opinion about</span><b>' + esc(String(((pv.counts || {}).total) || 0)) + '</b></div>'
+                + '<div class="f"><span>Categories in the census</span>' + esc(String(c.total || 0)) + '</div>'
+                + '</div>';
+            if ((c.uncovered || []).length) {
+                h += '<div class="hint" style="margin-top:6px"><b>No recommendation yet</b> for these privacy categories of this build - '
+                    + 'they are counted here so the gap is visible instead of silent:</div>'
+                    + '<div class="hint" style="margin-left:10px">'
+                    + c.uncovered.map(function (x) { return esc(x.name) + ' (' + esc(String(x.policies)) + ')'; }).join(', ')
+                    + '</div>';
+            }
+            return h;
+        }
+
+        /** @brief The Manage-dialog branch: one row per recommendation with what this device has and what is advised. */
+        function pvPane(dev, pv) {
+            var id = esc(dev.id || '');
+            var fact = function (label, value) { return '<div class="f"><span>' + label + '</span>' + value + '</div>'; };
+            if (!pv || pv.loaded !== true) {
+                return dlCard('Windows privacy', '<div class="hint" style="color:#a33">The curated privacy table could not be read'
+                    + (pv && pv.tableError ? (': ' + esc(pv.tableError)) : '.')
+                    + ' Nothing can be recommended without it, and nothing is guessed in its place.</div>');
+            }
+            if (pv.windows !== true) {
+                return dlCard('Windows privacy', '<div class="hint">Group policy is a Windows facility - a Linux device has no registry policies and no Administrative Templates, so there is nothing to recommend here.</div>');
+            }
+            var c = pv.counts || {};
+            var b = '<div class="mfacts">'
+                + fact('Recommendations', '<b>' + esc(String(c.total || 0)) + '</b>')
+                + fact('Already recommended', '<b style="color:#1d7a3a">' + esc(String(c.recommended || 0)) + '</b>')
+                + fact('Set to something else', '<b style="color:#a57b00">' + esc(String(c.differs || 0)) + '</b>')
+                + fact('Not set', esc(String(c.notSet || 0)))
+                + fact('Policy values read', pv.listed ? esc(String(pv.listTime || '')) : '<b style="color:#a57b00">never</b>')
+                + fact('Definitions of this build', pv.admxPolicies ? (esc(String(pv.admxPolicies)) + ' in ' + esc(String(pv.admxFiles)) + ' ADMX files') : '<span class="hint">not asked yet</span>')
+                + '</div>';
+            if (!pv.listed) {
+                b += '<div class="hint" style="margin-top:6px;color:#a57b00">Every row below says <b>never read</b>, not <b>clean</b>: this device\'s policy values have not been listed yet. Read them in the <em>Policy values</em> branch (or under Bulk operations) and this table fills in.</div>';
+            }
+            var av = pv.availability || {};
+            if (av.checked && (av.missing || []).length) {
+                b += '<div class="hint" style="margin-top:6px;color:#a33"><b>' + esc(String(av.missing.length)) + '</b> of the recommendations are NOT defined by this device\'s own Administrative Templates and will be reported, never written: '
+                    + esc(av.missing.join(', ')) + '. That is a Windows build difference, not an error.</div>';
+            } else if (av.checked) {
+                b += '<div class="hint" style="margin-top:6px;color:#1d7a3a">All ' + esc(String((av.defined || []).length)) + ' recommendations are defined by this device\'s own Administrative Templates.</div>';
+            }
+
+            b += '<h4 style="margin-top:12px">The recommendations</h4>'
+                + '<div class="hint">Tick what to write. At most ' + esc(String(pv.maxOps || 20)) + ' per run, because one run is ONE policy session on this device - apply one group at a time. Every value is written by the group-policy engine, which re-checks on the device that the path is under one of the two policy roots and reports the previous value, so the change can be undone.</div>'
+                + pvRowsHtml(pv, id);
+
+            b += '<div class="controls" style="margin-top:8px">'
+                + '<button class="rowbtn act" data-dlact="pvapply" data-id="' + id + '" data-help="dl.pvapply"' + dlDis() + '>Write the ticked values</button>'
+                + '<button class="rowbtn warn" data-dlact="pvrestore" data-id="' + id + '" data-help="dl.pvrestore"' + dlDis() + '>Remove the ticked values again</button>'
+                + '<button class="rowbtn" data-dlact="pvcheck" data-id="' + id + '" data-help="dl.pvcheck"' + dlDis() + '>Check against this device</button>'
+                + '<button class="rowbtn" data-dlact="pvrefresh" data-id="' + id + '" data-help="dl.pvrefresh">Refresh</button>'
+                + '</div>';
+
+            b += '<h4 style="margin-top:12px">What this build knows and this plugin does not recommend</h4>' + pvGapHtml(pv);
+            b += pvExcludedHtml(pv);
+            return dlCard('Windows privacy', b);
+        }
+
+        /** @brief The recommendation rows, grouped, each with what this device has and what is advised. */
+        function pvRowsHtml(pv, id) {
+            var rows = (pv && pv.rows) || [];
+            var groups = (pv && pv.groups) || [];
+            var byGroup = Object.create(null);
+            rows.forEach(function (r) {
+                if (!byGroup[r.group]) { byGroup[r.group] = []; }
+                byGroup[r.group].push(r);
+            });
+            var h = '<div class="table-container" style="max-height:340px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default;width:26px"></th><th style="cursor:default">Policy</th>'
+                + '<th style="cursor:default;width:110px">This device</th><th style="cursor:default;width:110px">Recommended</th>'
+                + '<th style="cursor:default">Why</th></tr></thead><tbody>';
+            groups.forEach(function (g) {
+                var list = byGroup[g.name] || [];
+                if (!list.length) { return; }
+                h += '<tr><td><input type="checkbox" class="pv-all" data-dlact="pvall" data-group="' + esc(g.name) + '" data-help="dl.pvall"></td>'
+                    + '<td colspan="4"><b>' + esc(g.name) + '</b> <span class="hint">(' + list.length + ')</span></td></tr>';
+                list.forEach(function (r) {
+                    h += '<tr><td><input type="checkbox" class="pv-row" value="' + esc(r.id) + '" data-group="' + esc(r.group) + '" data-help="dl.pvrow"></td>'
+                        + '<td>' + esc(r.id) + '<div class="hint">' + esc(r.valueName) + '</div></td>'
+                        + '<td>' + pvStateHtml(r.state) + (r.current !== '' ? ('<div class="hint">= ' + esc(r.current) + '</div>') : '') + '</td>'
+                        + '<td><b>' + esc(r.recommend) + '</b><div class="hint">of ' + esc(pvAllowed(r)) + '</div></td>'
+                        + '<td class="hint">' + esc(r.note || '') + (r.caveat ? ('<div style="color:#a57b00">' + esc(r.caveat) + '</div>') : '') + '</td></tr>';
+                });
+            });
+            return h + '</tbody></table></div>';
+        }
+
+        /** @brief What the table deliberately does NOT recommend, with the reason - carried by the server, so the
+         * pane cannot drift from what the routes accept. */
+        function pvExcludedHtml(pv) {
+            var ex = (pv && pv.excluded) || [];
+            if (!ex.length) { return ''; }
+            return '<div style="margin-top:10px"><button class="small" data-dlact="pvnotby" data-help="dl.pvnotby">Deliberately not recommended ('
+                + ex.length + ', with the reason)</button><div id="pvNotByBody" style="display:none;margin-top:6px">'
+                + ex.map(function (x) {
+                    return '<div style="margin-bottom:6px"><strong>' + esc(x.policy) + '</strong><div class="hint">' + esc(x.reason) + '</div></div>';
+                }).join('') + '</div></div>';
+        }
+
+        /** @brief The ticked recommendation ids of one scope, and the honest refusal when there are too many. */
+        function pvTicked(scope) {
+            var out = [];
+            var host = scope || document;
+            if (!host || typeof host.querySelectorAll !== 'function') { return out; }
+            var boxes = host.querySelectorAll('.pv-row');
+            if (!boxes || !boxes.length) { return out; }
+            for (var i = 0; i < boxes.length; i++) { if (boxes[i].checked) { out.push(String(boxes[i].value || '')); } }
+            return out;
+        }
+
+        /** @brief The actions of that branch. Writing goes through the group-policy engine, so this fragment
+         * builds no script, opens no session and knows no registry path of its own. */
+        function pvAct(act, id, b) {
+            if (act === 'pvrefresh') { dlLoadDlg(id, true); return; }
+            if (act === 'pvnotby') {
+                var body = $('pvNotByBody');
+                if (body) { body.style.display = (body.style.display === 'none') ? '' : 'none'; }
+                return;
+            }
+            if (act === 'pvall') {
+                // a group checkbox ticks every recommendation of that group - the largest curated group has 18
+                // entries, so a whole group always fits inside the per-run cap
+                var sc0 = dlScopeOf(b);
+                if (!sc0) { return; }
+                var g = b.getAttribute('data-group') || '';
+                var on = !!b.checked;
+                var rows = sc0.querySelectorAll('.pv-row');
+                for (var i = 0; i < rows.length; i++) {
+                    if ((rows[i].getAttribute('data-group') || '') === g) { rows[i].checked = on; }
+                }
+                return;
+            }
+            if (act === 'pvcheck') {
+                post('pv_check', { nodeIds: id }).then(function (d) {
+                    if (d.error) { dlSay(d.error, false); return; }
+                    dlSay('Asked this device what it defines: ' + (d.names || 0) + ' recommendations plus its whole category census, in ONE run. It writes nothing. Measured at about three seconds.', true);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 7000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+            if (act === 'pvapply' || act === 'pvrestore') {
+                var scope = dlScopeOf(b);
+                var ids = pvTicked(scope);
+                if (!ids.length) { dlSay('Tick at least one recommendation first.', false); return; }
+                var restore = (act === 'pvrestore');
+                var what = restore ? 'REMOVE the values of' : 'WRITE the recommended values of';
+                if (!window.confirm(what + ' ' + ids.length + ' polic' + (ids.length === 1 ? 'y' : 'ies') + ' on this device?'
+                    + String.fromCharCode(10) + String.fromCharCode(10) + ids.join(', ')
+                    + String.fromCharCode(10) + String.fromCharCode(10)
+                    + (restore
+                        ? 'Removing a value gives the setting back to Windows\' own default and to whatever a domain policy defines.'
+                        : 'The group-policy engine reports the previous value of every policy it changes, so this can be undone. On a domain member a domain policy overwrites a local value at the next refresh.'))) { return; }
+                post('pv_apply', { nodeIds: id, entries: ids.join(','), riskAck: 'true', mode: restore ? 'restore' : 'recommend' }).then(function (d) {
+                    if (d.error) { dlSay(d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                    dlSay((restore ? 'Removal' : 'Write') + ' started: ' + d.ops + ' polic' + (d.ops === 1 ? 'y' : 'ies') + ' on ' + d.started + ' device(s).' + (sk ? (' Skipped: ' + sk) : ''), true);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 6000);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
+        }
+
+        // --- the bulk side of the same recommendations: one run per selected device ---
+        // (deliberately NOT a dashed area banner: tools/test-views.js slices one JS area out of the composed
+        // script by that ten-dash prefix, so a second one inside the same file - even inside a comment that only
+        // QUOTES it - would silently hide the rest of the area from every structural assertion.)
+
+        /** @brief The bulk pane's own controls: which group to write, and whether to write or to remove. */
+        function pvBulkControls(pv) {
+            var groups = (pv && pv.groups) || [];
+            var h = '<div class="mbar"><span class="hint">What to run:</span>'
+                + '<select id="bkPvMode" class="filter-select" data-help="bk.pvmode">'
+                + '<option value="recommend">write the recommended values</option>'
+                + '<option value="restore">remove the values again (back to the Windows default)</option></select>'
+                + '<span class="hint">Which group:</span><select id="bkPvGroup" class="filter-select" data-help="bk.pvgroup">'
+                + groups.map(function (g) { return '<option value="' + esc(g.name) + '">' + esc(g.name) + ' (' + g.entries.length + ')</option>'; }).join('')
+                + '</select></div>'
+                + '<div id="bkPvList" style="margin-top:6px"></div>'
+                + '<div id="bkPvState" class="hint"></div>';
+            return h;
+        }
+
+        /** @brief Fill the bulk pane from the server's own answer, so it cannot drift from what a run writes. */
+        function pvFillBulk() {
+            var info = $('bkPvState');
+            var list = $('bkPvList');
+            post('pv_status', { refresh: '1' }).then(function (d) {
+                if (!d || d.loaded !== true) {
+                    if (info) { info.innerHTML = '<span style="color:#a33">' + esc((d && d.tableError) || 'The curated privacy table could not be read.') + '</span>'; }
+                    return;
+                }
+                var t = d.table || {};
+                var cov = t.coverage || {};
+                pvBulkTable = t;
+                // the group select is filled from the server's own table, never from a copy in this file
+                var gsel = $('bkPvGroup');
+                if (gsel) {
+                    var keep = gsel.value;
+                    gsel.innerHTML = (t.groups || []).map(function (g) {
+                        return '<option value="' + esc(g.name) + '">' + esc(g.name) + ' (' + g.entries.length + ')</option>';
+                    }).join('');
+                    if (keep) { gsel.value = keep; }
+                }
+                if (info) {
+                    info.innerHTML = '<b>' + esc(String(cov.recommended || 0)) + '</b> curated recommendations, each validated against a real Administrative Templates set before it was allowed into the table. '
+                        + 'The device is the authority: every value is written by the group-policy engine, which re-checks on the device that the path is under one of the two policy roots and reports the previous value. '
+                        + 'Table generated ' + esc(String((t.source && t.generated) || t.generated || '')) + ' from ' + esc(String((t.source && t.admxFiles) || '')) + ' ADMX files.';
+                }
+                if (list) { list.innerHTML = pvBulkGroupHtml(t, (($('bkPvGroup') || {}).value || '')); }            }).catch(function (e) { if (info) { info.textContent = e.message; } });
+        }
+
+        /** @type {object|null} the table the bulk pane currently shows - filled by pvFillBulk, read by pvBulkRun. */
+        var pvBulkTable = null;
+
+        /** @brief The rows of one group, so an admin sees exactly which values a fleet run would write. */
+        function pvBulkGroupHtml(t, groupName) {
+            var entries = ((t && t.entries) || []).filter(function (e) { return !groupName || e.group === groupName; });
+            if (!entries.length) { return '<div class="hint">No recommendation in that group.</div>'; }
+            var h = '<div class="table-container" style="max-height:240px;overflow:auto"><table>'
+                + '<thead><tr><th style="cursor:default">Policy</th><th style="cursor:default;width:110px">Value written</th>'
+                + '<th style="cursor:default">Why - and what to watch out for</th></tr></thead><tbody>';
+            entries.forEach(function (e) {
+                h += '<tr><td>' + esc(e.id || e.policyName) + '<div class="hint">' + esc(e.valueName) + '</div></td>'
+                    + '<td><b>' + esc(String(e.recommend)) + '</b></td>'
+                    + '<td class="hint">' + esc(e.note || '') + (e.caveat ? ('<div style="color:#a57b00">' + esc(e.caveat) + '</div>') : '') + '</td></tr>';
+            });
+            return h + '</tbody></table></div>';
+        }
+
+        /** @brief The fleet run: ONE group at a time, because one run is one policy session per device. */
+        function pvBulkRun(ids, csv) {
+            var mode = (($('bkPvMode') || {}).value) || 'recommend';
+            var groupName = (($('bkPvGroup') || {}).value) || '';
+            if (!pvBulkTable) { showMsg('bkMsg', 'The privacy table is still loading - try again in a moment.', false); return; }
+            var entries = (pvBulkTable.entries || []).filter(function (e) { return !groupName || e.group === groupName; });
+            if (!entries.length) { showMsg('bkMsg', 'That group holds no recommendation.', false); return; }
+            var maxOps = ((pvBulkTable.coverage && pvBulkTable.maxOps) || 20);
+            if (entries.length > maxOps) {
+                showMsg('bkMsg', 'That group holds ' + entries.length + ' recommendations but one run carries at most ' + maxOps + ' - apply it in parts.', false);
+                return;
+            }
+            var names = entries.map(function (e) { return e.id || e.policyName; });
+            var what = (mode === 'restore') ? 'REMOVE the values of' : 'WRITE the recommended values of';
+            if (!window.confirm(what + ' ' + names.length + ' polic' + (names.length === 1 ? 'y' : 'ies') + ' on ' + ids.length + ' selected online Windows device(s)?'
+                + String.fromCharCode(10) + String.fromCharCode(10) + names.join(', ')
+                + String.fromCharCode(10) + String.fromCharCode(10)
+                + 'One run per device, through the group-policy engine. Every device re-checks the two writable roots itself and reports the previous value of every policy it changes, so the change can be undone. Offline, non-Windows and busy devices are reported as skipped, never queued.')) { return; }
+            post('pv_apply', { nodeIds: csv, entries: names.join(','), riskAck: 'true', mode: mode }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                var sk = (d.skipped || []).map(function (x) { return String(x.node).split('/').pop() + ' (' + x.reason + ')'; }).join(', ');
+                showMsg('bkMsg', 'Privacy ' + ((mode === 'restore') ? 'removal' : 'write') + ' started: ' + d.ops + ' polic' + (d.ops === 1 ? 'y' : 'ies')
+                    + ' on ' + d.started + ' device(s).' + (sk ? (' Skipped: ' + sk) : ''), true);
+                bkAfterRun({ started: true }, 0);
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        // Choosing another group re-renders the row list, because a fleet write has to show exactly which values
+        // it would write BEFORE anybody confirms it. Delegated on #bkPane beside the register's own handlers, and
+        // it ignores every other element so the two cannot interfere.
+        $('bkPane').addEventListener('change', function (e) {
+            if (!e.target || e.target.id !== 'bkPvGroup') { return; }
+            if (!pvBulkTable) { return; }
+            var h = $('bkPvList');
+            if (h) { h.innerHTML = pvBulkGroupHtml(pvBulkTable, e.target.value || ''); }
+        });

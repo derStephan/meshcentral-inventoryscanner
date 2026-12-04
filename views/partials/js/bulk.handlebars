@@ -114,7 +114,8 @@
                     key: 'policy', label: 'Group policy', items: [
                         { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
-                        { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' }
+                        { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' },
+                        { key: 'pvset', label: 'Apply recommended privacy settings', help: 'bk.pvset', fit: win, online: true, why: 'Windows privacy settings are group policies, and group policy is a Windows facility' }
                     ]
                 },
                 {
@@ -278,6 +279,9 @@
             } else if (key === 'asset') {
                 extra = '<div class="hint">This is the only action that lets data LEAVE the server, and it works from what is stored - the devices do not have to be online. The target, the credentials and the mapping are configured under Settings &gt; Asset management.</div>';
             }
+            else if (key === 'pvset') {
+                extra = pvBulkControls({ groups: [] });
+            }
             else if (key === 'icall') {
                 extra = '<div id="bkIcState" class="hint"></div>'
                     + '<div id="bkIcList" style="margin-top:6px"></div>';
@@ -306,6 +310,7 @@
             // the select is filled once the pane exists in the DOM - it lists the stored templates with what
             // each one writes, so an admin can see the difference before running, not after
             if (key === 'icall') { icFillBulk(); }
+            if (key === 'pvset') { pvFillBulk(); }
             if (key === 'dtapply') { dtFillBulkSelect(); }
             var ref = $('bkOsRef');
             if (ref) {
@@ -324,6 +329,7 @@
             }
             switch (key) {
                 case 'icall': return 'Runs the information collection on every selected online device now, once: ONE run per device that walks the collections selected under Settings &gt; General one at a time, each through the engine that owns it with that engine\'s own script, session, marker and store - so on the wire this is indistinguishable from pressing Read in each of those branches. Every collection runs at a LOWERED PROCESS PRIORITY on the device, two devices are collected at a time, and offline, unsupported and busy devices are reported as skipped with a reason, never queued. The list below is the server\'s own answer, so this pane cannot drift from what a run really does - including the six runs that are deliberately never automatic. Nothing is written on any device, so no name is typed and nothing is acknowledged.';
+                case 'pvset': return 'Writes ONE group of curated privacy recommendations to every selected online Windows device, one run per device, through the group-policy engine - so the two writable registry roots are re-checked ON each device, every result names the previous value of every policy it changed, and a domain policy still overwrites a local value at the next refresh. The recommendations are not a downloaded tweak list: the AUTHORITY is each device\'s own Administrative Templates, which is why they cannot go stale with a Windows update and why a policy this build does not define is reported instead of written to a guessed path. One group per run because one run is ONE policy session per device. Removing the values again gives every setting back to the Windows default. Offline, non-Windows and busy devices are reported as skipped, never queued.';
                 case 'appupdates': return 'Runs the winget update on the selected ONLINE Windows devices: every pending package except the ones on the ignore list. Nothing reboots a device; a pending restart is only reported.';
                 case 'osupdate': return 'Installs the pending operating-system updates. Windows uses the built-in Windows Update agent (feature upgrades excluded), Linux the distribution package manager. Never reboots - a needed restart is reported per device.';
                 case 'osupgrade': return 'Upgrades to the NEXT operating-system release (Windows 10 to the current Windows 11 release, Ubuntu to the next LTS) - only devices that are provably outdated and have an upgrade path. This run does not reboot; the device must be restarted afterwards, so plan a maintenance window.';
@@ -517,6 +523,7 @@
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
+            if (key === 'pvset') { pvBulkRun(ids, csv); return; }
             if (key === 'dtapply') { dtBulkRun(); return; }
             if (key === 'gpforce') {
                 if (!window.confirm('Force ' + ids.length + ' selected online device(s) to re-read their policy now (gpupdate /force)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'About 75 seconds per device, all runs in parallel. Nothing is written by this plugin, but each device applies the policy the domain and the local machine define.')) { return; }

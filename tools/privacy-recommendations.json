@@ -1,0 +1,427 @@
+{
+  "_comment": [
+    "The EDITORIAL half of the Windows privacy layer (v6.10.0, issue #25). Everything in this file is an opinion",
+    "written by this project; every FACT beside it (registry key, value name, value type, the enumerated values",
+    "and their labels, whether the policy exists at all) comes from the Administrative Templates of the device",
+    "and is measured by tools/gen-privacy-table.js at generation time and re-checked by the device at run time.",
+    "",
+    "WHY THIS SPLIT: a name is stable, a meaning is not. Every `value` below was read off Microsoft's own",
+    "explainText for that policy on a real Windows 11 (224 ADMX, 3560 policies) - never inferred from the policy",
+    "name, because the names lie in both directions: `DisableWindowsConsumerFeatures` means Enabled = the feature",
+    "is OFF, while `LimitEnhancedDiagnosticDataWindowsAnalytics` means 1 = collection ON and 0 = collection OFF.",
+    "Four plausible-sounding names turned out not to exist on this build at all (DisableSyncMySettings,",
+    "AllowActivityContinuation, DisableLocation, DisableSensors), which is exactly why the runtime validates every",
+    "entry against the device's own ADMX and reports a missing one instead of writing to a guessed path.",
+    "",
+    "LICENCE: the policy names, registry keys, value names, value types and enumerated values are facts and are",
+    "not copyrightable expression; the `note`, `caveat` and `reason` texts below are written by this project.",
+    "Category structure and display names were observed in Microsoft Administrative Templates, (c) Microsoft",
+    "Corporation, referenced under CC-BY-4.0 terms with attribution; no Microsoft prose is copied into this file.",
+    "",
+    "An entry the device does not define is NOT an error and is NOT silently dropped: the plugin reports it per",
+    "device as 'this build does not define that policy', which is how a Windows upgrade shows up instead of",
+    "quietly writing to a path that no longer means anything."
+  ],
+
+  "recommend": [
+    {
+      "policy": "AllowTelemetry",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "How much diagnostic data Windows sends. 1 = required data only, 3 = required plus optional.",
+      "caveat": "The stricter value 0 (no diagnostic data at all) is supported ONLY on Enterprise, Education and Server editions per Microsoft's own help text - on Pro it has no effect, which is why 1 is recommended here."
+    },
+    {
+      "policy": "LimitEnhancedDiagnosticDataWindowsAnalytics",
+      "value": "0",
+      "group": "Diagnostic data",
+      "note": "Limits the enhanced diagnostic data sent for Desktop Analytics to the minimum. INVERTED: 1 turns the collection ON, 0 turns it OFF.",
+      "caveat": "Microsoft's help text describes this as one of four policies that belong together (with AllowTelemetry, LimitDumpCollection and LimitDiagnosticLogCollection). Setting it alone is allowed but incomplete."
+    },
+    {
+      "policy": "DisableAdvertisingId",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Turns off the advertising ID, which is what lets apps show personalised ads and follow a user across them.",
+      "caveat": "The registry value is named DisabledByGroupPolicy, so 1 means the advertising ID is OFF - the opposite polarity of the 'Allow ...' policies beside it. Microsoft's help text for the related AllowTelemetry policy notes the advertising ID is not offered on Enterprise and Education editions at all."
+    },
+    {
+      "policy": "AllowDeviceNameInDiagnosticData",
+      "value": "0",
+      "group": "Diagnostic data",
+      "note": "Whether the device NAME is included in the diagnostic data sent to Microsoft. 0 keeps it out.",
+      "caveat": "The registry value is named AllowDeviceNameInTelemetry, not like the policy - the device resolves the real name."
+    },
+    {
+      "policy": "LimitDiagnosticLogCollection",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Stops additional diagnostic LOGS from being collected when Microsoft wants more detail about a problem.",
+      "caveat": "Only relevant while optional diagnostic data is allowed at all; it is the second of the four policies Microsoft groups together."
+    },
+    {
+      "policy": "LimitDumpCollection",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Limits crash reporting to kernel minidumps and user-mode triage dumps instead of full or heap dumps, which can contain document content.",
+      "caveat": "Troubleshooting a crash gets harder - a full dump is what a vendor usually asks for."
+    },
+    {
+      "policy": "DoNotShowFeedbackNotifications",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Stops the Windows feedback app from asking users for their opinion.",
+      "caveat": ""
+    },
+    {
+      "policy": "DisableOneSettingsDownloads",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Stops Windows from contacting the OneSettings service, which is where it fetches its cloud-controlled configuration.",
+      "caveat": "Some Microsoft features that are configured from the cloud stop receiving updates."
+    },
+    {
+      "policy": "DisableEnterpriseAuthProxy",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Stops the Connected User Experiences and Telemetry service from automatically using an authenticated proxy to reach Microsoft. 1 = do not use it.",
+      "caveat": "In a network where only an authenticated proxy reaches the internet this can leave telemetry traffic failing loudly instead of quietly leaving."
+    },
+    {
+      "policy": "ConfigureTelemetryOptInChangeNotification",
+      "value": "1",
+      "group": "Diagnostic data",
+      "note": "Suppresses the notification that tells the user the diagnostic-data setting changed.",
+      "caveat": "This HIDES a change from the user. Include it only where the organisation announces such changes itself - transparency is a privacy feature too."
+    },
+    {
+      "policy": "DisableWindowsConsumerFeatures",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Turns off personalised Microsoft recommendations and Microsoft-account notifications.",
+      "caveat": "Microsoft's help text states this applies ONLY to Enterprise and Education SKUs - on Pro the policy exists but does nothing, and the plugin reports that rather than pretending."
+    },
+    {
+      "policy": "DisableSoftLanding",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Stops the contextual Windows tips. Microsoft's help text says it uses diagnostic data to choose them.",
+      "caveat": ""
+    },
+    {
+      "policy": "DisableCloudOptimizedContent",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Makes Windows show its built-in fallback content instead of content fetched for the cloud.",
+      "caveat": ""
+    },
+    {
+      "policy": "DisableConsumerAccountStateContent",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Stops cloud consumer-account-state content in Windows experiences.",
+      "caveat": ""
+    },
+    {
+      "policy": "DisableGetStarted",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Stops the Get Started experience from launching, and its background tasks from running.",
+      "caveat": "A first-run machine loses its guided introduction."
+    },
+    {
+      "policy": "DisableCopilotPinScreen",
+      "value": "1",
+      "group": "Consumer features",
+      "note": "Stops the Microsoft 365 Copilot recommendation screen at sign-in. Microsoft's help text is explicit that this does NOT disable Copilot itself and does not affect licensing.",
+      "caveat": ""
+    },
+    {
+      "policy": "AllowCortana",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Turns Cortana off. Microsoft's help text notes the local search keeps working without it.",
+      "caveat": ""
+    },
+    {
+      "policy": "AllowCortanaAboveLock",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Requires the machine to be unlocked before Cortana can be used by voice - voice control on a locked screen is an attack surface.",
+      "caveat": ""
+    },
+    {
+      "policy": "AllowSearchToUseLocation",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Stops Search and Cortana from using location data for their results.",
+      "caveat": ""
+    },
+    {
+      "policy": "AllowCloudSearch",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Stops the search from querying cloud sources such as OneDrive and SharePoint. 0 = off, 1 = on, 2 = the user decides.",
+      "caveat": "Users lose cloud results in the Windows search box."
+    },
+    {
+      "policy": "DisableWebSearch",
+      "value": "1",
+      "group": "Search & Cortana",
+      "note": "Removes the web from the Windows desktop search.",
+      "caveat": ""
+    },
+    {
+      "policy": "DoNotUseWebResults",
+      "value": "1",
+      "group": "Search & Cortana",
+      "note": "Stops search queries from being sent to the web and web results from being shown. Enabled = no web queries.",
+      "caveat": "The registry value is named ConnectedSearchUseWeb, the opposite of the policy name - the device resolves the real name."
+    },
+    {
+      "policy": "SearchPrivacy",
+      "value": "3",
+      "group": "Search & Cortana",
+      "note": "What the search shares with Bing: 1 = user information AND exact location, 2 = user information, 3 = anonymous only.",
+      "caveat": ""
+    },
+    {
+      "policy": "AllowIndexingEncryptedStoresOrItems",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Stops the indexer from DECRYPTING encrypted items in order to index their content.",
+      "caveat": "Encrypted files stop appearing in search results."
+    },
+    {
+      "policy": "PreventIndexingEmailAttachments",
+      "value": "1",
+      "group": "Search & Cortana",
+      "note": "Keeps the content of e-mail attachments out of the index - Microsoft's own help text recommends it when third-party document filters are not trusted.",
+      "caveat": "Attachment content stops being searchable."
+    },
+    {
+      "policy": "AllowSearchHighlights",
+      "value": "0",
+      "group": "Search & Cortana",
+      "note": "Turns off the dynamic highlight content in the search box.",
+      "caveat": "The registry value is named EnableDynamicContentInWSB - again the opposite of the policy name."
+    },
+    {
+      "policy": "UploadUserActivities",
+      "value": "0",
+      "group": "Activity",
+      "note": "Stops published user activities from being uploaded. The change takes effect immediately.",
+      "caveat": "Deleting activities already uploaded is a separate setting and is not affected by this one."
+    },
+    {
+      "policy": "DisableSettingSync",
+      "valueName": "DisableSettingSyncUserOverride",
+      "value": "1",
+      "group": "Activity",
+      "note": "Keeps this machine out of settings synchronisation entirely and turns the option off in the settings app.",
+      "caveat": "The registry value is named DisableSettingSyncUserOverride. Users lose roaming settings across their machines."
+    },
+    {
+      "policy": "LetAppsAccessLocation",
+      "valueName": "LetAppsAccessLocation",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not use location. 0 = the user decides, 1 = force allow, 2 = force deny.",
+      "caveat": "FORCE DENY applies to every app on the device - maps, weather and anything else that needs a position stop working. Set 0 instead where users should decide."
+    },
+    {
+      "policy": "LetAppsAccessCamera",
+      "valueName": "LetAppsAccessCamera",
+      "value": "0",
+      "group": "App access",
+      "note": "Whether Windows apps may use the camera.",
+      "caveat": "Deliberately left at 0 (the user decides): force-denying the camera fleet-wide breaks every video call. Raise it to 2 only where that is the intended policy."
+    },
+    {
+      "policy": "LetAppsAccessMicrophone",
+      "valueName": "LetAppsAccessMicrophone",
+      "value": "0",
+      "group": "App access",
+      "note": "Whether Windows apps may use the microphone.",
+      "caveat": "Deliberately left at 0 for the same reason as the camera: force-deny breaks every call and dictation."
+    },
+    {
+      "policy": "LetAppsAccessContacts",
+      "valueName": "LetAppsAccessContacts",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read the address book.",
+      "caveat": "Mail and calendar apps that read local contacts lose that."
+    },
+    {
+      "policy": "LetAppsAccessCallHistory",
+      "valueName": "LetAppsAccessCallHistory",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read the call history of a paired phone.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessEmail",
+      "valueName": "LetAppsAccessEmail",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read e-mail.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessMessaging",
+      "valueName": "LetAppsAccessMessaging",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read or send messages.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessAccountInfo",
+      "valueName": "LetAppsAccessAccountInfo",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read account information.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessMotion",
+      "valueName": "LetAppsAccessMotion",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read motion sensors.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessGazeInput",
+      "valueName": "LetAppsAccessGazeInput",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not use eye-tracking devices.",
+      "caveat": "Assistive technology that relies on an eye tracker stops working - check before applying this fleet-wide."
+    },
+    {
+      "policy": "LetAppsAccessHumanPresence",
+      "valueName": "LetAppsAccessHumanPresence",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not use human-presence sensing (whether somebody is at the device).",
+      "caveat": "Presence-based auto-lock and wake stop working."
+    },
+    {
+      "policy": "LetAppsAccessSystemAIModels",
+      "valueName": "LetAppsAccessSystemAIModels",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not use the system AI models.",
+      "caveat": "A policy that did not exist before recent Windows 11 builds - which is the point of reading the device instead of a static list."
+    },
+    {
+      "policy": "LetAppsAccessGraphicsCaptureProgrammatic",
+      "valueName": "LetAppsAccessGraphicsCaptureProgrammatic",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not capture the screen programmatically.",
+      "caveat": "Screen-sharing and screenshot tools stop working - test before a fleet-wide run."
+    },
+    {
+      "policy": "LetAppsAccessGraphicsCaptureWithoutBorder",
+      "valueName": "LetAppsAccessGraphicsCaptureWithoutBorder",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not capture the screen without the yellow capture border.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsAccessBackgroundSpatialPerception",
+      "valueName": "LetAppsAccessBackgroundSpatialPerception",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not use spatial perception in the background.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsGetDiagnosticInfo",
+      "valueName": "LetAppsGetDiagnosticInfo",
+      "value": "2",
+      "group": "App access",
+      "note": "Windows apps may not read diagnostic information about other apps.",
+      "caveat": ""
+    },
+    {
+      "policy": "LetAppsRunInBackground",
+      "valueName": "LetAppsRunInBackground",
+      "value": "0",
+      "group": "App access",
+      "note": "Whether Windows apps may run in the background.",
+      "caveat": "Deliberately left at 0: force-denying background execution breaks live tiles, notifications and background sync for every app at once. It is a battery and data choice, not only a privacy one."
+    },
+    {
+      "policy": "NotifyWhenAppsRequestAccess",
+      "value": "1",
+      "group": "App access",
+      "note": "Shows the user a consent dialog when an app requests access that a parent control blocks. Users cannot turn this off.",
+      "caveat": "This is transparency rather than restriction - it tells the user that something was asked for."
+    }
+  ],
+
+  "excluded": [
+    {
+      "policy": "AllowCommercialDataPipeline",
+      "reason": "Deprecated by Microsoft's own help text: 'works only on Windows 10 version 1809; setting this policy has no effect on other supported versions'. Recommending it would write a value that does nothing."
+    },
+    {
+      "policy": "AllowWUfBCloudProcessing",
+      "reason": "Deprecated by Microsoft's own help text: Windows 10 version 1809 only."
+    },
+    {
+      "policy": "AllowBuildPreview",
+      "reason": "Microsoft's help text: supported only up to Windows 10 version 1703. Insider-preview enrolment is controlled elsewhere on current builds."
+    },
+    {
+      "policy": "DisableDiagnosticDataViewer",
+      "reason": "The name reads like privacy and is the opposite: it hides FROM THE USER what Microsoft collected on that machine. Transparency is part of privacy, so this is deliberately not recommended. An administrator who wants it can still set it per device."
+    },
+    {
+      "policy": "ConfigureTelemetryOptInSettingsUx",
+      "reason": "Disables the diagnostic-data settings page in BOTH directions - the user can then neither raise nor lower the level. Locking the level is done by AllowTelemetry itself, which is recommended."
+    },
+    {
+      "policy": "DisableWindowsSpotlightFeatures",
+      "reason": "User scope, not machine scope: this agent runs as a service and would only ever change it for the account it runs as, which is not the signed-in user. The plugin already refuses to pretend otherwise."
+    },
+    {
+      "policy": "PreventUnwantedAddins",
+      "reason": "A LIST policy: its content is a set of entries, not one value, so it cannot be expressed as the single registry value this engine writes."
+    },
+    {
+      "policy": "PreventIndexingCertainPaths_1",
+      "reason": "A LIST policy - same reason as PreventUnwantedAddins."
+    },
+    {
+      "policy": "DefaultIndexedPaths_1",
+      "reason": "A LIST policy - same reason as PreventUnwantedAddins."
+    },
+    {
+      "policy": "DefaultExcludedPaths_1",
+      "reason": "A LIST policy - same reason as PreventUnwantedAddins."
+    },
+    {
+      "policy": "DisableSyncMySettings",
+      "reason": "Not defined on the measured Windows 11 build at all. Recorded so the absence is a decision on the record and not an oversight - the equivalent is DisableSettingSync."
+    },
+    {
+      "policy": "AllowActivityContinuation",
+      "reason": "Not defined on the measured Windows 11 build at all."
+    },
+    {
+      "policy": "DisableLocation",
+      "reason": "Not defined on the measured Windows 11 build at all - location is controlled per app (LetAppsAccessLocation) and for search (AllowSearchToUseLocation)."
+    },
+    {
+      "policy": "DisableSensors",
+      "reason": "Not defined on the measured Windows 11 build at all - motion sensing is LetAppsAccessMotion."
+    }
+  ]
+}

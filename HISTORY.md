@@ -2300,3 +2300,156 @@ v6.9.1: read the Administrative Templates correctly - a category-only ADMX no lo
   null guard in BOTH the list script and the admx search script and its position before the counter it guards.
 
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.9.0 -> 6.9.1).
+
+---
+
+v6.10.0: Windows privacy management - the device's own Administrative Templates are the authority, a small curated table is the opinion, and the gap between them is reported instead of hidden (issue #25) (this release)
+
+- The issue asks for the privacy settings that tools like O&O ShutUp10 or the Chris Titus Tech winutil change,
+  manageable per device, in bulk and as a template, and asks for a "regularly curated list with a matching
+  license" to be downloaded - warning itself that otherwise the feature "will deprecate rather quickly because
+  MS is constantly changing and adding bad stuff". Every downloadable candidate was examined and each one fails
+  on exactly one axis: winutil is MIT but its config/tweaks.json is NOT VALID JSON (295 raw control characters
+  inside string literals, the first at byte offset 2204, so JSON.parse refuses it) and only 36.4 % of its 121
+  registry writes are under the two roots this plugin may write; privacy.sexy is AGPL-3.0 and 100 % scripts; the
+  Microsoft Security Compliance Toolkit is structurally ideal (95.8 % under the two roots, flat regex-safe XML,
+  per Windows release) but "All rights reserved"; the GPO reference spreadsheet is licensed for "internal,
+  reference purposes" only; the DISA STIGs have the cleanest licence of all (US Government work, 17 U.S.C. 105)
+  but are a security list at 67.7 %; the Policy CSP documentation is the richest content but its GitHub
+  repository has been DELETED so nothing is pinnable; and dooblpls/json-gpo has the ideal shape (3580 policies,
+  98.9 % under the two roots) but an unverifiable licence - the README claims MIT while there is no LICENSE
+  file, no copyright holder and a broken link. Microsoft also deleted Microsoft/WindowsAutopatchIntune, so any
+  design that loads from a Microsoft repository at runtime stands on sand.
+
+- So the authority is the device, and that is measured rather than assumed. On a real Windows 11 the 224 ADMX
+  files define 3560 policies (1723 Machine / 1085 Both / 753 User) in 382 categories, and 3621 of their 3672
+  registry keys (98.6 %) lie under the two roots the group-policy engine already writes - only 51 are elsewhere
+  and none of them is a privacy setting. A category filter finds 367 privacy-relevant policies, 321 of them
+  machine-scope, and 309 machine-scope and writable. That source needs no download, carries no licence question,
+  and CANNOT GO STALE because it ships with the build it runs on - which the data proves: this machine's
+  AppPrivacy category contains LetAppsAccessSystemAIModels, LetAppsAccessHumanPresence,
+  LetAppsAccessGraphicsCaptureProgrammatic and LetAppsAccessGazeInput, which no 2024/2025-era list contains.
+  winutil is thereby demoted from SOURCE to a one-time inspiration for the curated layer, and its invalid JSON
+  stops mattering because the repair runs once, in a tool, under review - never at runtime on a server.
+
+- THREE LAYERS, because "no maintenance" and "no false security" pull in opposite directions. (1) THE DEVICE is
+  the inventory: gp_admx, extended in this release, answers what a build defines with its key, value names,
+  value type and the values that mean enabled or disabled, resolved from the ADML of a language that machine
+  actually has. (2) privacy-table.json is a small curated OPINION: 46 recommendations in five groups (diagnostic
+  data, consumer features, search and Cortana, activity, app access), each with an own-written note and a caveat
+  where one is due. (3) THE GAP IS REPORTED: the census says how many privacy policies this build has, the table
+  says how many this plugin has an opinion about, and the categories nobody curated yet are named - so a Windows
+  upgrade that adds a category becomes visible instead of silently missing. An omission nobody wrote down is
+  indistinguishable from an oversight, which is the rule IC_EXCLUDED and BN_NOT_BY_NAME already follow.
+
+- gp_admx grew two modes beside the free-text search, because one run has to answer a whole inventory: a BATCHED
+  exact-name lookup (`names`, up to GP_MAX_ADMX_NAMES 200; one unusable name refuses the whole list, since a
+  silently dropped name would answer "this device does not define that policy") and a CATEGORY CENSUS
+  (`census:'true'`, one row per category with its policy count). Both measured at ~3.3 s per run regardless of
+  mode, against ~14 minutes for 274 single searches - which is what makes a per-device privacy inventory
+  possible at all. The census is internally consistent: its category counts sum to exactly the policy count,
+  with 0 policies unaccounted for. New stored fields admxNames/admxCensus/admxCategories, carried over like the
+  other admx fields so a later listing cannot wipe them.
+
+- lib/privacy.js owns NO CHANNEL and writes nothing itself: no session, no marker, no script, no pending map and
+  no state file. Every write is a set/remove operation handed to the group-policy engine through its own bulk
+  runner, so the two writable roots are re-checked ON the device, every result names the previous kind and value
+  of what it changed, and the audit trail is that engine's own log - a privacy write IS a policy write, so there
+  is no second place to look. Consequence: the module needs NO line in the entry file (the table is read from
+  obj.pluginDir beside cpe-table.json), which matters because the entry is at 299 of the 300 lines check.js
+  allows. The browser sends policy NAMES from the table and never a registry path: the panel contains no path
+  and no registry command of its own, asserted.
+
+- Confirmation and blast radius follow the established bulk shape. A run needs the explicit riskAck naming the
+  device count; at most GP_MAX_OPS (20) recommendations per run, because one run is ONE policy session on one
+  device - and the largest curated group has 18, which is why the groups exist and why a whole group always
+  fits (asserted, not assumed). A name that is not in the table refuses the whole run naming it. And if the
+  group-policy engine's own sanitizer will not accept the operations the table produces, the WHOLE FLEET run is
+  refused, because that is a bug in the table and not something to work around per device - pinned by a test
+  that runs every curated group through gpSanitizeOps in both directions.
+
+- RESTORE is a real operation, not a zero: removing the value gives the setting back to the Windows default and
+  to whatever a domain policy defines, and a policy that is not configured is not the same as one set to 0. The
+  ADMX says so itself - 63 of winutil's registry writes carry OriginalValue "<RemoveEntry>", which is exactly
+  the engine's existing remove operation, so no new undo semantics were invented.
+
+- The curation was done from Microsoft's own explainText for each policy, never from its name, because the names
+  lie in both directions and the validator caught every case: LimitEnhancedDiagnosticDataWindowsAnalytics is
+  INVERTED (1 = collection ON, so the recommendation is 0); AllowTelemetry = 0 is documented as supported only
+  on Enterprise, Education and Server editions, so 1 is recommended and the caveat says why;
+  DisableWindowsConsumerFeatures is likewise Enterprise/Education only; AllowCommercialDataPipeline and
+  AllowWUfBCloudProcessing are documented as 1809-only and AllowBuildPreview as supported only up to 1703, so
+  all three are excluded rather than written to a value that does nothing; four plausible-sounding names
+  (DisableSyncMySettings, AllowActivityContinuation, DisableLocation, DisableSensors) DO NOT EXIST on this build
+  at all; DisableDiagnosticDataViewer is excluded because its name reads like privacy and its effect is the
+  opposite - it hides from the user what Microsoft collected; and 18 policies declare several value names, so a
+  recommendation that did not name one could have written to a per-app package list instead of the setting. All
+  fourteen exclusions are carried in the table with their reason and rendered in the pane.
+
+- tools/gen-privacy-table.js generates the shipped table and is the gate: it REFUSES TO WRITE unless every
+  recommendation resolves against a real ADMX, is machine-scope (a service agent can never write the signed-in
+  user's HKCU), sits under one of the two writable roots, names exactly one value, and recommends a value the
+  definition itself declares. The loader re-runs the same validation because the file on disk is data and may
+  have been edited. It follows gen-license-meta.js: evidence in, nothing invented, whatever cannot be resolved
+  is reported rather than guessed, and SKIP with no change on a machine without PolicyDefinitions so CI on Linux
+  is unaffected. tools/privacy-recommendations.json holds the editorial half, so opinion and fact are separable
+  and a regeneration cannot lose a human decision.
+
+- The table ships NO display names. They belong to each device and its language and are resolved there at run
+  time - measured on this machine, where en-US EXISTS but is EMPTY while de-DE holds all 224 .adml, so a
+  language folder that exists is not yet a language folder that is usable. AllowTelemetry therefore answers
+  "0 = Diagnosedaten deaktiviert (nicht empfohlen) / 1 = Erforderliche Diagnosedaten senden / 3 = Optionale
+  Diagnosedaten senden" on a German device and the English equivalents on an English one, from the same table.
+
+- Two real defects were found by measuring instead of reading, and both are fixed here. (1) Search.admx (66,032
+  bytes) and Camera.admx are UTF-16LE while the other 222 ADMX files are UTF-8; read as UTF-8 they decode to
+  garbage with NUL bytes between every character and a tag scanner finds ZERO policies in them, without any
+  error - which silently dropped all 50 Search policies (AllowCortana, AllowSearchToUseLocation,
+  DisableWebSearch, AllowIndexingEncryptedStoresOrItems, PreventIndexOnBattery) and both Camera policies from
+  the first inventory. A privacy list missing exactly the search and camera settings would have looked
+  complete. Only an INDEPENDENT cross-check exposed it (PowerShell counted 3560 policies, Node 3508 - the
+  difference was in the reading, not the parsing), so the generator now compares its parsed tag count against a
+  raw count per file and FAILS BY NAME instead of reporting a quietly short inventory. The plugin itself was
+  never affected: PowerShell's [xml] load detects the BOM even when -Encoding UTF8 is forced, verified on both
+  files and across all 224 (difference 0). (2) An ADMX <enum> carries its allowed values as
+  <item><value><decimal value="0"/></value></item>, so scanning <elements> for decimal as well as enum invented
+  three phantom value rows per LetAppsAccess policy; only direct children are read now. Related: a simple
+  boolean policy carries valueName as an attribute of <policy> itself with enabledValue/disabledValue as its
+  direct children, not inside <elements> - both shapes have to be read, which is why DisableAdvertisingId first
+  reported no value name and now correctly reports DisabledByGroupPolicy.
+
+- UI: one branch of the Manage dialog (Devices > a device > Manage > Group policy > Privacy) and one option of
+  the bulk tree in the SAME group, so an option is found in the same place whether it is done for one machine or
+  for many; a device template already carries group-policy definitions, so the third surface the issue asks for
+  needed no new mechanism. No new page, no new register, no device drop-down and no device-list column. The
+  fleet option uses the SHARED picker like every other bulk option - unlike the v6.9.0 by-name branches, whose
+  devices are a search result. The pane is built from pure html functions like every other area of this panel,
+  so tools/test-panel.js executes them with a mock answer instead of an administrator finding the bug.
+
+- "Not set" and "never read" are separate states with separate wording, and an availability check that never
+  ran answers checked:false rather than "everything is defined here" - collapsing either pair is how a device
+  nobody ever looked at comes to appear clean. A device whose policy values were never listed shows the reason
+  and names the branch that reads them.
+
+- Tests: 85 new assertions - tools/test-plugin.js now 1597 PASS + 11 SKIP over 120 steps, tools/test-views.js
+  242, tools/test-panel.js 281, tools/check.js 369 (394 help keys, 11 of them new). The plugin step validates
+  the SHIPPED table (every entry passes the loader's own re-validation, every key is under a writable root,
+  every recommendation has an own-written note, the edition caveats and the inverted policy are present, the
+  four nonexistent names and the deprecated ones are in the excluded list with their reasons), then drives a
+  mocked fleet of five devices and asserts the four honest states, the case-insensitive join between the ADMX
+  key and the registry key, that a Linux device is told group policy is a Windows facility, that a missing table
+  is REPORTED rather than papered over, that the census splits covered from uncovered categories, that a
+  recommendation becomes exactly one set operation of the gp engine and a restore becomes a remove with no
+  value, that the group-policy sanitizer accepts every curated group, that one run per online Windows device
+  goes out on the gp session while Linux and offline devices are skipped with a reason, that the check run is a
+  READ and therefore lowers its process priority while the apply run does not, and that the audit trail lands in
+  the group-policy engine's own log with no second log file. The frozen panel inventory was regenerated in the
+  same commit: 320 ids, 237 help texts.
+
+- Docs: README (the feature, the measured numbers, the three layers and the honest limits), SECURITY.md (a
+  section of its own: why no external list is fetched or shipped, why the device is the authority, how the
+  curated layer is machine-checked, that no boundary is widened, why honesty is a security property here, and
+  both measured defects), AGENTS.md (module row, the four route contracts, the extended gp_admx, feature 25, the
+  two shipped artefacts, the tool's new modes, the panel-structure and testing counts).
+
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.9.1 -> 6.10.0).

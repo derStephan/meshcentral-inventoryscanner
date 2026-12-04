@@ -10215,6 +10215,451 @@ steps.push(function (next) {
     next();
 });
 
+// ---- v6.10.0 (issue #25): Windows privacy management. The authority is the Administrative Templates OF THE
+//      DEVICE, not a downloaded tweak list; the plugin contributes a small curated opinion that is validated
+//      against a real ADMX before it may ship, re-validated against each device at run time, and every write
+//      goes through the group-policy engine so no boundary of that engine is widened by one byte. ----
+steps.push(function (next) {
+    function pvPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    /** Guard every lookup before indexing it - a throw inside a step surfaces as somebody else's "answered 2x"
+     *  and cascades into every later step (the documented v5.6.0 trap). */
+    function rowsOf(r) { return (r && r.rows) || []; }
+    function rowOf(r, id) { var f = rowsOf(r).filter(function (x) { return x.id === id; }); return f[0] || null; }
+    function skipOf(r, id) { var f = ((r && r.skipped) || []).filter(function (x) { return x.node === id; }); return f[0] || null; }
+    function sentFor(sent, sid) { var f = sent.filter(function (c) { return String(c.sessionid || '') === sid; }); return f[0] || null; }
+    function unwrap(cmds) {
+        var m = /^powershell .*FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(cmds) || /^sh -c "\$\(echo '([A-Za-z0-9+/=]+)'/.exec(cmds);
+        if (!m) { return null; }
+        return require('zlib').gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    }
+    /** Most apply builders embed the op list as a base64 blob inside the script, so a fact can live in either. */
+    function scriptHas(script, needle) {
+        if (String(script || '').indexOf(needle) >= 0) { return true; }
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(script)) !== null) {
+            try { if (Buffer.from(m[1], 'base64').toString('utf8').indexOf(needle) >= 0) { return true; } } catch (e) { }
+        }
+        return false;
+    }
+    function blobOf(script) {
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(String(script || ''))) !== null) {
+            try { var o = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')); if (o && typeof o === 'object' && Array.isArray(o.ops)) { return o; } } catch (e) { }
+        }
+        return null;
+    }
+    function pvTidy(o) {
+        o.DT_ALL_PENDING.forEach(function (m) {
+            for (var k in o[m]) { if (o[m][k] && o[m][k].timer) { clearTimeout(o[m][k].timer); } delete o[m][k]; }
+        });
+        o.timerGen++;
+    }
+
+    // ---------- 1. the module owns no channel and widens no boundary ----------
+    var pvSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'privacy.js'), 'utf8');
+    check('v6.10.0: the privacy module OWNS NO CHANNEL - no session prefix, no marker, no script, no pending map, no state file of its own. Every write is a set/remove operation of the group-policy engine',
+        pvSrc.indexOf('SESSION_PREFIX') < 0 && pvSrc.indexOf('MARKER') < 0 && pvSrc.indexOf('pvPending') < 0 &&
+        pvSrc.indexOf('wgTransport') < 0 && pvSrc.indexOf('runcommands') < 0 && pvSrc.indexOf('BuildApplyScript = function') < 0 &&
+        pvSrc.indexOf('pvResultsPath') < 0 && pvSrc.indexOf('pvLogPath') < 0);
+    check('v6.10.0: it drives the group-policy engine through that engine\'s OWN members - the bulk runner, the apply builder, the sanitizer, the batched admx lookup and the engine\'s own log',
+        pvSrc.indexOf('obj.gpBulkRun(') >= 0 && pvSrc.indexOf('obj.gpBuildApplyScript(') >= 0 &&
+        pvSrc.indexOf('obj.gpSanitizeOps(') >= 0 && pvSrc.indexOf('obj.gpBuildAdmxScript(') >= 0 &&
+        pvSrc.indexOf('obj.gpBulkNodeIds(') >= 0 && pvSrc.indexOf('obj.gpLog(') >= 0 && pvSrc.indexOf('obj.gpPlatformOf(') >= 0);
+    check('v6.10.0: it needs NO line in the entry file - the table is read from the plugin folder beside cpe-table.json and the audit trail is the group-policy engine\'s own log, so the entry stays at 299 of the 300 lines check.js allows',
+        pvSrc.indexOf('path.join(obj.pluginDir, obj.PV_TABLE_FILE)') >= 0 &&
+        fs.readFileSync(path.join(__dirname, '..', 'inventoryscanner.js'), 'utf8').split('\n').length <= 300);
+    check('v6.10.0: it never runs a script from any downloaded list, and never resolves a name to a SID',
+        pvSrc.indexOf('InvokeScript') < 0 && pvSrc.indexOf('UndoScript') < 0 && pvSrc.indexOf('Invoke-Expression') < 0 &&
+        pvSrc.indexOf('Translate(') < 0 && pvSrc.indexOf('winutil.christitus') < 0);
+
+    // ---------- 2. the shipped table ----------
+    var pvFile = path.join(__dirname, '..', 'privacy-table.json');
+    check('v6.10.0: privacy-table.json ships in the repository root, flat, where the web installer unpacks it',
+        fs.existsSync(pvFile));
+    var tblRaw = {};
+    try { tblRaw = JSON.parse(fs.readFileSync(pvFile, 'utf8')); } catch (e) { tblRaw = { error: e.message }; }
+    check('v6.10.0: the table is valid JSON with no repair pass needed - the one thing winutil\'s own file could not promise (295 raw control characters inside its string literals)',
+        Array.isArray(tblRaw.entries) && tblRaw.entries.length > 0 && typeof tblRaw.generated === 'string' && !tblRaw.error);
+    check('v6.10.0: every entry passes the loader\'s own re-validation, so the shipped file was not edited into something the generator would have refused',
+        (function () {
+            var bad = (tblRaw.entries || []).map(function (e) { return { e: e, why: obj.pvEntryProblem(e) }; }).filter(function (x) { return x.why !== ''; });
+            return bad.length === 0;
+        })());
+    check('v6.10.0: every entry\'s key is under one of the two roots the group-policy engine may write - the boundary is not widened by one byte for this feature',
+        (tblRaw.entries || []).every(function (e) {
+            return /^Software\\Policies\\/i.test(e.key) || /^Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\/i.test(e.key);
+        }));
+    check('v6.10.0: every recommendation carries an own-written note, and a caveat where one is due - a recommendation without its downside is an advertisement',
+        (tblRaw.entries || []).every(function (e) { return String(e.note || '').length >= 20; }) &&
+        (tblRaw.entries || []).filter(function (e) { return String(e.caveat || '').length > 0; }).length >= 20);
+    check('v6.10.0: the table carries the category filter as DATA, so the runtime gap report can classify a device\'s own census and the filter can be extended without a code change',
+        tblRaw.categoryFilter && Array.isArray(tblRaw.categoryFilter.hints) && tblRaw.categoryFilter.hints.length > 20 &&
+        Array.isArray(tblRaw.categoryFilter.excludes) && tblRaw.categoryFilter.excludes.length > 0);
+    check('v6.10.0: the table states its licence position and where its facts came from - the ADMX of a real machine, counted',
+        String(tblRaw.license || '').indexOf('not copyrightable') >= 0 && String(tblRaw.license || '').indexOf('CC-BY-4.0') >= 0 &&
+        tblRaw.source && tblRaw.source.admxFiles === 224 && tblRaw.source.policiesTotal === 3560);
+    check('v6.10.0: what the curation decided AGAINST is in the table with a reason, including the two policies Microsoft documents as 1809-only, the one documented as 1703-only, the user-scope one, the list policies and the four names that do not exist on the measured build',
+        (function () {
+            var ex = {};
+            (tblRaw.excluded || []).forEach(function (x) { ex[x.policy] = String(x.reason || ''); });
+            return /1809/.test(ex['AllowCommercialDataPipeline'] || '') && /1809/.test(ex['AllowWUfBCloudProcessing'] || '') &&
+                /1703/.test(ex['AllowBuildPreview'] || '') && /User scope/i.test(ex['DisableWindowsSpotlightFeatures'] || '') &&
+                /LIST policy/.test(ex['PreventUnwantedAddins'] || '') &&
+                ['DisableSyncMySettings', 'AllowActivityContinuation', 'DisableLocation', 'DisableSensors']
+                    .every(function (k) { return /not defined on the measured/i.test(ex[k] || ''); });
+        })());
+    check('v6.10.0: the one policy whose NAME reads like privacy and whose effect is the opposite is excluded with exactly that reason - hiding the diagnostic-data viewer from the user is not privacy',
+        (function () {
+            var e = (tblRaw.excluded || []).filter(function (x) { return x.policy === 'DisableDiagnosticDataViewer'; })[0];
+            return !!e && /opposite/i.test(e.reason) && /hides FROM THE USER/i.test(e.reason);
+        })());
+    check('v6.10.0: an edition-limited recommendation says so in its caveat, because writing it on a Pro machine would silently do nothing',
+        (function () {
+            var t = (tblRaw.entries || []).filter(function (e) { return e.policyName === 'AllowTelemetry'; })[0] || {};
+            var c = (tblRaw.entries || []).filter(function (e) { return e.policyName === 'DisableWindowsConsumerFeatures'; })[0] || {};
+            return /Enterprise/.test(String(t.caveat || '')) && /Enterprise/.test(String(c.caveat || '')) &&
+                String(t.recommend) === '1';
+        })());
+    check('v6.10.0: an INVERTED policy is recommended by its declared meaning, not by its name - LimitEnhancedDiagnosticDataWindowsAnalytics is 1 = collection ON, so the recommendation is 0',
+        (function () {
+            var e = (tblRaw.entries || []).filter(function (x) { return x.policyName === 'LimitEnhancedDiagnosticDataWindowsAnalytics'; })[0];
+            return !!e && String(e.recommend) === '0' && e.allowedValues.indexOf('0') >= 0 && e.allowedValues.indexOf('1') >= 0 &&
+                /INVERTED/.test(String(e.note || ''));
+        })());
+    check('v6.10.0: a policy whose registry value name differs from its policy name carries the REAL value name - DoNotUseWebResults writes ConnectedSearchUseWeb, AllowSearchHighlights writes EnableDynamicContentInWSB',
+        (function () {
+            var a = (tblRaw.entries || []).filter(function (x) { return x.policyName === 'DoNotUseWebResults'; })[0] || {};
+            var b = (tblRaw.entries || []).filter(function (x) { return x.policyName === 'AllowSearchHighlights'; })[0] || {};
+            var c = (tblRaw.entries || []).filter(function (x) { return x.policyName === 'AllowDeviceNameInDiagnosticData'; })[0] || {};
+            return a.valueName === 'ConnectedSearchUseWeb' && b.valueName === 'EnableDynamicContentInWSB' &&
+                c.valueName === 'AllowDeviceNameInTelemetry';
+        })());
+    check('v6.10.0: a policy that declares several value names says WHICH one it writes - the LetAppsAccess family declares four, and three of them are per-app package lists a fleet recommendation must never touch',
+        (function () {
+            var e = (tblRaw.entries || []).filter(function (x) { return x.policyName === 'LetAppsAccessLocation'; })[0];
+            return !!e && e.valueName === 'LetAppsAccessLocation' && e.allowedValues.join(',') === '0,1,2' && String(e.recommend) === '2';
+        })());
+
+    // ---------- 3. a fleet, with stored policy listings in the shapes the engine really stores ----------
+    var dpP = workdir.tmpDir('invscanner-pv-' + Date.now()); fs.mkdirSync(dpP, { recursive: true });
+    var pNodes = [
+        { _id: 'node//p1', meshid: 'mesh//grp1', rname: 'pv-win-1', name: 'PvWin1', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//p2', meshid: 'mesh//grp1', rname: 'pv-win-2', name: 'PvWin2', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//p3', meshid: 'mesh//grp2', rname: 'pv-lin', name: 'PvLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//p4', meshid: 'mesh//grp2', rname: 'pv-off', name: 'PvOff', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//p5', meshid: 'mesh//grp1', rname: 'pv-fresh', name: 'PvFresh', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var sentP = [];
+    var oP = factory({
+        parent: {
+            db: {
+                GetAllType: function (t, cb) { cb(null, t === 'node' ? pNodes.slice() : meshes.slice()); },
+                Get: function (id, cb) { cb(null, pNodes.filter(function (x) { return x._id === id; })); }
+            },
+            datapath: dpP, debug: function () { }, config: { settings: {} },
+            webserver: {
+                meshes: { 'mesh//grp1': { name: 'HQ' }, 'mesh//grp2': { name: 'Branch' } },
+                wsagents: {
+                    'node//p1': { send: function (m) { sentP.push(JSON.parse(m)); } },
+                    'node//p2': { send: function (m) { sentP.push(JSON.parse(m)); } },
+                    'node//p3': { send: function (m) { sentP.push(JSON.parse(m)); } }
+                }
+            },
+            DispatchEvent: function () { }
+        }
+    });
+    var NOW = new Date().toISOString();
+    var D = function (id) { return oP.safeNodeDir(id); };
+    var KEY = 'Software\\Policies\\Microsoft\\Windows\\DataCollection';
+    // p1 already follows the recommendation for AllowTelemetry and differs on AdvertisingInfo; note the registry
+    // reports the key in upper case while the ADMX writes it in mixed case - the join has to be case-insensitive
+    oP.gpResults[D('node//p1')] = {
+        time: NOW, listTime: NOW, platform: 'windows', results: [], total: 2, machine: 2, user: 0,
+        admxFiles: 224, admxPolicies: 3560, admxHits: [{ name: 'AllowTelemetry' }, { name: 'DisableAdvertisingId' }],
+        values: [
+            { hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', kind: 'DWord', value: '1', policy: 'AllowTelemetry', admx: 'DataCollection.admx', pclass: 'Both' },
+            { hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\AdvertisingInfo', name: 'DisabledByGroupPolicy', kind: 'DWord', value: '0', policy: 'DisableAdvertisingId', admx: 'UserProfiles.admx', pclass: 'Machine' }
+        ]
+    };
+    // p2 was listed but has none of the recommended values set
+    oP.gpResults[D('node//p2')] = { time: NOW, listTime: NOW, platform: 'windows', results: [], total: 0, machine: 0, user: 0, values: [] };
+    // p4 (offline) has a listing too, so it is skipped for being offline and not counted as "never listed"
+
+    check('v6.10.0: the table loads from the plugin folder and nothing was dropped by the loader\'s own re-validation',
+        (function () {
+            var t = oP.pvLoadTable(true);
+            return !!t && t.entries.length === (tblRaw.entries || []).length && t.dropped.length === 0 && oP.pvTableError === '';
+        })());
+    check('v6.10.0: the four honest states are kept apart - already recommended, set to something else, not set, and NEVER READ. Collapsing the last two is how a device nobody ever looked at comes to appear clean',
+        (function () {
+            var r1 = pvPost(oP, { action: 'pv_get', nodeId: 'node//p1' });
+            var r5 = pvPost(oP, { action: 'pv_get', nodeId: 'node//p5' });
+            var tel = rowOf(r1, 'AllowTelemetry'), adv = rowOf(r1, 'DisableAdvertisingId');
+            var fresh = rowOf(r5, 'AllowTelemetry');
+            return tel && tel.state === 'recommended' && tel.current === '1' &&
+                adv && adv.state === 'differs' && adv.current === '0' &&
+                rowOf(r1, 'AllowCortana').state === 'not-set' &&
+                fresh && fresh.state === 'never-listed' && r5.listed === false && r1.listed === true;
+        })());
+    check('v6.10.0: the join between the ADMX key and the registry key is case-insensitive - the definition says Software\\Policies and the registry reports SOFTWARE\\Policies, and treating that as two paths would report every policy as not set',
+        (function () {
+            var r = pvPost(oP, { action: 'pv_get', nodeId: 'node//p1' });
+            return rowOf(r, 'AllowTelemetry').state === 'recommended';
+        })());
+    check('v6.10.0: the counts of a device that was never listed say so instead of reporting a clean machine',
+        (function () {
+            var r = pvPost(oP, { action: 'pv_get', nodeId: 'node//p5' });
+            var c = r.counts || {};
+            return c.total === (tblRaw.entries || []).length && c.neverListed === c.total &&
+                c.recommended === 0 && c.differs === 0 && c.notSet === 0;
+        })());
+    check('v6.10.0: a Linux device is answered as "group policy is a Windows facility", not as a device with no privacy settings',
+        (function () {
+            var r = pvPost(oP, { action: 'pv_get', nodeId: 'node//p3' });
+            return r.windows === false && rowsOf(r).length === 0;
+        })());
+    check('v6.10.0: pv_get refuses a malformed node id instead of answering an empty fleet',
+        typeof pvPost(oP, { action: 'pv_get', nodeId: 'nope' }).error === 'string');
+    check('v6.10.0: pv_status lists only Windows devices, with their counts, and says how many were never listed',
+        (function () {
+            var s = pvPost(oP, { action: 'pv_status' });
+            var ids = (s.devices || []).map(function (d) { return d.id; });
+            return s.loaded === true && ids.indexOf('node//p3') < 0 && ids.length === 4 &&
+                (s.devices.filter(function (d) { return d.id === 'node//p1'; })[0] || {}).counts.recommended === 1 &&
+                (s.devices.filter(function (d) { return d.id === 'node//p5'; })[0] || {}).listed === false &&
+                Array.isArray((s.table || {}).groups) && (s.table || {}).maxOps === oP.GP_MAX_OPS;
+        })());
+
+    // ---------- 4. availability and the gap report ----------
+    check('v6.10.0: without a definition check the availability is reported as NOT CHECKED - an empty answer must never read as "everything is defined here"',
+        (function () {
+            var a = oP.pvAvailability(null);
+            return a.checked === false && a.defined.length === 0 && a.missing.length === 0;
+        })());
+    check('v6.10.0: with a definition check, a recommendation this build no longer defines is NAMED - that is how a Windows upgrade shows up instead of writing to a path that no longer means anything',
+        (function () {
+            var a = oP.pvAvailability([{ name: 'AllowTelemetry' }]);
+            return a.checked === true && a.defined.length === 1 && a.missing.length === (tblRaw.entries.length - 1) &&
+                a.missing.indexOf('AllowTelemetry') < 0 && a.missing.indexOf('AllowCortana') >= 0;
+        })());
+    check('v6.10.0: the census counts a device\'s OWN privacy policies and splits them into categories this plugin recommends for and categories it has no opinion about - the gap report, computed from the device and not from a static list',
+        (function () {
+            var c = oP.pvCensus([
+                { name: 'AppPrivacy', policies: 30 }, { name: 'DataCollectionAndPreviewBuilds', policies: 22 },
+                { name: 'SomeBrandNewCopilotCategory', policies: 7 }, { name: 'InternetExplorer', policies: 115 },
+                { name: 'StartMenu', policies: 112 }
+            ]);
+            return c.privacyPolicies === 59 && c.covered.length === 2 && c.uncovered.length === 1 &&
+                c.uncovered[0].name === 'SomeBrandNewCopilotCategory' && c.uncovered[0].policies === 7 &&
+                c.total === 5;
+        })());
+    check('v6.10.0: the census filter honours its exclusions, so the 115 Internet-Explorer zone policies are not counted as privacy settings',
+        (function () {
+            var c = oP.pvCensus([{ name: 'InternetExplorer', policies: 115 }, { name: 'IZ_LocalMachineZone', policies: 58 }]);
+            return c.privacyPolicies === 0 && c.covered.length === 0 && c.uncovered.length === 0;
+        })());
+    check('v6.10.0: no census at all is answered as null, not as zero privacy policies - the difference between "nothing found" and "never asked"',
+        (function () {
+            var r = pvPost(oP, { action: 'pv_get', nodeId: 'node//p2' });
+            return r.census === null && r.admxPolicies === 0;
+        })());
+
+    // ---------- 5. building the operations ----------
+    check('v6.10.0: a recommendation becomes ONE set operation of the group-policy engine, with the path and the value name from the table and never from the request',
+        (function () {
+            var b = oP.pvBuildOps(['AllowTelemetry', 'DisableAdvertisingId'], 'recommend');
+            return b.ops.length === 2 && b.unknown.length === 0 && b.tooMany === false &&
+                b.ops[0].op === 'set' && b.ops[0].hive === 'hklm' &&
+                b.ops[0].path === 'Software\\Policies\\Microsoft\\Windows\\DataCollection' &&
+                b.ops[0].name === 'AllowTelemetry' && b.ops[0].type === 'dword' && b.ops[0].value === '1' &&
+                b.ops[1].name === 'DisabledByGroupPolicy';
+        })());
+    check('v6.10.0: restore becomes a REMOVE operation with no value - taking the value away gives the setting back to the Windows default, which is not the same as setting it to 0',
+        (function () {
+            var b = oP.pvBuildOps(['AllowTelemetry'], 'restore');
+            return b.ops.length === 1 && b.ops[0].op === 'remove' && b.ops[0].value === undefined &&
+                b.ops[0].name === 'AllowTelemetry';
+        })());
+    check('v6.10.0: a name that is not in the table is REPORTED, not silently dropped - a dropped name would look like "applied" while nothing was written',
+        (function () {
+            var b = oP.pvBuildOps(['AllowTelemetry', 'NotAPolicy', 'AlsoNotOne'], 'recommend');
+            return b.ops.length === 1 && b.unknown.length === 2 && b.unknown.join(',') === 'NotAPolicy,AlsoNotOne';
+        })());
+    check('v6.10.0: a run is capped at the group-policy engine\'s own GP_MAX_OPS, because one run is ONE policy session on one device - and the refusal says to apply a group at a time',
+        (function () {
+            var all = oP.pvAllNames();
+            var b = oP.pvBuildOps(all, 'recommend');
+            return all.length > oP.GP_MAX_OPS && b.tooMany === true;
+        })());
+    check('v6.10.0: THE CRITICAL INTEGRATION CHECK - the group-policy engine\'s own sanitizer ACCEPTS every operation the table produces, for the whole table at once. A curated table the engine refuses would be a bug in the table, and this is where it would show',
+        (function () {
+            var groups = oP.pvGroups();
+            return groups.length > 0 && groups.every(function (g) {
+                var built = oP.pvBuildOps(g.entries, 'recommend');
+                if (built.ops.length > oP.GP_MAX_OPS) { return false; }
+                var clean = oP.gpSanitizeOps(built.ops);
+                var cleanR = oP.gpSanitizeOps(oP.pvBuildOps(g.entries, 'restore').ops);
+                return clean != null && clean.length === built.ops.length && cleanR != null;
+            });
+        })());
+    check('v6.10.0: every curated group fits inside one run - that is why the groups exist, and it is asserted rather than assumed',
+        oP.pvGroups().every(function (g) { return g.entries.length <= oP.GP_MAX_OPS; }));
+
+    // ---------- 6. the runs ----------
+    check('v6.10.0: pv_apply refuses without the explicit acknowledgement naming the fleet',
+        pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry' }).error.indexOf('explicit acknowledgement') >= 0);
+    check('v6.10.0: pv_apply refuses an unknown policy name for the WHOLE run, naming it',
+        (function () {
+            var e = pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry,Nope', riskAck: 'true' }).error;
+            return e.indexOf('not in the curated table') >= 0 && e.indexOf('Nope') >= 0;
+        })());
+    check('v6.10.0: pv_apply refuses more recommendations than one policy session carries, and says to apply a group at a time',
+        (function () {
+            var e = pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: oP.pvAllNames().join(','), riskAck: 'true' }).error;
+            return e.indexOf('At most ' + oP.GP_MAX_OPS) >= 0 && e.indexOf('one group at a time') >= 0;
+        })());
+    check('v6.10.0: pv_apply refuses without a device',
+        pvPost(oP, { action: 'pv_apply', entries: 'AllowTelemetry', riskAck: 'true' }).error.indexOf('No device') >= 0);
+    sentP.length = 0;
+    var ap = pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1,node//p2,node//p3,node//p4,node//p5', entries: 'AllowTelemetry,DisableAdvertisingId', riskAck: 'true' });
+    check('v6.10.0: one run per ONLINE WINDOWS device, through the group-policy engine\'s own session - and Linux and offline devices are SKIPPED with a reason, never queued and never silent',
+        ap.started === 2 && sentP.length === 2 &&
+        sentP.every(function (c) { return String(c.sessionid || '').indexOf('invscanner-gp-') === 0; }) &&
+        oP.gpPending['node//p1'] != null && oP.gpPending['node//p1'].kind === 'apply' &&
+        skipOf(ap, 'node//p3') != null && skipOf(ap, 'node//p4') != null &&
+        skipOf(ap, 'node//p4').reason === 'offline');
+    check('v6.10.0: the script the device runs is the group-policy engine\'s own apply script, carrying the table\'s path, value name and recommended value - the privacy module builds no script of its own',
+        (function () {
+            var c = sentFor(sentP, 'invscanner-gp-' + D('node//p1'));
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            var b = blobOf(t) || { ops: [] };
+            return t.indexOf(oP.GP_MARKER) >= 0 && b.ops.length === 2 &&
+                b.ops[0].name === 'AllowTelemetry' && String(b.ops[0].value) === '1' &&
+                b.ops[1].name === 'DisabledByGroupPolicy' &&
+                scriptHas(t, 'DataCollection') && scriptHas(t, 'AdvertisingInfo');
+        })());
+    check('v6.10.0: a device another task holds is SKIPPED and never queued - the wording is the group-policy engine\'s own, because the run goes through that engine\'s bulk runner and this module invents no second phrasing',
+        (function () {
+            pvTidy(oP);
+            sentP.length = 0;
+            oP.srPending['node//p1'] = { since: Date.now() };
+            var r = pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry', riskAck: 'true' });
+            delete oP.srPending['node//p1'];
+            pvTidy(oP);
+            return r.started === 0 && skipOf(r, 'node//p1').reason.indexOf('busy') >= 0 && sentP.length === 0;
+        })());
+    check('v6.10.0: restore mode dispatches remove operations, so the undo path is a real run and not a value of 0 - a policy that is not configured is not the same as one set to 0',
+        (function () {
+            pvTidy(oP);
+            sentP.length = 0;
+            var r = pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry', riskAck: 'true', mode: 'restore' });
+            var c = sentFor(sentP, 'invscanner-gp-' + D('node//p1'));
+            var b = c ? (blobOf(unwrap(c.cmds) || '') || { ops: [] }) : { ops: [] };
+            pvTidy(oP);
+            return r.started === 1 && r.mode === 'restore' && b.ops.length === 1 && b.ops[0].op === 'remove' &&
+                b.ops[0].value === undefined;
+        })());
+    check('v6.10.0: pv_check asks ONE batched question per device - every recommended policy name plus the whole category census in a single run, instead of one search per recommendation which would take about fourteen minutes',
+        (function () {
+            pvTidy(oP);
+            sentP.length = 0;
+            var r = pvPost(oP, { action: 'pv_check', nodeIds: 'node//p1,node//p2,node//p3,node//p4' });
+            var c = sentFor(sentP, 'invscanner-gp-' + D('node//p1'));
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            var names = oP.pvAllNames();
+            pvTidy(oP);
+            return r.started === 2 && r.names === names.length && r.census === true && sentP.length === 2 &&
+                scriptHas(t, 'AllowTelemetry') && scriptHas(t, 'LetAppsAccessSystemAIModels') &&
+                t.indexOf('$invDoCensus') >= 0 && skipOf(r, 'node//p3') != null;
+        })());
+    check('v6.10.0: pv_check writes NOTHING - it is a read, so it asks for no typed name and no acknowledgement, and it runs at a lowered process priority like every read since v6.8.0',
+        (function () {
+            pvTidy(oP);
+            sentP.length = 0;
+            pvPost(oP, { action: 'pv_check', nodeIds: 'node//p1' });
+            var c = sentFor(sentP, 'invscanner-gp-' + D('node//p1'));
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            pvTidy(oP);
+            return !!c && t.indexOf('PriorityClass') >= 0 && t.indexOf('Set-ItemProperty') < 0 && t.indexOf('Remove-ItemProperty') < 0;
+        })());
+    check('v6.10.0: pv_apply is a WRITE and therefore keeps the normal process priority - the v6.8.0 rule lowers it for reads only',
+        (function () {
+            pvTidy(oP);
+            sentP.length = 0;
+            pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry', riskAck: 'true' });
+            var c = sentFor(sentP, 'invscanner-gp-' + D('node//p1'));
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            pvTidy(oP);
+            return !!c && t.indexOf('PriorityClass') < 0;
+        })());
+    check('v6.10.0: the audit trail is the group-policy engine\'s OWN log, because a privacy write IS a policy write - no second log file and no second place to look',
+        (function () {
+            pvTidy(oP);
+            pvPost(oP, { action: 'pv_apply', nodeIds: 'node//p1', entries: 'AllowTelemetry', riskAck: 'true' });
+            pvPost(oP, { action: 'pv_check', nodeIds: 'node//p1' });
+            pvTidy(oP);
+            var txt = '';
+            try { txt = fs.readFileSync(oP.gpLogPath, 'utf8'); } catch (e) { txt = ''; }
+            return txt.indexOf('privacy recommend dispatched by admin') >= 0 &&
+                txt.indexOf('privacy check dispatched by admin') >= 0 &&
+                fs.existsSync(oP.bnLogPath) === false;
+        })());
+
+    // ---------- 7. a table that cannot be read is reported, never papered over ----------
+    check('v6.10.0: a missing table is REPORTED and every route says so - a privacy pane that silently shows nothing would look like "this device has no privacy settings"',
+        (function () {
+            var keep = oP.PV_TABLE_FILE;
+            oP.PV_TABLE_FILE = 'no-such-privacy-table.json';
+            oP.pvTable = null;
+            var t = oP.pvLoadTable(true);
+            var g = pvPost(oP, { action: 'pv_get', nodeId: 'node//p1' });
+            var s = pvPost(oP, { action: 'pv_status' });
+            var e = pvPost(oP, { action: 'pv_check', nodeIds: 'node//p1' });
+            oP.PV_TABLE_FILE = keep; oP.pvTable = null; oP.pvLoadTable(true);
+            return t === null && g.loaded === false && String(g.tableError).indexOf('could not be read') >= 0 &&
+                rowsOf(g).length === 0 && s.loaded === false && typeof e.error === 'string';
+        })());
+    check('v6.10.0: an edited table row that no longer resolves is DROPPED WITH A REPORT instead of being written to a guessed path',
+        (function () {
+            var keep = oP.pvTable;
+            oP.pvTable = null;
+            var bad = { policyName: 'X', valueName: 'Y', key: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', recommend: '1' };
+            var why = oP.pvEntryProblem(bad);
+            var noVal = oP.pvEntryProblem({ policyName: 'X', valueName: 'Y', key: 'Software\\Policies\\Microsoft\\Windows\\X', recommend: '7' });
+            var okOne = oP.pvEntryProblem({ policyName: 'X', valueName: 'Y', key: 'Software\\Policies\\Microsoft\\Windows\\X', recommend: '1' });
+            oP.pvTable = keep;
+            return why.indexOf('not under one of the two group-policy roots') >= 0 &&
+                noVal.indexOf('neither 0 nor 1') >= 0 && okOne === '';
+        })());
+
+    // ---------- 8. the routes are gated like every other one ----------
+    ['pv_status', 'pv_get', 'pv_check', 'pv_apply'].forEach(function (a) {
+        check('v6.10.0: ' + a + ' is behind the site-admin gate, the origin header and an object body',
+            (function () {
+                var codes = [];
+                var rs = { sendStatus: function (c) { codes.push(c); }, type: function () { return rs; }, json: function () { codes.push('json'); } };
+                obj.handleAdminPostReq({ headers: XHDR, body: { action: a } }, rs, { siteadmin: 1, domain: '' });
+                obj.handleAdminPostReq({ headers: {}, body: { action: a } }, rs, user);
+                obj.handleAdminPostReq({ headers: XHDR }, rs, user);
+                return codes.join(',') === '401,403,400';
+            })());
+    });
+    check('v6.10.0: the four routes are dispatched by lib/routes.js and the module is in the entry\'s modules list',
+        (function () {
+            var rt = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes.js'), 'utf8');
+            var en = fs.readFileSync(path.join(__dirname, '..', 'inventoryscanner.js'), 'utf8');
+            return ['pv_status', 'pv_get', 'pv_check', 'pv_apply'].every(function (x) { return rt.indexOf("'" + x + "'") >= 0; }) &&
+                en.indexOf("'privacy'") >= 0;
+        })());
+
+    pvTidy(oP);
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

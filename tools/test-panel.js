@@ -57,7 +57,9 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'prQueuePane', 'prPortsPane', 'prWhyNot', 'prStateText', 'prConfigText', 'prRightsNote', 'prFilterRows',
     'icPane', 'icAct', 'icLabel', 'icStateWord', 'icStateHtml', 'icStateTable', 'icFillBulk', 'icRenderIncludes', 'icIncludeField',
     'bnApp', 'bnSourcesOf', 'bnFiltered', 'bnDiffCell', 'bnIdNoteHtml', 'bnCountText', 'bnNamesHtml', 'bnNotByHtml',
-    'bnExtraFields', 'bnOpBar', 'bnDevicesHtml', 'bnDetailsHtml', 'BN_BRANCH_NOTE', 'BN_SOURCE_LABELS'];
+    'bnExtraFields', 'bnOpBar', 'bnDevicesHtml', 'bnDetailsHtml', 'BN_BRANCH_NOTE', 'BN_SOURCE_LABELS',
+    'pvPane', 'pvRowsHtml', 'pvGapHtml', 'pvExcludedHtml', 'pvStateWord', 'pvStateHtml', 'pvAllowed',
+    'pvBulkGroupHtml', 'pvBulkControls', 'pvTicked'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -1825,7 +1827,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 30 branches in 13 groups', keys.length === 30 && tree.length === 13, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 31 branches in 13 groups', keys.length === 31 && tree.length === 13, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2228,7 +2230,7 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 31 && bt.length === 15, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 32 && bt.length === 15, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -2741,6 +2743,157 @@ try {
         })());
     inv.bnApp.index = null; inv.bnApp.filter = ''; inv.bnApp.name = ''; inv.bnApp.op = '';
 } catch (e) { check('v6.9.0 by-name branches', false, String((e && e.message) || e)); }
+
+// ---------- 9. windows privacy: the branch and the bulk pane, executed (v6.10.0, issue #25) ----------
+// The pane is built from PURE functions over the answer of `pv_get` / `pv_status`, so every one of them is
+// executed here with a mock shaped like the real answer. What these assertions pin are the three rules of the
+// feature: the DEVICE is the authority, "not set" and "never read" are different states, and the gap between
+// what a build knows and what this plugin recommends is stated instead of hidden.
+try {
+    const PV_SRC = {
+        generated: '2026-12-04T10:00:00.000Z',
+        source: { admxFiles: 224, policiesTotal: 3560, machineWritablePrivacy: 309 },
+        coverage: { recommended: 46, machineWritablePrivacy: 309 },
+        license: 'facts are not copyrightable expression',
+        maxOps: 20,
+        groups: [{ name: 'Diagnostic data', entries: ['AllowTelemetry', 'DisableAdvertisingId'] }, { name: 'App access', entries: ['LetAppsAccessLocation'] }],
+        excluded: [
+            { policy: 'AllowCommercialDataPipeline', reason: 'deprecated by Microsoft: works only on Windows 10 1809' },
+            { policy: 'DisableDiagnosticDataViewer', reason: 'the name reads like privacy and is the opposite: it hides FROM THE USER what was collected' }
+        ]
+    };
+    const PV = {
+        nodeId: 'node//w1', host: 'win-host', given: 'Büro-PC 1', windows: true, loaded: true, tableError: '',
+        listed: true, listTime: '2026-12-01 08:00', admxTime: '2026-12-02 09:00', admxPolicies: 3560, admxFiles: 224,
+        availability: { checked: true, defined: ['AllowTelemetry'], missing: ['DisableAdvertisingId', 'LetAppsAccessLocation'] },
+        census: {
+            privacyPolicies: 309, total: 384,
+            covered: [{ name: 'AppPrivacy', policies: 30 }],
+            uncovered: [{ name: 'SomeBrandNewCopilotCategory', policies: 7 }]
+        },
+        counts: { total: 3, recommended: 1, differs: 1, notSet: 1, neverListed: 0 },
+        maxOps: 20, groups: PV_SRC.groups, excluded: PV_SRC.excluded,
+        rows: [
+            { id: 'AllowTelemetry', group: 'Diagnostic data', note: 'How much diagnostic data Windows sends.', caveat: 'The stricter value 0 works only on Enterprise and Education editions.', recommend: '1', valueName: 'AllowTelemetry', key: 'Software\\Policies\\Microsoft\\Windows\\DataCollection', gpType: 'dword', allowedValues: ['0', '1', '3'], current: '1', currentKind: 'DWord', state: 'recommended' },
+            { id: 'DisableAdvertisingId', group: 'Diagnostic data', note: 'Turns off the advertising ID.', caveat: '', recommend: '1', valueName: 'DisabledByGroupPolicy', key: 'Software\\Policies\\Microsoft\\Windows\\AdvertisingInfo', gpType: 'dword', allowedValues: [], current: '0', currentKind: 'DWord', state: 'differs' },
+            { id: 'LetAppsAccessLocation', group: 'App access', note: 'Windows apps may not use location.', caveat: 'FORCE DENY breaks every app that needs a position.', recommend: '2', valueName: 'LetAppsAccessLocation', key: 'Software\\Policies\\Microsoft\\Windows\\AppPrivacy', gpType: 'dword', allowedValues: ['0', '1', '2'], current: '', currentKind: '', state: 'not-set' }
+        ]
+    };
+    const PV_FRESH = JSON.parse(JSON.stringify(PV));
+    PV_FRESH.listed = false; PV_FRESH.listTime = ''; PV_FRESH.admxTime = ''; PV_FRESH.admxPolicies = 0;
+    PV_FRESH.availability = { checked: false, defined: [], missing: [] };
+    PV_FRESH.census = null;
+    PV_FRESH.counts = { total: 3, recommended: 0, differs: 0, notSet: 0, neverListed: 3 };
+    PV_FRESH.rows.forEach(function (r) { r.state = 'never-listed'; r.current = ''; });
+
+    check('v6.10.0 the Manage dialog gained a Privacy branch in the group-policy group, Windows-only, and a Linux device still SEES it with the reason instead of losing it',
+        (function () {
+            const g = (inv.dlTree() || []).filter(function (x) { return x.key === 'policy'; })[0] || { items: [] };
+            const it = (g.items || []).filter(function (x) { return x.key === 'privacy'; })[0];
+            return g.items.length === 3 && !!it && it.help === 'br.privacy' && typeof it.ok === 'function' &&
+                it.ok(WIN) === true && it.ok(LIN) === false &&
+                String(it.why || '').indexOf('Windows privacy settings are group policies') >= 0;
+        })());
+    check('v6.10.0 the bulk tree gained the privacy write in the SAME group, so an option is found in the same place whether it is done for one device or for many',
+        (function () {
+            const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'policy'; })[0] || { items: [] };
+            const it = (g.items || []).filter(function (x) { return x.key === 'pvset'; })[0];
+            return g.items.length === 4 && !!it && it.help === 'bk.pvset' && it.online === true &&
+                typeof it.fit === 'function' && it.fit({ platform: 'windows' }) === true && it.fit({ platform: 'linux' }) === false;
+        })());
+    check('v6.10.0 the branch renders the FOUR honest states apart - already recommended, set to something else, not set, and never read - and names the current value beside the recommended one',
+        (function () {
+            const h = inv.pvPane(WIN, PV);
+            return h.indexOf('already the recommended value') >= 0 && h.indexOf('set to something else') >= 0 &&
+                h.indexOf('not set on this device') >= 0 && h.indexOf('>1<') >= 0 && h.indexOf('= 0</div>') >= 0 &&
+                h.indexOf('>2<') >= 0 && h.indexOf('of 0 / 1 / 3') >= 0 && h.indexOf('DisabledByGroupPolicy') >= 0;
+        })());
+    check('v6.10.0 a device that was NEVER read says so in the headline and in every row - it must not look like a device with clean privacy settings',
+        (function () {
+            const h = inv.pvPane(WIN, PV_FRESH);
+            return h.indexOf('this device was never read') >= 0 && h.indexOf('not <b>clean</b>') >= 0 &&
+                h.indexOf('Every row below says') >= 0 && h.indexOf('never-listed') < 0;
+        })());
+    check('v6.10.0 a recommendation this build does not define is NAMED, so a Windows upgrade shows up instead of silently writing to a path that no longer means anything',
+        (function () {
+            const h = inv.pvPane(WIN, PV);
+            return h.indexOf('2') >= 0 && h.indexOf('NOT defined by this device') >= 0 &&
+                h.indexOf('DisableAdvertisingId, LetAppsAccessLocation') >= 0 &&
+                h.indexOf('a Windows build difference, not an error') >= 0;
+        })());
+    check('v6.10.0 an unchecked build says "not asked yet" instead of claiming every recommendation is defined - the absence of evidence is not evidence of absence',
+        inv.pvPane(WIN, PV_FRESH).indexOf('not asked yet') >= 0 &&
+        inv.pvPane(WIN, PV_FRESH).indexOf('NOT defined by this device') < 0);
+    check('v6.10.0 the GAP is stated: how many privacy policies this build has, how many this plugin has an opinion about, and which categories nobody curated yet',
+        (function () {
+            const h = inv.pvGapHtml(PV);
+            return h.indexOf('309') >= 0 && h.indexOf('SomeBrandNewCopilotCategory') >= 0 &&
+                h.indexOf('(7)') >= 0 && h.indexOf('No recommendation yet') >= 0 &&
+                h.indexOf('visible instead of silent') >= 0;
+        })());
+    check('v6.10.0 without a census the gap report asks for one instead of reporting an empty fleet',
+        inv.pvGapHtml(PV_FRESH).indexOf('No category census') >= 0 &&
+        inv.pvGapHtml(PV_FRESH).indexOf('Check against this device') >= 0 && inv.pvGapHtml(null).indexOf('No category census') >= 0);
+    check('v6.10.0 what the curation decided AGAINST is rendered from the server\'s own answer with the reason, including the policy whose name reads like privacy and whose effect is the opposite',
+        (function () {
+            const h = inv.pvExcludedHtml(PV);
+            return h.indexOf('Deliberately not recommended (2') >= 0 && h.indexOf('AllowCommercialDataPipeline') >= 0 &&
+                h.indexOf('1809') >= 0 && h.indexOf('hides FROM THE USER') >= 0 && h.indexOf('pvNotByBody') >= 0 &&
+                inv.pvExcludedHtml({ excluded: [] }) === '';
+        })());
+    check('v6.10.0 a caveat is shown in the warning colour, because a recommendation without its downside is an advertisement',
+        (function () {
+            const h = inv.pvRowsHtml(PV, 'node//w1');
+            return h.indexOf('#a57b00') >= 0 && h.indexOf('FORCE DENY breaks every app') >= 0 &&
+                h.indexOf('Enterprise and Education editions') >= 0 && h.indexOf('class="pv-row"') >= 0 &&
+                h.indexOf('class="pv-all"') >= 0;
+        })());
+    check('v6.10.0 the state colours follow the panel\'s language: green where the device already matches, red where the build does not define it, amber for everything in between',
+        inv.pvStateHtml('recommended').indexOf('#1d7a3a') >= 0 && inv.pvStateHtml('defined').indexOf('#1d7a3a') >= 0 &&
+        inv.pvStateHtml('missing').indexOf('#a33') >= 0 && inv.pvStateHtml('differs').indexOf('#a57b00') >= 0 &&
+        inv.pvStateHtml('never-listed').indexOf('#a57b00') >= 0);
+    check('v6.10.0 a state the server invents later is shown verbatim, never as a blank cell',
+        inv.pvStateWord('brand-new-state') === 'brand-new-state' && inv.pvStateWord('') === '?');
+    check('v6.10.0 a boolean policy with no declared options says "0 or 1" instead of showing an empty choice',
+        inv.pvAllowed({ allowedValues: [] }) === '0 or 1' && inv.pvAllowed({ allowedValues: ['0', '1', '2'] }) === '0 / 1 / 2' &&
+        inv.pvAllowed(null) === '0 or 1');
+    check('v6.10.0 a Linux device is told that group policy is a Windows facility, instead of being shown an empty recommendation list',
+        inv.pvPane(LIN, Object.assign({}, PV, { windows: false })).indexOf('Windows facility') >= 0 &&
+        inv.pvPane(LIN, Object.assign({}, PV, { windows: false })).indexOf('pv-row') < 0);
+    check('v6.10.0 a table that could not be read is REPORTED, never papered over with an empty pane',
+        (function () {
+            const h = inv.pvPane(WIN, { loaded: false, tableError: 'the curated table could not be read from /x/privacy-table.json: nope' });
+            return h.indexOf('could not be read') >= 0 && h.indexOf('nothing is guessed in its place') >= 0 &&
+                h.indexOf('pv-row') < 0 && inv.pvPane(WIN, null).indexOf('could not be read') >= 0;
+        })());
+    check('v6.10.0 the branch names the cap and why it exists, and offers the undo path beside the write',
+        (function () {
+            const h = inv.pvPane(WIN, PV);
+            return h.indexOf('At most 20 per run') >= 0 && h.indexOf('ONE policy session') >= 0 &&
+                h.indexOf('data-dlact="pvapply"') >= 0 && h.indexOf('data-dlact="pvrestore"') >= 0 &&
+                h.indexOf('Remove the ticked values again') >= 0 && h.indexOf('data-dlact="pvcheck"') >= 0;
+        })());
+    check('v6.10.0 the bulk pane lists EXACTLY the values a fleet run would write, before anybody confirms it',
+        (function () {
+            const h = inv.pvBulkGroupHtml({ entries: PV.rows }, 'Diagnostic data');
+            return h.indexOf('AllowTelemetry') >= 0 && h.indexOf('DisableAdvertisingId') >= 0 &&
+                h.indexOf('LetAppsAccessLocation') < 0 && h.indexOf('>1<') >= 0 &&
+                inv.pvBulkGroupHtml({ entries: PV.rows }, '').indexOf('LetAppsAccessLocation') >= 0 &&
+                inv.pvBulkGroupHtml({ entries: [] }, '').indexOf('No recommendation') >= 0;
+        })());
+    check('v6.10.0 the bulk explanation names the three things that matter: the device is the authority, one group per run, and the previous value is reported so it can be undone',
+        (function () {
+            const e = inv.bkExplain('pvset') || '';
+            return e.indexOf('Administrative Templates') >= 0 && e.indexOf('cannot go stale') >= 0 &&
+                e.indexOf('ONE policy session per device') >= 0 && e.indexOf('previous value') >= 0 &&
+                e.indexOf('skipped, never queued') >= 0;
+        })());
+    check('v6.10.0 the ticked rows are read from the branch scope only, so a second open dialog cannot contribute rows',
+        (function () {
+            const scope = { querySelectorAll: function (sel) { return sel === '.pv-row' ? [{ checked: true, value: 'AllowTelemetry' }, { checked: false, value: 'X' }, { checked: true, value: 'LetAppsAccessLocation' }] : []; } };
+            return inv.pvTicked(scope).join(',') === 'AllowTelemetry,LetAppsAccessLocation' && inv.pvTicked(null).length === 0;
+        })());
+} catch (e) { check('v6.10.0 privacy branches', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

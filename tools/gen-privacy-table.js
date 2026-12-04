@@ -56,12 +56,26 @@ const WRITABLE_ROOTS = [
  * Category-name / display-name / policy-name fragments that mark a policy as privacy-relevant. Deliberately a
  * filter over the device's OWN category tree rather than a hand-picked policy list: a category survives Windows
  * releases and picks up new policies by itself, while a hand-picked list silently stops growing.
- * Measured against a real Windows 11: 408 of 3508 policies match, 315 of them machine-scope and writable.
+ * Measured against a real Windows 11: 367 of 3560 policies match, 274 of them machine-scope and writable.
+ *
+ * These two lists are ALSO written into privacy-table.json, so the runtime gap report can classify a device's
+ * own census without a code change - and a new Windows category the filter does not match shows up there as an
+ * unclassified category instead of disappearing.
  */
-const PRIVACY_HINTS = /privacy|datacollection|data collection|appcompat|application compatibility|cloudcontent|cloud content|advertising|location|camera|microphone|speech|inking|typing|personalization|search|errorreporting|error reporting|deliveryoptimization|delivery optimization|biometrics|feedback|diagnostic|apphost|edgeui|livetile|live tile|pushnotification|appmanagement|app management|onedrive|appx|store|gamebar|game bar|contentdelivery|smartglass|wifisense|telemetry|inputpersonalization/i;
+const PRIVACY_HINT_WORDS = ['privacy', 'datacollection', 'data collection', 'appcompat', 'application compatibility',
+    'cloudcontent', 'cloud content', 'advertising', 'location', 'camera', 'microphone', 'speech', 'inking', 'typing',
+    'personalization', 'search', 'errorreporting', 'error reporting', 'deliveryoptimization', 'delivery optimization',
+    'biometrics', 'feedback', 'diagnostic', 'apphost', 'edgeui', 'livetile', 'live tile', 'pushnotification',
+    'appmanagement', 'app management', 'onedrive', 'appx', 'store', 'gamebar', 'game bar', 'contentdelivery',
+    'smartglass', 'wifisense', 'telemetry', 'inputpersonalization', 'settingsync', 'copilot', 'spotlight',
+    'userprofiles', 'advertisinginfo'];
 
-/** Categories that matched the hint but are NOT about privacy - measured false positives of the filter above. */
-const PRIVACY_EXCLUDES = /internetexplorer|iz_securitypage|iz_localmachinezone|iz_intranetzone|iz_internetzone|iz_trustedsiteszone|iz_restrictedsiteszone|lockdown/i;
+/** Categories that match a hint but are NOT about privacy - the measured false positives of the filter above. */
+const PRIVACY_EXCLUDE_WORDS = ['internetexplorer', 'iz_securitypage', 'iz_localmachinezone', 'iz_intranetzone',
+    'iz_internetzone', 'iz_trustedsiteszone', 'iz_restrictedsiteszone', 'lockdown'];
+
+const PRIVACY_HINTS = new RegExp(PRIVACY_HINT_WORDS.join('|'), 'i');
+const PRIVACY_EXCLUDES = new RegExp(PRIVACY_EXCLUDE_WORDS.join('|'), 'i');
 
 // ---------- minimal zero-dependency XML readers for the flat ADMX/ADML schema ----------
 
@@ -476,6 +490,72 @@ function matchWinutil(tweaks, policies) {
     return { hits: hits, stats: stats };
 }
 
+// ---------- the editorial half and its gate ----------
+
+/** Read the curated recommendations. They are opinion; every fact beside them comes from the ADMX. */
+function loadSeed(file) {
+    try {
+        const t = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!t || typeof t !== 'object') { return { recommend: [], excluded: [] }; }
+        return { recommend: Array.isArray(t.recommend) ? t.recommend : [], excluded: Array.isArray(t.excluded) ? t.excluded : [] };
+    } catch (e) {
+        console.log('FAIL the seed file could not be read: ' + e.message);
+        return { recommend: [], excluded: [], broken: true };
+    }
+}
+
+/**
+ * The gate. A recommendation may enter the shipped table only when the ADMX of THIS machine proves all of it:
+ * the policy exists, it is machine-scope (the agent runs as a service and can never write the signed-in
+ * user's HKCU), its key is under one of the two roots the group-policy engine may write, it names exactly one
+ * value (or the recommendation says which of several it means), and the recommended value is one the
+ * definition itself declares. Anything else is REPORTED, never guessed - the gen-license-meta.js rule.
+ * @returns {object} { ok, problems, excludedProblems }
+ */
+function validateSeed(seed, byPolicyName) {
+    const ok = [], problems = [], excludedProblems = [];
+    (seed.recommend || []).forEach(function (r) {
+        const p = byPolicyName[r.policy];
+        if (!p) { return problems.push({ policy: r.policy, msg: 'NOT DEFINED on this build - the recommendation would resolve to nothing' }); }
+        if ((p.cls !== 'Machine') && (p.cls !== 'Both')) { return problems.push({ policy: r.policy, msg: 'class is ' + p.cls + ', not machine scope - a service agent cannot write it for the signed-in user' }); }
+        const key = p.keys[0] || '';
+        if (!WRITABLE_ROOTS[0].test(key) && !WRITABLE_ROOTS[1].test(key)) {
+            return problems.push({ policy: r.policy, msg: 'key "' + key + '" is outside the two writable policy roots' });
+        }
+        const vals = (p.values || []).filter(function (v) { return v.valueName; });
+        if (vals.length === 0) { return problems.push({ policy: r.policy, msg: 'no value name - a LIST policy or an unreadable definition; it cannot be written as one registry value' }); }
+        let val = null;
+        if (vals.length > 1) {
+            if (!r.valueName) { return problems.push({ policy: r.policy, msg: 'declares ' + vals.length + ' value names (' + vals.map(function (v) { return v.valueName; }).join(', ') + ') - the recommendation must name one explicitly' }); }
+            val = vals.filter(function (x) { return x.valueName === r.valueName; })[0];
+            if (!val) { return problems.push({ policy: r.policy, msg: 'names valueName "' + r.valueName + '" which the definition does not declare' }); }
+        } else { val = vals[0]; }
+        if (String(r.value == null ? '' : r.value) === '') { return problems.push({ policy: r.policy, msg: 'no recommended value' }); }
+        if (val.options && val.options.length) {
+            const allowed = val.options.map(function (o) { return String(o.value); });
+            if (allowed.indexOf(String(r.value)) < 0) {
+                return problems.push({ policy: r.policy, msg: 'recommended value ' + r.value + ' is NOT among the declared options (' + val.options.map(function (o) { return o.value + '=' + o.display; }).join(' | ') + ')' });
+            }
+        } else if ((val.kind === 'boolean') || (val.kind === 'decimal')) {
+            if (['0', '1'].indexOf(String(r.value)) < 0) {
+                return problems.push({ policy: r.policy, msg: 'recommended value ' + r.value + ' for a ' + val.kind + ' element that declares no options of its own - only 0/1 is defensible' });
+            }
+        }
+        if (!r.note || String(r.note).length < 20) {
+            problems.push({ policy: r.policy, msg: 'carries no own-written note - a recommendation without a reason cannot be reviewed' });
+        }
+        ok.push({ rec: r, policy: p, value: val });
+    });
+    (seed.excluded || []).forEach(function (e) {
+        const p = byPolicyName[e.policy];
+        const claimsAbsent = /not defined on the measured/i.test(String(e.reason || ''));
+        if (claimsAbsent && p) { excludedProblems.push(e.policy + ': claimed NOT defined, but it IS (class ' + p.cls + ', key ' + (p.keys[0] || '') + ')'); }
+        if (!claimsAbsent && !p) { excludedProblems.push(e.policy + ': excluded for another reason, but it is also not defined on this build'); }
+        if (!e.reason || String(e.reason).length < 20) { excludedProblems.push(e.policy + ': the exclusion carries no usable reason'); }
+    });
+    return { ok: ok, problems: problems, excludedProblems: excludedProblems };
+}
+
 // ---------- main ----------
 
 function main() {
@@ -555,42 +635,85 @@ function main() {
         console.log('  WARNING ' + noVal.length + ' writable privacy polic(y/ies) yielded no value name - listed, not guessed:');
         noVal.slice(0, 20).forEach(function (p) { console.log('    ' + p.name + '  [' + p.keys[0] + ']'); });
     }
+    // ---------- the editorial half: recommendations validated against the ADMX that was just read ----------
+    const seedFile = opt('seed') || path.join(__dirname, 'privacy-recommendations.json');
+    const seed = loadSeed(seedFile);
+    const byPolicyName = Object.create(null);
+    inv.policies.forEach(function (p) { byPolicyName[p.name] = p; });
+    const validated = validateSeed(seed, byPolicyName);
+
+    console.log('');
+    console.log('recommendations in ' + path.basename(seedFile) + ': ' + (seed.recommend || []).length +
+        '   validated against this ADMX: ' + validated.ok.length + '   problems: ' + validated.problems.length);
+    validated.problems.forEach(function (x) { console.log('  ! ' + x.policy + ': ' + x.msg); });
+    const exProblems = validated.excludedProblems;
+    if (exProblems.length) { exProblems.forEach(function (x) { console.log('  ! excluded ' + x); }); }
+
+    if (validated.problems.length || exProblems.length) {
+        console.log('FAIL the curated recommendations do not match the Administrative Templates of this machine -');
+        console.log('     nothing was written. A recommendation that resolves to nothing would answer "this device');
+        console.log('     does not define that policy" for a policy it DOES define, or write a value the definition');
+        console.log('     never declared. Fix the seed (tools/privacy-recommendations.json) or re-pin the ADMX.');
+        return 1;
+    }
+
+    if (has('validate')) {
+        console.log('ok --validate: every recommendation resolves, is machine-scope, sits under a writable root,');
+        console.log('   names exactly one value and recommends a value the definition itself declares.');
+        return 0;
+    }
+
     if (has('write')) {
-        let prev = {};
-        try { prev = JSON.parse(fs.readFileSync(outFile, 'utf8')); } catch (e) { prev = {}; }
-        const prevById = Object.create(null);
-        (Array.isArray(prev.entries) ? prev.entries : []).forEach(function (e) { if (e && e.id) { prevById[e.id] = e; } });
-        const entries = machineWritable.map(function (p) {
-            const e = toEntry(p, win ? win.hits[p.name] : null);
-            const old = prevById[p.name];
-            // keep the human part of an existing row: a recommendation and its note are an editorial act and
-            // must survive a regeneration, while every FACT is refreshed from the ADMX that was just read
-            if (old) {
-                if (old.recommend !== undefined) { e.recommend = old.recommend; }
-                if (old.note) { e.note = old.note; }
-                if (old.categoryLabel) { e.categoryLabel = old.categoryLabel; }
-            }
-            return e;
+        const entries = validated.ok.map(function (v) {
+            const p = v.policy;
+            const val = v.value;
+            return {
+                id: p.name,
+                policyName: p.name,
+                valueName: val.valueName,
+                admxFile: p.admxFile,
+                categoryRef: p.categoryRef,
+                key: (p.keys[0] || ''),
+                root: p.root,
+                scope: p.cls,
+                gpType: val.gpType || 'dword',
+                // the option VALUES are facts and are shipped; their LABELS are not, because they belong to the
+                // language of each device and are resolved there at run time
+                allowedValues: (val.options || []).map(function (o) { return String(o.value); }),
+                recommend: String(v.rec.value),
+                group: String(v.rec.group || ''),
+                note: String(v.rec.note || ''),
+                caveat: String(v.rec.caveat || ''),
+                upstream: (win && win.hits[p.name]) ? win.hits[p.name] : undefined
+            };
         });
-        const dropped = Object.keys(prevById).filter(function (k) { return !entries.some(function (e) { return e.id === k; }); });
         const out = {
             generated: new Date().toISOString(),
             source: {
-                kind: 'the Administrative Templates (ADMX/ADML) of a real Windows machine',
-                dir: dir, admxFiles: inv.files, adml: (inv.admlDir ? path.basename(inv.admlDir) : ''),
-                policiesTotal: inv.policies.length, privacy: privacy.length, machineWritable: machineWritable.length,
-                tool: 'tools/gen-privacy-table.js'
+                kind: 'the Administrative Templates (ADMX/ADML) of a real Windows machine, read by tools/gen-privacy-table.js',
+                dir: dir, admxFiles: inv.files, admlLanguages: inv.langUsed,
+                policiesTotal: inv.policies.length, privacyRelevant: privacy.length, machineWritablePrivacy: machineWritable.length,
+                seed: path.basename(seedFile)
             },
-            license: 'Facts (policy names, ADMX file names, registry keys, value names, value types and enumerated values) are not copyrightable expression; descriptions and recommendations in this file are written by this project. Privacy category structure and display names observed from Microsoft Administrative Templates, (c) Microsoft Corporation, referenced under CC-BY-4.0 terms with attribution; no Microsoft prose is copied into this file.',
-            unresolved: inv.unresolved,
-            droppedSinceLastRun: dropped,
+            license: 'FACTS in this file (policy names, ADMX file names, registry keys, value names, value types and the enumerated values a definition declares) are not copyrightable expression. The note, caveat, group and reason texts are written by this project. The privacy category structure and the display names were observed in Microsoft Administrative Templates, (c) Microsoft Corporation, referenced under CC-BY-4.0 terms with attribution; no Microsoft prose is copied into this file.',
+            coverage: {
+                recommended: entries.length,
+                machineWritablePrivacy: machineWritable.length,
+                note: 'The device itself is the authority: at run time every entry is re-checked against that device\'s own ADMX, and a policy this build does not define is reported per device instead of being written to a guessed path. The gap between these two numbers is what the privacy pane reports as "no opinion yet".',
+                unresolved: inv.unresolved
+            },
+            excluded: (seed.excluded || []).map(function (e) { return { policy: e.policy, reason: e.reason }; }),
+            // the privacy filter itself, as DATA: the runtime applies it to each device's own category census, so
+            // extending it needs no code change, and a category nobody anticipated is reported as uncovered
+            // instead of silently missing from the list.
+            categoryFilter: { hints: PRIVACY_HINT_WORDS.slice(), excludes: PRIVACY_EXCLUDE_WORDS.slice() },
             entries: entries
         };
-        fs.writeFileSync(outFile, JSON.stringify(out, null, 2));
-        console.log('written ' + path.relative(process.cwd(), outFile) + ': ' + entries.length + ' entries' +
-            (dropped.length ? (', DROPPED since last run: ' + dropped.join(', ')) : ''));
+        fs.writeFileSync(outFile, JSON.stringify(out, null, 2) + String.fromCharCode(10));
+        console.log('written ' + path.relative(process.cwd(), outFile) + ': ' + entries.length + ' recommendations over ' +
+            machineWritable.length + ' machine-writable privacy policies of this build');
     }
-    return 0;
+        return 0;
 }
 
 if (require.main === module) { process.exit(main()); }

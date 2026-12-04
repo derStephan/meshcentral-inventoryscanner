@@ -587,6 +587,76 @@ Please report security vulnerabilities by opening an issue.
   be changed (the assignment set the prototype, and the lookup answered "not a share this listing reported").
   Both are prototype-free now - the same class as the v5.5.1 fleet-index fix.
 
+### Windows privacy management (v6.10.0, issue #25)
+
+  A feature that changes privacy settings across a fleet is a feature that can break a fleet, so the design
+  question was not "how do we apply tweaks" but "what is allowed to decide what a tweak is". The answer: the
+  DEVICE decides what exists, a curated table decides what is advised, and the group-policy engine decides what
+  may be written. No downloaded list ever reaches a device.
+
+  **No external list is fetched at runtime, and none is shipped.** Every candidate was examined and each fails
+  on exactly one axis: winutil (MIT) is not valid JSON at all - 295 raw control characters inside its string
+  literals, the first at byte offset 2204 - and only 36.4 % of its registry writes are under the two roots this
+  plugin may write; repairing internet-supplied JSON at runtime on every server is exactly what this project
+  refuses to do. privacy.sexy is AGPL-3.0 and 100 % scripts. The Microsoft Security Compliance Toolkit is
+  structurally ideal (95.8 % under the two roots) but "All rights reserved". The GPO reference spreadsheet is
+  licensed for "internal, reference purposes" only. The DISA STIGs have the cleanest licence of all (US
+  Government work, 17 U.S.C. 105) but are a security list at 67.7 %. The Policy CSP documentation is the
+  richest content but its GitHub repository has been DELETED, and Microsoft also deleted
+  `Microsoft/WindowsAutopatchIntune` - a design that loads from a Microsoft repository at runtime stands on
+  sand. `dooblpls/json-gpo` has the ideal shape (3580 policies, 98.9 % under the two roots) but its licence is
+  unverifiable: the README claims MIT, there is no LICENSE file, no copyright holder and a broken link.
+
+  **So the authority is the device.** `gp_admx` reads the Administrative Templates of the machine it runs on -
+  224 files, 3560 policies, 351 ms to index - and answers each policy's key, value names, value type and the
+  values that mean enabled or disabled, resolved from the ADML of a language that machine actually has. This
+  needs no download, has no licence question, and cannot go stale: it ships with the build it runs on. The
+  measured proof is in the data - this machine's `AppPrivacy` category contains `LetAppsAccessSystemAIModels`,
+  `LetAppsAccessHumanPresence` and `LetAppsAccessGazeInput`, which no 2024/2025-era list contains.
+
+  **The curated layer is small, factual and machine-checked.** `privacy-table.json` holds 46 recommendations.
+  The facts in it (policy name, ADMX file, registry key, value name, value type, the enumerated values a
+  definition declares) are not copyrightable expression; the notes, caveats and exclusion reasons are written by
+  this project, so no Microsoft prose is copied and the attribution to the CC-BY-4.0 documentation is carried
+  anyway. `tools/gen-privacy-table.js` REFUSES TO WRITE unless every recommendation resolves against a real
+  ADMX: the policy must exist, be machine-scope (a service agent can never write the signed-in user's HKCU),
+  sit under one of the two writable roots, name exactly one value, and recommend a value the definition itself
+  declares. The loader re-runs the same validation, because the file on disk is data and may have been edited.
+  That gate is what caught the real errors: four plausible-sounding policy names do not exist on this build at
+  all, `AllowTelemetry = 0` works only on Enterprise/Education/Server editions, two policies are documented as
+  1809-only and one as 1703-only, `LimitEnhancedDiagnosticDataWindowsAnalytics` is inverted (1 = collection ON),
+  and 18 policies declare several value names so a recommendation that does not name one could write to a
+  per-app package list instead of the setting.
+
+  **No boundary is widened.** The module owns no channel - no session prefix, no marker, no script, no pending
+  map, no state file - and writes nothing itself. Every write is a `set` or `remove` operation handed to the
+  group-policy engine, which validates it with its own sanitizer, re-checks ON THE DEVICE that the path is under
+  one of the two policy roots, and reports the previous kind and value of everything it changed. The registry
+  paths and value names never come from the request: the browser sends policy NAMES from the table, and the
+  server resolves them. A name that is not in the table refuses the whole run; more than `GP_MAX_OPS` (20)
+  recommendations refuses it too, because one run is one policy session on one device.
+
+  **Honesty is a security property here.** "Not set" and "never read" are different states and are shown
+  differently, because collapsing them is how a device nobody ever looked at comes to appear clean. A
+  recommendation the build does not define is reported per device instead of being written to a guessed path.
+  An availability check that never ran reports `checked: false`, never "everything is defined". And the pane
+  states the gap - the census says how many privacy policies this build has (309 machine-scope on the measured
+  machine), the table says how many this plugin has an opinion about (46), and the categories nobody curated yet
+  are named, so a Windows upgrade that adds a category becomes visible instead of silently missing.
+
+  **Two real defects were found by measuring instead of reading.** `Search.admx` (66,032 bytes) and
+  `Camera.admx` are UTF-16LE while the other 222 ADMX files are UTF-8; read as UTF-8 they decode to garbage with
+  NUL bytes and a tag scanner finds ZERO policies in them, without any error - which silently dropped all 50
+  Search policies (`AllowCortana`, `AllowSearchToUseLocation`, `DisableWebSearch`,
+  `AllowIndexingEncryptedStoresOrItems`) and both Camera policies from the first inventory. Only an independent
+  cross-check of two counting methods exposed it, so the generator now compares its parsed tag count against a
+  raw count per file and fails by name instead of reporting a quietly short inventory. The plugin itself was
+  never affected: PowerShell's `[xml]` load detects the BOM even when `-Encoding UTF8` is forced (verified on
+  both files). Separately, `@($null)` is an array holding one `$null` element, so the two ADMX loops counted a
+  phantom policy for each of the two category-only files and reported `admxPolicies` = 3562 instead of the true
+  3560 (fixed in v6.9.1); the index map was unaffected, but the count is the evidence that the index is
+  complete, so it has to be right.
+
 ### Input validation
 
 - **A device template stores no validation of its own (v6.6.0).** A template is a stored definition, so it

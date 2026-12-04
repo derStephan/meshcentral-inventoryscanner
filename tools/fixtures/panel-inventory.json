@@ -74,6 +74,10 @@
   "bkPrPort",
   "bkPrShare",
   "bkPrUri",
+  "bkPvGroup",
+  "bkPvList",
+  "bkPvMode",
+  "bkPvState",
   "bkPw1",
   "bkPw2",
   "bkPwName",
@@ -196,6 +200,7 @@
   "osLifecycleInfo",
   "osMsg",
   "pageTitle",
+  "pvNotByBody",
   "refreshLicLogBtn",
   "refreshNvdLogBtn",
   "refreshSwLogBtn",
@@ -1198,6 +1203,50 @@
   {
    "head": "Runs that are never part of a collection, each with its reason, are listed under",
    "len": 173
+  },
+  {
+   "head": "No category census for this device yet - Check against this device asks it what ",
+   "len": 137
+  },
+  {
+   "head": "No recommendation yet for these privacy categories of this build - ' + 'they are",
+   "len": 134
+  },
+  {
+   "head": "' + c.uncovered.map(function (x) { return esc(x.name) + ' (' + esc(String(x.poli",
+   "len": 111
+  },
+  {
+   "head": "The curated privacy table could not be read' + (pv && pv.tableError ? (': ' + es",
+   "len": 184
+  },
+  {
+   "head": "Group policy is a Windows facility - a Linux device has no registry policies and",
+   "len": 148
+  },
+  {
+   "head": "Every row below says never read , not clean : this device\\'s policy values have ",
+   "len": 190
+  },
+  {
+   "head": "' + esc(String(av.missing.length)) + ' of the recommendations are NOT defined by",
+   "len": 247
+  },
+  {
+   "head": "All ' + esc(String((av.defined || []).length)) + ' recommendations are defined b",
+   "len": 126
+  },
+  {
+   "head": "Tick what to write. At most ' + esc(String(pv.maxOps || 20)) + ' per run, becaus",
+   "len": 348
+  },
+  {
+   "head": "of ' + esc(pvAllowed(r)) + '",
+   "len": 28
+  },
+  {
+   "head": "No recommendation in that group.",
+   "len": 32
   },
   {
    "head": "' + vs.map(function (v) { return esc(v.version) + ' on ' + v.count + ' device(s)",

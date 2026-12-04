@@ -557,7 +557,8 @@
                 {
                     key: 'policy', label: 'Group policy', items: [
                         { key: 'gplocal', label: 'Policy values', help: 'br.gplocal', ok: isWin, why: 'Group policy is a Windows facility: a Linux device has no registry policies, no ADMX definitions and no gpupdate.' },
-                        { key: 'gpgpo', label: 'Applied GPOs', help: 'br.gpgpo', ok: isWin, why: 'Which group policy objects a device applies is a Windows (and domain) concept - there is no equivalent report on Linux.' }
+                        { key: 'gpgpo', label: 'Applied GPOs', help: 'br.gpgpo', ok: isWin, why: 'Which group policy objects a device applies is a Windows (and domain) concept - there is no equivalent report on Linux.' },
+                        { key: 'privacy', label: 'Privacy', help: 'br.privacy', ok: isWin, why: 'Windows privacy settings are group policies: a Linux device has no registry policies and no Administrative Templates to resolve them against.' }
                     ]
                 },
                 {
@@ -650,11 +651,12 @@
                 post('gp_get', { nodeId: id }).catch(function () { return {}; }),
                 post('sr_get', { nodeId: id }).catch(function () { return {}; }),
                 post('pr_get', { nodeId: id }).catch(function () { return {}; }),
-                post('ic_status', { nodeId: id }).catch(function () { return {}; })
+                post('ic_status', { nodeId: id }).catch(function () { return {}; }),
+                post('pv_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
-                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {}, ic: rr[11] || {} };
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {}, ic: rr[11] || {}, pv: rr[12] || {} };
                 dlApp.details[id] = dlg;
                 if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
             }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
@@ -727,6 +729,7 @@
                 case 'software': return dlBrSoftware(d);
                 case 'devlogs': return dlBrDevLogs(dev);
                 case 'collections': return icPane(dev, dlg.ic || {});
+                case 'privacy': return pvPane(dev, dlg.pv || {});
                 case 'winget': return dlBrWinget(d, dev, id);
                 case 'osupd': return dlBrOs(d, dev, id);
                 case 'wurepair': return dlBrWu(d, dev, id);
@@ -1142,6 +1145,7 @@
             else if (act.indexOf('sr') === 0 || act.indexOf('al') === 0) { srAct(act, id, b); }
             else if (act.indexOf('pr') === 0) { prAct(act, id, b); }
             else if (act.indexOf('ic') === 0) { icAct(act, id, b); }
+            else if (act.indexOf('pv') === 0) { pvAct(act, id, b); }
             // ---- local account mutations (data-only ops, validated server-side) ----
             else if (act === 'lupwfill') {
                 var cell0 = dlScopeOf(b);
