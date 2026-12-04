@@ -25,6 +25,7 @@ Please report security vulnerabilities by opening an issue.
   groups the admin selects, is limited to a saved list of at most 20 definitions that the group-policy engine's own
   rules check before every run (a path outside the two writable roots is refused), and runs at most once an hour per
   device. Every write is logged with the value it replaced.
+- The policy editor (v7.1.x) is NOT a trigger: it writes only when an administrator presses a button and ticks the devices. A device is written only if it reports the policy itself (its key and value name come from the device's own answer), and the write is refused for user-scope policies and for keys outside the two writable roots. Every change names the value it replaced in the group-policy log.
 - The deploy engine runs admin-chosen installers **as SYSTEM (Windows) / root (Linux)** - that is the feature
   (machine-wide installation). There is **no automation at all**: code only ever runs because a site admin created
   a task for explicitly selected devices, and what runs is always a library/server-files file the admin picked,

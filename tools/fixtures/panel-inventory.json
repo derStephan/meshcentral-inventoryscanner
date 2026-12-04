@@ -52,6 +52,10 @@
   "bkGpPath",
   "bkGpType",
   "bkGpValue",
+  "bkGtPolicy",
+  "bkGtTree",
+  "bkGtValue",
+  "bkGtValueName",
   "bkIcList",
   "bkIcState",
   "bkMsg",
@@ -734,6 +738,14 @@
    "len": 295
   },
   {
+   "head": "Read the tree of one device to see what it reports and which policies you can wr",
+   "len": 84
+  },
+  {
+   "head": "Each device that reports the policy gets the write; a device that does not is li",
+   "len": 176
+  },
+  {
    "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
    "len": 481
   },
@@ -760,6 +772,18 @@
   {
    "head": "This is the only action that lets data LEAVE the server, and it works from what ",
    "len": 226
+  },
+  {
+   "head": "This device has not been read yet. Read its policy tree first (Manage &gt; Group",
+   "len": 153
+  },
+  {
+   "head": "What this device reported, grouped by its categories. Only the policies it decla",
+   "len": 162
+  },
+  {
+   "head": "Tree of ' + esc(first.split('/').pop()) + ':",
+   "len": 44
   },
   {
    "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",

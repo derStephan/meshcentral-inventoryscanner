@@ -1,7 +1,7 @@
 {
   "name": "Inventory & Vulnerability Scanner",
   "shortName": "inventoryscanner",
-  "version": "7.1.2",
+  "version": "7.1.3",
   "author": "derStephan",
   "description": "The admin console for your MeshCentral fleet: inventory and offline vulnerability scanning, plus the maintenance work - updates, deployment, accounts, network, services, shares, printers, group policy, privacy and software restrictions, every change per device or in bulk, always on your button press.",
   "hasAdminPanel": true,

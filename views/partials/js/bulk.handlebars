@@ -96,7 +96,8 @@
                         { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' },
-                        { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] }
+                        { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] },
+                        { key: 'gptree', label: 'Policy editor (the whole policy tree)', help: 'bk.gptree', fit: win, online: true, why: 'the policy editor is a Windows facility' }
                     ]
                 },
                 {
@@ -211,6 +212,14 @@
                     + '<input id="bkPw1" type="password" class="filter-input" style="min-width:170px" placeholder="new password (8-120)" autocomplete="new-password">'
                     + '<input id="bkPw2" type="password" class="filter-input" style="min-width:140px" placeholder="repeat" autocomplete="new-password"></div>'
                     + '<div class="hint">One password for the chosen administrator account on every selected ONLINE device, one run per device. The password is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again. Offline and unsupported devices are reported as skipped, never queued.</div>';
+            } else if (key === 'gptree') {
+                extra = '<div class="mbar"><span class="hint">Policy to write, on every selected device that reports it:</span>'
+                    + '<input id="bkGtPolicy" type="text" class="filter-input" style="min-width:260px" placeholder="policy name, e.g. AllowTelemetry" data-help="bk.gtpolicy">'
+                    + '<input id="bkGtValueName" type="text" class="filter-input" style="min-width:170px" placeholder="value name (if the policy has several)" data-help="bk.gtvalname">'
+                    + '<input id="bkGtValue" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="bk.gtvalue">'
+                    + '<button class="small" data-gtread="1" data-help="bk.gtread">Read the tree of the first selected device</button></div>'
+                    + '<div id="bkGtTree" class="hint">Read the tree of one device to see what it reports and which policies you can write.</div>'
+                    + '<div class="hint" style="margin-top:6px">Each device that reports the policy gets the write; a device that does not is listed as skipped with the reason. The device list is still the selection - tick the devices here.</div>';
             } else if (key === 'gpset') {
                 extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
                     + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
@@ -339,6 +348,7 @@
                 case 'stalist': return 'Runs the READ-ONLY listing of what starts automatically: the Windows Run keys, the Startup folders and their enabled/disabled state, or the XDG autostart entries on Linux. Enabling or disabling one entry is per device in the Manage dialog.';
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
                 case 'srlist': return 'Runs the READ-ONLY listing on every selected online Windows device and stores one answer per device: the software restriction policy with every rule (level, pattern or hash, description, when it was changed), the AppLocker policy with its rules and enforcement modes, the state of the AppID service that enforces AppLocker, and the recent enforcement events. About two seconds per device. Nothing is changed.';
+                case 'gptree': return 'Shows the whole policy tree of one device - every policy it reports, grouped by its categories - and writes one value of one policy to the selected devices that report it. A policy is writable only where the device declares it, so the editor shows what a domain policy editor shows, and writes only where the device has the key. Devices that do not report the policy are skipped with the reason. One value per run, and each change names the value it replaced in the group-policy log.';
                 case 'srtest': return 'Asks every selected online Windows device whether the programs you name would be allowed to run. The AppLocker verdict is the device\'s own (Test-AppLockerPolicy, with the matching rule named); the software restriction verdict is computed from its rules and is an indication, not a guarantee. Each answer is stored per device and shown in its Manage dialog, in the Test restrictions branch. Nothing is changed. Slow by nature - the first AppLocker test of a session takes about 43 seconds on a device.';
             case 'srset': return 'Writes ONE restriction rule to every selected online Windows device, one run per device. Choose the kind of rule, fill the fields it needs, and the run asks for an explicit acknowledgement naming the number of devices. EVERY device still checks the candidate against its own agent executable before applying anything, and refuses a rule that would block it - a bulk run is not a way around that guard. Offline, non-Windows and busy devices are reported as skipped, never queued. AppLocker is an allow list: as soon as a collection enforces, every program no rule allows is blocked, so an Allow rule for the agent or for Windows usually has to exist first.';
             case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
@@ -372,6 +382,51 @@
                     '. The device list updates while the run is in flight.';
             }
             setTimeout(function () { if (typeof loadDeviceList === 'function') { loadDeviceList(); } }, 2500);
+        }
+
+        /**
+         * @brief The policy editor over the whole tree of a device, written to the selected devices. The tree shows
+         * every policy the device reported, grouped by its categories. A policy is writable only where the device
+         * has it (the server re-checks that for every device). A device that does not have it is listed as skipped
+         * with the reason - never written.
+         */
+        function gpTreeRead(nodeId) {
+            return post('pe_tree', { nodeId: nodeId }).then(function (d) { return d; });
+        }
+
+        function gpTreeHtml(tree) {
+            if (!tree) { return '<div class="hint">This device has not been read yet. Read its policy tree first (Manage &gt; Group policy &gt; Policy values &gt; browse a category), then it appears here.</div>'; }
+            var h = '<div class="hint">What this device reported, grouped by its categories. Only the policies it declares can be written, and a write goes only to devices that declare the same policy.</div>';
+            var byCat = {};
+            (tree.policies || []).forEach(function (p) {
+                var cat = (p.admx || 'other').replace(/\.admx$/i, '');
+                (byCat[cat] = byCat[cat] || []).push(p);
+            });
+            Object.keys(byCat).sort().forEach(function (cat) {
+                h += '<details style="margin-top:6px"><summary><b>' + esc(cat) + '</b> <span class="hint">(' + byCat[cat].length + ')</span></summary><table style="font-size:11px"><thead><tr><th>Policy</th><th>Writable</th><th>Current</th><th>Values</th></tr></thead><tbody>';
+                byCat[cat].forEach(function (p) {
+                    var vals = (p.values || []).map(function (e) { return esc(e.valueName || '') + ' (' + (e.values || []).map(function (v) { return esc(v.label) + '=' + esc(v.value); }).join(', ') + ')'; }).join('; ');
+                    var cur = Object.keys(p.current || {}).map(function (k) { return esc(k) + '=' + esc(p.current[k] == null ? 'not set' : p.current[k]); }).join(', ');
+                    h += '<tr><td>' + esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + '</div></td>'
+                        + '<td>' + (p.writable ? '<b style="color:#1d7a3a">yes</b>' : '<span class="hint">no - ' + esc(p.why || '') + '</span>') + '</td>'
+                        + '<td>' + (cur || '<span class="hint">-</span>') + '</td>'
+                        + '<td class="hint">' + (vals || '-') + '</td></tr>';
+                });
+                h += '</tbody></table></details>';
+            });
+            return h;
+        }
+        /** @brief Read the policy tree of the first ticked device and show it under the policy editor. */
+        function gpReadFirstTree() {
+            var sel = dpSelection('bkTargetBody');
+            var first = (sel.onlineIds && sel.onlineIds[0]) || (sel.nodeIds && sel.nodeIds[0]);
+            var box = $('bkGtTree');
+            if (!first) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
+            if (box) { box.innerHTML = '<span class="hint">Reading the tree of ' + esc(first.split('/').pop()) + '...</span>'; }
+            gpTreeRead(first).then(function (d) {
+                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
+                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + ':</div>' + gpTreeHtml(d && d.tree); }
+            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
 
         /** @brief Run the selected option over the selected devices. */
@@ -419,6 +474,20 @@
                     var sk = (d.skipped || []).map(function (s) { return String(s.id).split('/').pop() + ' (' + s.why + ')'; }).join(', ');
                     showMsg('bkMsg', 'Password change started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
                     bkAfterRun({ started: true }, 0);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'gptree') {
+                var gpPol = (($('bkGtPolicy') || {}).value || '').trim();
+                var gpVn = (($('bkGtValueName') || {}).value || '').trim();
+                var gpVal = (($('bkGtValue') || {}).value || '');
+                if (!gpPol) { showMsg('bkMsg', 'Name the policy to write.', false); return; }
+                if (!window.confirm('Write "' + gpPol + '" = ' + (gpVal === '' ? '(remove)' : gpVal) + ' on every selected device that reports this policy? Devices that do not report it are skipped. Each change names the value it replaced in the group-policy log.')) { return; }
+                post('pe_bulk_write', { riskAck: 'true', policy: gpPol, valueName: gpVn, value: gpVal, nodeIds: csv }).then(function (d) {
+                    if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                    showMsg('bkMsg', 'Policy write started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                    bkAfterRun({ started: d.started, skipped: d.skipped }, skipped);
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
@@ -565,6 +634,8 @@
 
         // one delegated handler for the tree and the buttons of the open option
         $('bkPane').addEventListener('click', function (e) {
+            var gtb = e.target && e.target.closest ? e.target.closest('[data-gtread]') : null;
+            if (gtb) { gpReadFirstTree(); return; }
             var b = e.target;
             while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bkact'))) { b = b.parentNode; }
             if (!b || b === this) { return; }

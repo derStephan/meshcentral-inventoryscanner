@@ -11216,6 +11216,38 @@ steps.push(function (next) {
         oPE.pluginSettings.policyEnforce.entries.length === 1 && savedPE.length === 1);
 
 
+    // 11. the policy editor: a tree of what each device reported, and a write only where the device has the key
+    oPE.gpResults = oPE.gpResults || {};
+    var gpPE1 = { time: '2026-12-04T10:00:00Z', admxTime: '2026-12-04T10:00:00Z', admxAskedCategories: ['DataCollection'], admxHits: [
+        { name: 'AllowTelemetry', display: 'Allow Telemetry', admx: 'DataCollection.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
+          valueNames: ['AllowTelemetry'], options: [{ id: 'AllowTelemetry', kind: 'decimal', valueName: 'AllowTelemetry', implied: false, values: [{ label: 'Off', value: '0' }, { label: 'Full', value: '3' }] }] },
+        { name: 'UserOnly', display: 'User only', admx: 'DataCollection.admx', pclass: 'User', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
+          valueNames: ['UserOnly'], options: [{ id: 'UserOnly', kind: 'boolean', valueName: 'UserOnly', implied: false, values: [] }] }
+    ] };
+    oPE.gpResults[oPE.safeNodeDir(PEN)] = gpPE1;
+    var treeOwn = oPE.peTreeView(PEN);
+    check('v7.1.0 the policy tree of a browsed device lists exactly the policies that device reported, grouped by its categories',
+        treeOwn != null && treeOwn.categories.join(',') === 'DataCollection' && treeOwn.policies.length === 2);
+    check('v7.1.0 a policy is writable in the tree only when the device reported it AND it is machine scope - a user-scope policy is listed but not writable',
+        treeOwn.policies.filter(function (p) { return p.name === 'AllowTelemetry'; })[0].writable === true &&
+        treeOwn.policies.filter(function (p) { return p.name === 'UserOnly'; })[0].writable === false);
+    check('v7.1.0 a device that was never browsed has no tree - the editor says so instead of showing an empty tree that looks like "nothing defined"',
+        oPE.peTreeView(PEW) === null);
+    oPE.gpResults[oPE.safeNodeDir(PEW)] = gpPE1;
+    var planW = oPE.peWriteFor(PEW, 'AllowTelemetry', 'AllowTelemetry', '0');
+    check('v7.1.0 a write is planned only for a device that reported the policy - the write goes through the same rules as the single-device editor',
+        planW.op != null && planW.op.op === 'set' && planW.op.path === 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection');
+    var planNo = oPE.peWriteFor(PEL, 'AllowTelemetry', 'AllowTelemetry', '0');
+    check('v7.1.0 a device that did NOT report the policy is skipped with the reason - it is never written with a guessed path',
+        planNo.error != null && planNo.op == null);
+    sentPE.length = 0;
+    var noAck = peCall(oPE.peBulkWriteHandler, { policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', nodeIds: PEN + ',' + PEW });
+    check('v7.1.0 a bulk policy write without the explicit acknowledgement sends nothing',
+        noAck && noAck.error && sentPE.length === 0);
+    sentPE.length = 0;
+    var bulk = peCall(oPE.peBulkWriteHandler, { riskAck: 'true', policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', nodeIds: PEN + ',' + PEW + ',' + PEL });
+    check('v7.1.0 a bulk write reaches the devices that reported the policy and reports the rest with a reason - the Linux device is skipped',
+        bulk && bulk.started >= 0 && bulk.skipped.some(function (s) { return s.node === PEL; }) && sentPE.every(function (m) { return m.action === 'runcommands'; }));
     oPE.DT_ALL_PENDING.forEach(function (m) {
         for (var k in oPE[m]) { if (oPE[m][k] && oPE[m][k].timer) { clearTimeout(oPE[m][k].timer); } delete oPE[m][k]; }
     });

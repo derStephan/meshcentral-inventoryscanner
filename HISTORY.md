@@ -2666,3 +2666,18 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified in a browser: the scroll bar and the applied GPOs view. The tests check the report reader and the markup only.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.1 -> 7.1.2).
+
+(this release) v7.1.3: policy editor - the whole policy tree of a device, written to the selected devices where they report the policy
+
+- New: a Policy editor in Bulk operations, group Group policy. "Read the tree of the first selected device" shows every policy that device reports, grouped by its categories, with its current value, the values it accepts and whether it is writable. A policy is writable only where the device reports it; a user-scope policy or a key outside the two writable roots is listed with its reason.
+- New: writing one value of one policy to the ticked devices. Each device is planned by the same rule as the single-device editor (obj.pvValidateWrite): a device that did not report the policy is skipped with the reason, never written with a guessed path. An explicit acknowledgement is required; the write is sent only on an administrator button press, never by a connect or a schedule.
+- Routes: pe_tree (read one device's tree, no device traffic) and pe_bulk_write (write to the selected devices).
+- Applied GPOs (7.1.2) and the device-list scroll bar (7.1.1/7.1.2) are unchanged in this release.
+- Documentation: AGENTS.md has both routes and the module row; SECURITY.md states that the editor is not a trigger.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1658 PASS + 11 SKIP over 121 steps (new: the tree of a browsed device, writable only where reported, the write planned per device, a device without the policy skipped, no write without the acknowledgement, the bulk write), tools/test-views.js 252, tools/test-panel.js 296 (new: the tree groups by category, yes/no with reason, a device never read says so). The frozen panel inventory was regenerated.
+
+Not in this release, on purpose and stated plainly:
+- The tree shows what the device REPORTED in its last browse of a category. It is not yet the complete list of all policies of the device (about 3500). Showing all policies needs a larger stored answer and a change to the answer limits, which is a separate decision for the server.
+- The whole editor has not been run against a real Windows device or in a browser. The tests check the planning, the refusals and the markup.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.2 -> 7.1.3).

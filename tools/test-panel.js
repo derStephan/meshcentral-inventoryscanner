@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpReadFirstTree', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -2235,7 +2235,7 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srtest', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 34 && bt.length === 15, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 35 && bt.length === 15, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -3016,6 +3016,18 @@ try {
     inv.peSave();
     check('v7.1.0 switching the enforcement ON with no group selected is refused in the page - nothing is sent',
         lookup('peMsg').textContent.indexOf('Select at least one device group') >= 0);
+try {
+    const treeHtml = inv.gpTreeHtml({ policies: [
+        { name: 'AllowTelemetry', display: 'Allow Telemetry', admx: 'DataCollection.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
+          values: [{ valueName: 'AllowTelemetry', values: [{ label: 'Off', value: '0' }] }], current: { AllowTelemetry: '1' }, writable: true, why: '' },
+        { name: 'UserOnly', display: 'User only', admx: 'DataCollection.admx', pclass: 'User', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
+          values: [], current: {}, writable: false, why: 'outside the two writable roots, or no writable value name' }
+    ] });
+    check('v7.1.0 the policy tree groups the policies by their category, and says yes only for a writable policy with the reason for the others',
+        treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('>yes<') >= 0 && treeHtml.indexOf('no - outside') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
+    check('v7.1.0 a device that was never read says so instead of showing an empty tree',
+        inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);
+} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
 } catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
