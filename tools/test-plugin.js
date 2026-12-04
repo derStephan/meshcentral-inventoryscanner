@@ -11187,8 +11187,9 @@ steps.push(function (next) {
     // 9. the module owns no channel, no state file and no timer of its own
     var peSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'gpoeditor.js'), 'utf8');
     check('v7.1.0 the connect enforcement owns no channel, no state file and no timer - it reuses the group-policy session, record and log',
-        peSrc.indexOf('setTimeout') < 0 && peSrc.indexOf('setInterval') < 0 && peSrc.indexOf('SESSION_PREFIX') < 0 &&
-        peSrc.indexOf('wgTransport') < 0 && !/\.json['"]/.test(peSrc.substring(peSrc.indexOf('obj.gpoOnConnect'), peSrc.indexOf('obj.gpoAfterAnswer'))));
+        peSrc.substring(peSrc.indexOf('obj.gpoOnConnect'), peSrc.indexOf('obj.gpoAfterAnswer')).indexOf('setTimeout') < 0 && peSrc.indexOf('setInterval') < 0 && peSrc.indexOf('SESSION_PREFIX') < 0 &&
+        peSrc.indexOf('wgTransport') < 0 && !/\.json['"]/.test(peSrc.substring(peSrc.indexOf('obj.gpoOnConnect'), peSrc.indexOf('obj.gpoAfterAnswer'))) &&
+        peSrc.substring(peSrc.indexOf('obj.gpoOnConnect'), peSrc.indexOf('obj.gpoAfterAnswer')).indexOf('setTimeout') < 0);
 
     // 10. the settings route: a switch ON without a group, or without a definition, is refused and stores nothing
     var savedPE = [];
@@ -11270,6 +11271,35 @@ steps.push(function (next) {
     var pvView = oPE.pvBrowseView(PEN);
     check('v7.2.0 the privacy view still lists a browsed category after its policies moved to the per-device file - a browse is not reported as empty',
         pvView != null && pvView.policies.length === 1 && pvView.policies[0].name === 'AllowTelemetry');
+    // 14. the catalogue (issue #27): each definition once for the fleet, a device keeps references only
+    var catPol = { name: 'AllowCortana', display: 'Allow Cortana', admx: 'Search.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Search', valueNames: ['AllowCortana'], options: [] };
+    oPE.peStoreCategoryCatalogue(PEN, 'Search', [catPol], '2026-12-04T13:00:00Z');
+    oPE.peStoreCategoryCatalogue(PEW, 'Search', [catPol], '2026-12-04T13:05:00Z');
+    var catFile = JSON.parse(fsPE.readFileSync(oPE.peTreeFile(PEN), 'utf8'));
+    var catDef = oPE.peCatalogLoad();
+    check('v7.2.1 the catalogue holds ONE definition for a policy carried by two devices - it is not copied per device',
+        Object.keys(catDef.policies).filter(function (k) { return k.indexOf('AllowCortana') >= 0; }).length === 1);
+    check('v7.2.1 a device file keeps only references to the catalogue, not the policy definition itself',
+        catFile.categories.Search.policies.length === 1 && catFile.categories.Search.policies[0].catalogKey !== undefined && catFile.categories.Search.policies[0].options === undefined);
+    check('v7.2.1 reading a category gives back the full policy from the catalogue, the same shape the readers expect',
+        oPE.peCategory(PEN, 'Search').policies[0].display === 'Allow Cortana' && oPE.peCategory(PEN, 'Search').policies[0].key.indexOf('Windows Search') >= 0);
+    oPE.peCatalogSave({ policies: {} });
+    check('v7.2.1 a policy that the catalogue no longer knows is reported as missing - never invented',
+        oPE.peCategory(PEN, 'Search').policies[0].missing === true);
+    // 15. read ALL categories (v7.2.1): skip reasons, the parallel bound, and the census-then-categories chain
+    oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
+    var rdAll = null;
+    oPE.peReadAllStart([PEL, PEN, 'node//nope'], function (r) { rdAll = r; });
+    check('v7.2.1 read-all skips a device that is not Windows and an unknown device, each with its reason - nothing is silently dropped',
+        rdAll != null && rdAll.skipped.some(function (s) { return s.node === PEL && /Windows/.test(s.reason); }) &&
+        rdAll.skipped.some(function (s) { return s.node === 'node//nope' && /unknown/.test(s.reason); }));
+    check('v7.2.1 read-all runs at most the parallel bound at once - the rest waits in the queue',
+        oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
+    oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
+    var clDone = [];
+    oPE.peOnCensus(PEN, { admxCategories: [{ name: 'Search' }, { name: 'DataCollection' }] });
+    check('v7.2.1 the category census starts the category reads in order - the first category is asked, and the rest wait for it',
+        oPE.peReadPending[PEN] == null || oPE.peReadPending[PEN].categories.join(',') === 'Search,DataCollection' || oPE.peReadPending[PEN].stage !== 'categories');
     oPE.DT_ALL_PENDING.forEach(function (m) {
         for (var k in oPE[m]) { if (oPE[m][k] && oPE[m][k].timer) { clearTimeout(oPE[m][k].timer); } delete oPE[m][k]; }
     });

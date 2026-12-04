@@ -1094,7 +1094,8 @@ ceiling: the tree had 31 options in 15 groups at v6.9.0).
 <plugins/inventoryscanner>/device-templates.log         template audit log, rotated at ~5 MB (template name, sections, operation names,
                                   device counts and actor - never a path, a pattern, a value, a SID or an argument)
 <plugins/inventoryscanner>/printers.json               last printer listing/run per device (v6.7.0)
-<plugins/inventoryscanner>/policytrees/<node>.json     the policy editor tree of ONE device (v7.2.0): the categories it was read for, each with its policies and the time of that read. One file per device, so a device with thousands of policies never enlarges the shared group-policies.json; a category is loaded only when opened. Written by lib/gpoeditor.js (peStoreCategory), read by peCategoryList/peCategory and by the privacy view (pvBrowseView, pvHit).
+<plugins/inventoryscanner>/policycatalog.json       the policy catalogue (v7.2.1, issue #27): ONE definition per policy for the whole fleet (key, display name, category, value names, accepted values), keyed by admx|name|key. Written only when a definition is new or changed.
+<plugins/inventoryscanner>/policytrees/<node>.json     the policy tree of ONE device (v7.2.0, storage changed in v7.2.1): the categories it was read for, each with the time of its read and REFERENCES into policycatalog.json (catalogKey) - the definition itself is stored once in the catalogue, not once per device. One file per device.
 <plugins/inventoryscanner>/info-collection.json        the last information-collection run per device (v6.8.0)
 <plugins/inventoryscanner>/by-name.log                  by-name bulk audit log (v6.9.0), rotated at ~5 MB: one fleet line plus
                                   one node-id-prefixed line per device touched - source, operation, counts, actor; never a

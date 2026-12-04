@@ -782,6 +782,10 @@
    "len": 175
   },
   {
+   "head": "Reading all categories of ' + d.started + ' device(s) in the background.' + (sk ",
+   "len": 114
+  },
+  {
    "head": "Tree of ' + esc(first.split('/').pop()) + ':",
    "len": 44
   },

@@ -217,7 +217,7 @@
                     + '<input id="bkGtPolicy" type="text" class="filter-input" style="min-width:260px" placeholder="policy name, e.g. AllowTelemetry" data-help="bk.gtpolicy">'
                     + '<input id="bkGtValueName" type="text" class="filter-input" style="min-width:170px" placeholder="value name (if the policy has several)" data-help="bk.gtvalname">'
                     + '<input id="bkGtValue" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="bk.gtvalue">'
-                    + '<button class="small" data-gtread="1" data-help="bk.gtread">Read the tree of the first selected device</button></div>'
+                    + '<button class="small" data-gtread="1" data-help="bk.gtread">Read the tree of the first selected device</button> <button class="small" data-gtreadall="1" data-help="bk.gtreadall">Read ALL categories of the selected devices</button></div>'
                     + '<div id="bkGtTree" class="hint">Read the tree of one device to see what it reports and which policies you can write.</div>'
                     + '<div class="hint" style="margin-top:6px">Each device that reports the policy gets the write; a device that does not is listed as skipped with the reason. The device list is still the selection - tick the devices here.</div>';
             } else if (key === 'gpset') {
@@ -421,6 +421,19 @@
             return h;
         }
         /** @brief Read the policy tree of the first ticked device and show it under the policy editor. */
+        /** @brief Read every category of the ticked devices. Runs in the background; the answer says what was queued and why a device was skipped. */
+        function gpReadAll() {
+            var sel = dpSelection('bkTargetBody');
+            var ids = sel.onlineIds && sel.onlineIds.length ? sel.onlineIds : sel.nodeIds;
+            var box = $('bkGtTree');
+            if (!ids || !ids.length) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
+            if (!window.confirm('Read every policy category of ' + ids.length + ' device(s)? This reads only - nothing is changed on the devices. It runs in the background, two devices at a time.')) { return; }
+            post('pe_read_all', { nodeIds: ids.join(',') }).then(function (d) {
+                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
+                var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                if (box) { box.innerHTML = '<div class="hint">Reading all categories of ' + d.started + ' device(s) in the background.' + (sk ? ' Skipped: ' + esc(sk) : '') + '</div>'; }
+            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
+        }
         /** @brief The first ticked device, and the open category of the policy editor (kept while the page is open). */
         var gpOpen = { node: '', category: '' };
 
@@ -646,6 +659,8 @@
         $('bkPane').addEventListener('click', function (e) {
             var gtb = e.target && e.target.closest ? e.target.closest('[data-gtread]') : null;
             if (gtb) { gpReadFirstTree(); return; }
+            var gta = e.target && e.target.closest ? e.target.closest('[data-gtreadall]') : null;
+            if (gta) { gpReadAll(); return; }
             var gtc = e.target && e.target.closest ? e.target.closest('[data-gtcat]') : null;
             if (gtc) { gpReadFirstTree(gtc.getAttribute('data-gtcat')); return; }
             var b = e.target;

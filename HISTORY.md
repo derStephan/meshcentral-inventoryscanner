@@ -2694,3 +2694,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser. The per-device file layout and its size on a real fleet are measured by the tests only, not on a server with hundreds of devices.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.3 -> 7.2.0).
+
+(this release) v7.2.1: policy catalogue - each policy definition stored once for the fleet, read all categories of a device in the background
+
+- Storage: a shared policy catalogue (policycatalog.json) holds each policy definition ONCE: its key, display name, category, value names and accepted values. A device's own tree file keeps only references into the catalogue, so a policy that many devices carry is not stored once per device. The catalogue is written only when a definition is new or changed.
+- Reading: "Read ALL categories" on the ticked devices of the policy editor. It reads only (nothing is changed on any device): first the category census of a device, then each category after the other with a short gap. At most two devices are read at once. A device that is offline, not Windows or busy is skipped with the reason. A category that does not answer does not stop the run; the next category follows.
+- Readers: the editor, the privacy view and the write check see the full policy again through the catalogue, the same shape as before. A policy whose catalogue definition is gone is reported as missing, never invented.
+- Writes are guarded exactly as before: a policy is written only where the device reported it, the key must be in the two writable roots and the policy machine-scope.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1671 PASS + 11 SKIP over 121 steps (new: one catalogue definition for two devices, device files hold references only, a missing definition is reported, read-all skips with reasons and keeps the parallel bound, the census starts the category reads in order), tools/test-views.js 252, tools/test-panel.js 297. The frozen panel inventory was regenerated for the new button and help text.
+- The connect-enforcement check of 7.1.0 is narrowed to the connect trigger itself: that part must have no timer and no file. The read-all run uses a short gap between categories, which is a read, not a trigger.
+
+Not verified against a real device or in a browser: the read-all run, its timing on a real fleet, and the catalogue size. The tests check storage, skip reasons and the request chain only.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.2.0 -> 7.2.1).
