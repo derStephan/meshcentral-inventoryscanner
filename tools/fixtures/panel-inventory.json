@@ -131,6 +131,7 @@
   "dlEventsTotal",
   "dlFilter",
   "dlGpTotal",
+  "dlHScroll",
   "dlMsg",
   "dlNetTotal",
   "dlOsRefInfo",
@@ -138,6 +139,7 @@
   "dlPrTotal",
   "dlRefreshBtn",
   "dlRunInfo",
+  "dlScrollHost",
   "dlShTotal",
   "dlSrTotal",
   "dlStaTotal",
@@ -857,7 +859,7 @@
   },
   {
    "head": "a ' + esc(sta.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sta",
-   "len": 142
+   "len": 163
   },
   {
    "head": "Disabling writes the same state Windows\\' own Task Manager writes (the StartupAp",
@@ -885,7 +887,7 @@
   },
   {
    "head": "a ' + esc(svc.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(svc",
-   "len": 142
+   "len": 163
   },
   {
    "head": "+ ' + (ps.length - 8) + ' more",
@@ -933,7 +935,7 @@
   },
   {
    "head": "a ' + esc(sh.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sh.p",
-   "len": 140
+   "len": 161
   },
   {
    "head": "this device is offline - everything below is the last stored read.",
@@ -977,7 +979,7 @@
   },
   {
    "head": "a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.p",
-   "len": 140
+   "len": 161
   },
   {
    "head": "read ' + esc(fmtLocal(d.gpoTime)) + ' &middot; report of ' + esc(d.gpoReadTime |",
@@ -1053,7 +1055,7 @@
   },
   {
    "head": "Default level decides what happens to a program that NO rule matches: Unrestrict",
-   "len": 571
+   "len": 667
   },
   {
    "head": "Would these programs run? Use the Test restrictions branch - one test answers fo",
@@ -1065,7 +1067,7 @@
   },
   {
    "head": "a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.p",
-   "len": 140
+   "len": 161
   },
   {
    "head": "never read - nothing about this device\\'s restrictions is stored yet.",
@@ -1121,7 +1123,7 @@
   },
   {
    "head": "a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.p",
-   "len": 140
+   "len": 161
   },
   {
    "head": "never read - nothing about this device\\'s printers is stored yet.",
@@ -1137,7 +1139,7 @@
   },
   {
    "head": "a ' + esc(pr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(pr.p",
-   "len": 140
+   "len": 161
   },
   {
    "head": "never read - the ports and drivers of this device are part of the printer listin",

@@ -17,7 +17,7 @@
         var bkApp = { branch: '', group: 'updates' };
 
         /** @brief The branches of the flipped view (v6.9.0, issue #23) - they share one explanation. */
-        var BN_BYNAME_BRANCHES = { bnaccounts: true, bnstartup: true, bnservices: true, bntasks: true, bnshares: true, bnprinters: true, bnnetwork: true, bnpolicy: true };
+        var BN_BYNAME_BRANCHES = { bnaccounts: true, bnprofiles: true, bnstartup: true, bnservices: true, bntasks: true, bnshares: true, bnprinters: true, bnnetwork: true, bnpolicy: true };
 
         /**
          * @brief The tree of bulk options. `fit` decides which devices an option can use (devices that fail it
@@ -47,7 +47,8 @@
                     key: 'accounts', label: 'Accounts', items: [
                         { key: 'users', label: 'Read local accounts & profiles', help: 'bk.users', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
                         { key: 'setpw', label: 'Set one administrator password', help: 'bk.setpw', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'bnaccounts', label: 'Accounts & profiles by name', help: 'bk.bnaccounts', fit: wl, online: false, why: '', bn: ['accounts', 'profiles'] }
+                        { key: 'bnaccounts', label: 'Local accounts by name', help: 'bk.bnaccounts', fit: wl, online: false, why: '', bn: ['accounts'] },
+                        { key: 'bnprofiles', label: 'User profiles by name', help: 'bk.bnprofiles', fit: wl, online: false, why: '', bn: ['profiles'] }
                     ]
                 },
                 {
@@ -95,8 +96,12 @@
                         { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' },
-                        { key: 'pvset', label: 'Apply recommended privacy settings', help: 'bk.pvset', fit: win, online: true, why: 'Windows privacy settings are group policies, and group policy is a Windows facility' },
                         { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] }
+                    ]
+                },
+                {
+                    key: 'privacy', label: 'Privacy', items: [
+                        { key: 'pvset', label: 'Apply recommended privacy settings', help: 'bk.pvset', fit: win, online: true, why: 'Windows privacy settings are group policies, and group policy is a Windows facility' }
                     ]
                 },
                 {

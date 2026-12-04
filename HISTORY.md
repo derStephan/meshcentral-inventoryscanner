@@ -2612,3 +2612,21 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   dialog header gained the Refresh button and the device table lost its action column.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.2 -> 7.0.0).
+
+(this release) v7.0.1: scroll bar above the device table, plain-language SRP levels, protected Windows folders, profiles and printer shares in by-name
+
+- Device list: a scroll bar sits above the table and moves it sideways, so it is in reach without finding the thin bar at the bottom of a wide table. It shows the full width and disables itself when nothing needs scrolling.
+- Restrictions: "Basic user" is explained in plain words - it applies to standard accounts only, a local administrator is not limited by it. The default level shows in red when it is Unrestricted ("the security risk") and in green when it is not.
+- Restrictions: a BLOCKING rule (SRP level 0, AppLocker deny) on Windows own folders is refused before anything reaches a device - %SystemRoot%, %ProgramFiles%, %ProgramFilesDir%, %ProgramFilesDir (x86)%, %ProgramW6432Dir%, C:\Windows, C:\Program Files, C:\ProgramData. Such a rule would stop Windows itself. An allow rule there is still accepted. Hash and publisher rules are not covered by this check yet (their file path is not checked against these folders).
+- By name: Windows account names are compared case-insensitively, so "smith" and "Smith" are one account. The name shown stays the spelling the device reported.
+- By name: user profiles are their own tree entry, separate from local accounts, with their own help text.
+- By name: printer shares no longer appear under shared folders.
+- Privacy is its own group in the Manage dialog and in Bulk operations, no longer a branch of group policy.
+- Privacy: the bulk preview of one group lists its recommendations. Before, the preview was built from a table that did not carry the entries, so every group read "No recommendation in that group".
+- Tests: tools/check.js 421 PASS, tools/test-plugin.js 1634 PASS + 11 SKIP over 121 steps (new: the protected-folder refusal, SRP and AppLocker), tools/test-views.js 251, tools/test-panel.js 289. The frozen panel inventory was regenerated for the new scroll bar and its help text.
+
+Not in this release, on purpose:
+- A policy enforcement on connect and a managed group-policy editor are planned for 7.1.0 and are not part of this release. Nothing in this release writes to a device without a button press.
+- The browser layout of the scroll bar and the sticky device name is not checked in a browser; the tests check markup and structure only.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.0.0 -> 7.0.1).

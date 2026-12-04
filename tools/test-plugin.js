@@ -7385,6 +7385,19 @@ steps.push(function (next) {
         obj.srCleanPattern('SOFTWARE\\Policies\\..\\..\\System32') === null &&
         obj.srCleanPattern('tools\\x.exe') === null && obj.srCleanPattern('x') === null &&
         obj.srCleanPattern('') === null && obj.srCleanPattern(new Array(500).join('x')) === null);
+    check('v7.0.2 windows folders: a BLOCKING rule on Windows own folders is refused for SRP (level 0) and AppLocker (deny), while an ALLOW rule there is accepted',
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: '%SystemRoot%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: '%ProgramFilesDir%' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: '%ProgramW6432Dir%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'C:\\Windows\\System32\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'C:\\Program Files (x86)\\Vendor' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'c:\\windows\\' }) === null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'deny', sid: 'S-1-1-0', name: 'x', path: '%ProgramFilesDir%\\*' }) === null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '262144', path: '%SystemRoot%\\*' }) !== null &&
+        obj.srSanitizeOp({ op: 'al_add_path', collection: 'exe', action: 'allow', sid: 'S-1-1-0', name: 'x', path: '%SystemRoot%\\*' }) !== null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'C:\\Tools\\Vendor' }) !== null &&
+        obj.srSanitizeOp({ op: 'srp_add_path', level: '0', path: 'C:\\Windowsfake\\x' }) !== null &&
+        obj.srIsProtectedPattern('%SystemRoot%') === true && obj.srIsProtectedPattern('C:\\Windows\\tracing') === true);
     check('v6.5.0 sr file path: absolute only, no wildcard - the device reads THIS file to derive a hash or a publisher',
         obj.srCleanFilePath('C:\\Tools\\app.exe') === 'C:\\Tools\\app.exe' &&
         obj.srCleanFilePath('%SYSTEM32%\\notepad.exe') === '%SYSTEM32%\\notepad.exe' &&
@@ -9818,7 +9831,7 @@ steps.push(function (next) {
             var want = obj.BN_SOURCES.map(function (s) { return s.key; });
             var have = [];
             for (var k in obj.BN_BRANCHES) { if (Object.prototype.hasOwnProperty.call(obj.BN_BRANCHES, k)) { obj.BN_BRANCHES[k].forEach(function (x) { have.push(x); }); } }
-            return Object.keys(obj.BN_BRANCHES).length === 8 && want.every(function (w) { return have.indexOf(w) >= 0; }) &&
+            return Object.keys(obj.BN_BRANCHES).length === 9 && want.every(function (w) { return have.indexOf(w) >= 0; }) &&
                 have.length === want.length;
         })());
 

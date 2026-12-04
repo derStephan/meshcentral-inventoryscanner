@@ -25,7 +25,8 @@
 
         /** @brief One sentence per branch, shown above the pane - what the flipped view changes about it. */
         var BN_BRANCH_NOTE = {
-            bnaccounts: 'Find one account name (or one profile directory) across the fleet and do what the device\'s own Manage dialog does - for every device that reported it. The issue\'s own example: "if we have smith on 3 devices, show user smith with its 3 devices".',
+            bnaccounts: 'Find one account name across the fleet and do what the device\'s own Manage dialog does - for every device that reported it. The issue\'s own example: "if we have smith on 3 devices, show user smith with its 3 devices".',
+            bnprofiles: 'Find one profile directory across the fleet: what is on the disk of each device, with the last-use date it reported. A profile is a folder, not a login - an orphan profile has no local account any more. Deleting a profile removes its files, so it needs the name typed, and a profile a session has loaded is refused by the device with that reason.',
             bnstartup: 'Find one startup entry across the fleet and enable or disable it everywhere it exists - the OneDrive case the issue names. Only the reversible pair is offered, exactly as per device.',
             bnservices: 'Find one service (or systemd unit) across the fleet and start, stop, enable or disable it everywhere it exists. The agent\'s own service and a service whose configuration Windows will not show are refused per device, with the reason.',
             bntasks: 'Find one scheduled task or cron job across the fleet and enable or disable it everywhere it exists. Running, changing, creating and deleting a task stay per device - see the list at the bottom of the pane.',

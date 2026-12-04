@@ -1829,7 +1829,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 32 branches in 13 groups', keys.length === 32 && tree.length === 13, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 32 branches in 14 groups', keys.length === 32 && tree.length === 14, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2235,7 +2235,7 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srtest', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 33 && bt.length === 14, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 34 && bt.length === 15, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -2611,7 +2611,7 @@ try {
 
     check('v6.10.3 the by-name branches sit in the groups of the thing they flip (no separate by-name group), and the bulk tree keeps its order',
         inv.bkTree()[1].key === 'collection' && inv.bkTree().every(function (g) { return g.key !== 'byname'; }) &&
-        inv.bkTree().reduce(function (n, g) { return n + g.items.filter(function (i) { return /^bn/.test(i.key); }).length; }, 0) === 8 &&
+        inv.bkTree().reduce(function (n, g) { return n + g.items.filter(function (i) { return /^bn/.test(i.key); }).length; }, 0) === 9 &&
         inv.bkTree().every(function (g) { return g.items.every(function (i) { return !/^bn/.test(i.key) || (Array.isArray(i.bn) && i.bn.length > 0 && i.online === false); }); }));
     check('v6.9.0 every branch names the groupings it flips, and each of them is a grouping the server knows',
         (function () {
@@ -2622,12 +2622,12 @@ try {
                     .every(function (k) { return all.indexOf(k) >= 0 && inv.BN_SOURCE_LABELS[k]; });
         })());
     check('v6.9.0 a branch with two groupings renders a select of WHAT TO GROUP BY - a property of the view, never a device selection',
-        inv.bnSourcesOf('bnaccounts').join(',') === 'accounts,profiles' && inv.bnSourcesOf('bnnetwork').join(',') === 'netif,netroute' &&
+        inv.bnSourcesOf('bnaccounts').join(',') === 'accounts' && inv.bnSourcesOf('bnprofiles').join(',') === 'profiles' && inv.bnSourcesOf('bnnetwork').join(',') === 'netif,netroute' &&
         inv.bnSourcesOf('bnpolicy').join(',') === 'policies,restrictions' && inv.bnSourcesOf('bnstartup').join(',') === 'startup' &&
         inv.bnSourcesOf('icall').length === 0);
     check('v6.9.0 the eight branches share ONE explanation, and it names the three rules: the flipped view, that a name is not one object, and that the run is addressed by each device\'s own identity',
         (function () {
-            const keys = ['bnaccounts', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy'];
+            const keys = ['bnaccounts', 'bnprofiles', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy'];
             return keys.every(function (k) {
                 const e = inv.bkExplain(k) || '';
                 return e.indexOf('FLIPPED') >= 0 && e.indexOf('not the same object') >= 0 &&
@@ -2736,8 +2736,8 @@ try {
         inv.bnNamesHtml(null) === '' && inv.bnNotByHtml(null) === '' && inv.bnCountText(null) === '' &&
         inv.bnDetailsHtml({ name: 'x', deviceCount: 0, devices: [], source: BN_SRC }).indexOf('No device reports this name any more') >= 0);
     check('v6.9.0 every branch of the flipped view has its own sentence in the pane, so an admin knows what the grouping is before the table loads',
-        Object.keys(inv.BN_BRANCH_NOTE).length === 8 && inv.bnSourcesOf &&
-        ['bnaccounts', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy']
+        Object.keys(inv.BN_BRANCH_NOTE).length === 9 && inv.bnSourcesOf &&
+        ['bnaccounts', 'bnprofiles', 'bnstartup', 'bnservices', 'bntasks', 'bnshares', 'bnprinters', 'bnnetwork', 'bnpolicy']
             .every(function (k) { return String(inv.BN_BRANCH_NOTE[k] || '').length > 60; }));
     check('v6.9.0 the OneDrive case the issue names is reachable: startup by name, and only the reversible pair',
         (function () {
@@ -2825,19 +2825,19 @@ try {
     PV_FRESH.counts = { total: 3, recommended: 0, differs: 0, notSet: 0, neverListed: 3 };
     PV_FRESH.rows.forEach(function (r) { r.state = 'never-listed'; r.current = ''; });
 
-    check('v6.10.0 the Manage dialog gained a Privacy branch in the group-policy group, Windows-only, and a Linux device still SEES it with the reason instead of losing it',
+    check('v7.0.2 privacy is its own group in the Manage dialog (not a branch of group policy), Windows-only, and a Linux device still SEES it with the reason instead of losing it',
         (function () {
-            const g = (inv.dlTree() || []).filter(function (x) { return x.key === 'policy'; })[0] || { items: [] };
+            const g = (inv.dlTree() || []).filter(function (x) { return x.key === 'privacy'; })[0] || { items: [] };
             const it = (g.items || []).filter(function (x) { return x.key === 'privacy'; })[0];
-            return g.items.length === 3 && !!it && it.help === 'br.privacy' && typeof it.ok === 'function' &&
+            return g.items.length === 1 && !!it && it.help === 'br.privacy' && typeof it.ok === 'function' &&
                 it.ok(WIN) === true && it.ok(LIN) === false &&
                 String(it.why || '').indexOf('Windows privacy settings are group policies') >= 0;
         })());
-    check('v6.10.0 the bulk tree gained the privacy write in the SAME group, so an option is found in the same place whether it is done for one device or for many',
+    check('v7.0.2 the bulk tree has privacy as its own group, the same group as in the Manage dialog, so one option is found in the same place for one device or for many',
         (function () {
-            const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'policy'; })[0] || { items: [] };
+            const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'privacy'; })[0] || { items: [] };
             const it = (g.items || []).filter(function (x) { return x.key === 'pvset'; })[0];
-            return g.items.length === 5 && !!it && it.help === 'bk.pvset' && it.online === true &&
+            return g.items.length === 1 && !!it && it.help === 'bk.pvset' && it.online === true &&
                 typeof it.fit === 'function' && it.fit({ platform: 'windows' }) === true && it.fit({ platform: 'linux' }) === false;
         })());
     check('v6.10.0 the branch renders the FOUR honest states apart - already recommended, set to something else, not set, and never read - and names the current value beside the recommended one',
