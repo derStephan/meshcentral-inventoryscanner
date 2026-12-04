@@ -1,0 +1,38 @@
+<div class="info" style="margin-top:14px">
+    <b>Group policy on connect</b> (v7.1.0). Off by default. When an agent of a selected device group connects, the
+    Windows policy values listed below are written to that device, and <b>only if that write succeeded</b> a
+    <code>gpupdate /force</code> runs there. Each device is handled once per connect, and at most once an hour. Nothing
+    runs on a schedule and nothing reaches a device without a connect. Devices that are not Windows, and devices of groups
+    you did not select, are never touched. Every write names the value it replaced in the group-policy log, so a change
+    can be undone by hand. On a domain member a domain policy overwrites a local value at its next refresh.
+</div>
+<div class="controls" style="margin-top:6px">
+    <label><input type="checkbox" id="peEnabled" data-help="pe.enabled"> <b>Enforce on connect</b></label>
+    <label style="margin-left:14px"><input type="checkbox" id="peForce" checked data-help="pe.force"> force gpupdate after a successful write</label>
+    <button id="peSaveBtn" class="small" data-help="pe.save">Save</button>
+    <span id="peMsg" class="hint"></span>
+</div>
+<div class="hint" style="margin:8px 0 4px 0;"><b>Device groups</b> that are enforced - none selected means nothing runs:</div>
+<div id="peGroups" class="hint" style="margin-bottom:8px;" data-help="pe.groups"></div>
+<div class="hint" style="margin:8px 0 4px 0;"><b>Definitions</b> written on connect (at most 20; the whole list is refused if one is unusable). The same rules as a bulk policy write apply: a path under <code>SOFTWARE\Policies</code> or <code>SOFTWARE\Microsoft\Windows\CurrentVersion\Policies</code>.</div>
+<div class="table-container">
+    <table>
+        <thead><tr>
+            <th style="cursor:default;width:90px">Hive</th>
+            <th style="cursor:default">Path</th>
+            <th style="cursor:default;width:170px">Value name</th>
+            <th style="cursor:default;width:120px">Kind</th>
+            <th style="cursor:default;width:150px">Value</th>
+            <th style="cursor:default;width:70px"></th>
+        </tr></thead>
+        <tbody id="peRows"></tbody>
+    </table>
+</div>
+<div class="controls" style="margin-top:6px">
+    <select id="peNewHive" class="filter-select" data-help="pe.hive"><option value="hklm">HKLM</option><option value="hkcu">HKCU</option></select>
+    <input id="peNewPath" type="text" class="filter-input" style="min-width:300px" placeholder="SOFTWARE\Policies\..." data-help="pe.path">
+    <input id="peNewName" type="text" class="filter-input" style="min-width:160px" placeholder="value name" data-help="pe.name">
+    <select id="peNewType" class="filter-select" data-help="pe.type"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable</option><option value="multistring">text list</option></select>
+    <input id="peNewValue" type="text" class="filter-input" style="min-width:120px" placeholder="value" data-help="pe.value">
+    <button id="peAddBtn" class="small" data-help="pe.add">Add definition</button>
+</div>

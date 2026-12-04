@@ -1,0 +1,85 @@
+        // ---------- group policy on connect (v7.1.0, lib/gpoeditor.js) ----------
+        // The settings of the connect enforcement. The server stores the section; this area only reads it back, edits
+        // the list in the page and sends it whole. No device is contacted from here.
+        var peApp = { cfg: null, groups: [] };
+
+        /** @brief Paint the saved configuration: the switch, the groups and the definitions. */
+        function peRender() {
+            var c = peApp.cfg || { enabled: false, meshes: [], entries: [], forceUpdate: true };
+            if ($('peEnabled')) { $('peEnabled').checked = (c.enabled === true); }
+            if ($('peForce')) { $('peForce').checked = (c.forceUpdate !== false); }
+            var gh = $('peGroups');
+            if (gh) {
+                gh.innerHTML = (peApp.groups || []).map(function (g) {
+                    var on = (c.meshes || []).indexOf(g.id) >= 0;
+                    return '<label style="margin-right:12px"><input type="checkbox" class="pe-group" value="' + esc(g.id) + '"' + (on ? ' checked' : '') + '> ' + esc(g.name) + '</label>';
+                }).join('') || '<span style="color:#888">No device group exists yet.</span>';
+            }
+            var rows = $('peRows');
+            if (rows) {
+                rows.innerHTML = (c.entries || []).map(function (e, i) {
+                    return '<tr><td>' + esc(String(e.hive || '').toUpperCase()) + '</td><td style="overflow-wrap:anywhere">' + esc(e.path || '')
+                        + '</td><td>' + esc(e.name || '') + '</td><td>' + esc(e.type || '') + '</td><td>' + esc(e.value || '')
+                        + '</td><td><button class="small" data-pe-remove="' + i + '" data-help="pe.remove">Remove</button></td></tr>';
+                }).join('') || '<tr><td colspan="6" style="color:#888">No definition saved - the enforcement has nothing to write.</td></tr>';
+            }
+        }
+
+        /** @brief Load the saved section and the device groups. Both are read from the server's own answers. */
+        function peLoad() {
+            post('pe_get', {}).then(function (d) {
+                peApp.cfg = d || null;
+                return post('get_locations', {});
+            }).then(function (l) {
+                peApp.groups = ((l && l.locations) || []).map(function (x) { return { id: x.id, name: x.name }; });
+                peRender();
+            }).catch(function (e) { if ($('peMsg')) { $('peMsg').textContent = 'Could not load: ' + e.message; } });
+        }
+
+        /** @brief Send the whole section. The server validates everything and refuses a half-valid save. */
+        function peSave() {
+            var groups = Array.prototype.slice.call(document.querySelectorAll('.pe-group:checked')).map(function (x) { return x.value; });
+            var enabled = !!($('peEnabled') && $('peEnabled').checked);
+            if (enabled && groups.length === 0) { if ($('peMsg')) { $('peMsg').textContent = 'Select at least one device group before switching the enforcement on.'; } return; }
+            if (enabled && ((peApp.cfg && peApp.cfg.entries) || []).length === 0) { if ($('peMsg')) { $('peMsg').textContent = 'Add at least one definition before switching the enforcement on.'; } return; }
+            if (enabled && !window.confirm('Switch the enforcement ON? Every device of the selected groups that connects will have these policy values written, and gpupdate forced after a successful write - without a button press.')) { return; }
+            post('pe_save', {
+                enabled: enabled ? 'true' : 'false',
+                forceUpdate: ($('peForce') && $('peForce').checked) ? 'true' : 'false',
+                meshes: groups.join(','),
+                entries: JSON.stringify((peApp.cfg && peApp.cfg.entries) || [])
+            }).then(function (d) {
+                if (d && d.error) { if ($('peMsg')) { $('peMsg').textContent = d.error; } return; }
+                peApp.cfg = d;
+                peRender();
+                if ($('peMsg')) { $('peMsg').textContent = 'Saved.'; }
+            }).catch(function (e) { if ($('peMsg')) { $('peMsg').textContent = 'Not saved: ' + e.message; } });
+        }
+
+        /** @brief Add one definition to the list in the page; the server checks it when the list is saved. */
+        function peAdd() {
+            var path = (($('peNewPath') || {}).value || '').trim();
+            var name = (($('peNewName') || {}).value || '').trim();
+            var value = (($('peNewValue') || {}).value || '');
+            if (!path || !name) { if ($('peMsg')) { $('peMsg').textContent = 'A definition needs a path and a value name.'; } return; }
+            var list = (peApp.cfg && peApp.cfg.entries) ? peApp.cfg.entries.slice() : [];
+            if (list.length >= 20) { if ($('peMsg')) { $('peMsg').textContent = 'At most 20 definitions.'; } return; }
+            list.push({ hive: ($('peNewHive') || {}).value || 'hklm', path: path, name: name, type: ($('peNewType') || {}).value || 'dword', value: value });
+            peApp.cfg = Object.assign({}, peApp.cfg || {}, { entries: list });
+            peRender();
+            if ($('peMsg')) { $('peMsg').textContent = 'Added - press Save to store the list.'; }
+        }
+
+        if ($('peSaveBtn')) { $('peSaveBtn').addEventListener('click', peSave); }
+        if ($('peAddBtn')) { $('peAddBtn').addEventListener('click', peAdd); }
+        if ($('peRows')) {
+            $('peRows').addEventListener('click', function (e) {
+                var b = e.target && e.target.closest ? e.target.closest('[data-pe-remove]') : null;
+                if (!b) { return; }
+                var list = ((peApp.cfg && peApp.cfg.entries) || []).slice();
+                list.splice(Number(b.getAttribute('data-pe-remove')), 1);
+                peApp.cfg = Object.assign({}, peApp.cfg || {}, { entries: list });
+                peRender();
+                if ($('peMsg')) { $('peMsg').textContent = 'Removed - press Save to store the list.'; }
+            });
+        }

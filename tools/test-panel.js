@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -2986,6 +2986,37 @@ try {
             return inv.pvTicked(scope).join(',') === 'AllowTelemetry,LetAppsAccessLocation' && inv.pvTicked(null).length === 0;
         })());
 } catch (e) { check('v6.10.0 privacy branches', false, String((e && e.message) || e)); }
+
+// ---------- 10. group policy on connect: the settings area, executed (v7.1.0, lib/gpoeditor.js) ----------
+try {
+    inv.peApp.groups = [{ id: 'mesh//grp1', name: 'HQ' }, { id: 'mesh//grp2', name: 'Lab' }];
+    inv.peApp.cfg = { enabled: true, meshes: ['mesh//grp2'], forceUpdate: true,
+        entries: [{ hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', type: 'dword', value: '0' }] };
+    inv.peRender();
+    check('v7.1.0 the settings area shows the saved switch, the selected group ticked, and the definition in its row',
+        lookup('peEnabled') && lookup('peEnabled').checked === true && lookup('peRows') && lookup('peRows').innerHTML.indexOf('AllowTelemetry') >= 0 &&
+        lookup('peGroups') && lookup('peGroups').innerHTML.indexOf('value="mesh//grp2" checked') >= 0 && lookup('peGroups').innerHTML.indexOf('value="mesh//grp1" checked') < 0);
+    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, entries: [] };
+    inv.peRender();
+    check('v7.1.0 with nothing saved the area says plainly that no definition exists, and the switch stays off',
+        lookup('peEnabled').checked === false && lookup('peRows').innerHTML.indexOf('No definition saved') >= 0);
+    if (lookup('peNewPath')) { lookup('peNewPath').value = 'SOFTWARE\\Policies\\Microsoft\\Windows\\X'; }
+    if (lookup('peNewName')) { lookup('peNewName').value = 'Y'; }
+    if (lookup('peNewValue')) { lookup('peNewValue').value = '1'; }
+    inv.peAdd();
+    check('v7.1.0 adding a definition puts it in the list in the page and says it is not stored until Save',
+        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('press Save') >= 0);
+    if (lookup('peNewPath')) { lookup('peNewPath').value = ''; }
+    inv.peAdd();
+    check('v7.1.0 a definition without a path or a value name is refused in the page, before the server is asked',
+        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('needs a path and a value name') >= 0);
+    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, entries: [] };
+    inv.peRender();
+    if (lookup('peEnabled')) { lookup('peEnabled').checked = true; }
+    inv.peSave();
+    check('v7.1.0 switching the enforcement ON with no group selected is refused in the page - nothing is sent',
+        lookup('peMsg').textContent.indexOf('Select at least one device group') >= 0);
+} catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

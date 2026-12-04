@@ -19,6 +19,12 @@ Please report security vulnerabilities by opening an issue.
 - The winget updater runs PowerShell **as SYSTEM** on Windows devices (MeshCentral `runcommands`,
   `runAsUser: 0`). It is **off by default**; automatic runs need the switch AND explicitly selected device groups.
   Manual runs (Run now, per device, per package incl. *Uninstall everywhere*) are confirmed in the browser.
+- The group-policy connect enforcement (v7.1.0) is the one feature that **writes to devices without a button press**:
+  when an agent of a selected device group connects, the policy values the admin saved are written to that device
+  (as SYSTEM), and gpupdate is forced only after a successful write. It is **off by default**, runs only for the device
+  groups the admin selects, is limited to a saved list of at most 20 definitions that the group-policy engine's own
+  rules check before every run (a path outside the two writable roots is refused), and runs at most once an hour per
+  device. Every write is logged with the value it replaced.
 - The deploy engine runs admin-chosen installers **as SYSTEM (Windows) / root (Linux)** - that is the feature
   (machine-wide installation). There is **no automation at all**: code only ever runs because a site admin created
   a task for explicitly selected devices, and what runs is always a library/server-files file the admin picked,

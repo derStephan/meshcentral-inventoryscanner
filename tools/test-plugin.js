@@ -11079,6 +11079,137 @@ steps.push(function (next) {
     next();
 });
 
+// ---------- v7.1.0: group policy enforcement on connect (lib/gpoeditor.js) ----------
+steps.push(function (next) {
+    var PEN = 'node//pe1', PEW = 'node//pe2', PEL = 'node//pe3';
+    var sentPE = [];
+    var agentsPE = {};
+    agentsPE[PEN] = { send: function (m) { sentPE.push(JSON.parse(m)); } };
+    agentsPE[PEW] = { send: function (m) { sentPE.push(JSON.parse(m)); } };
+    agentsPE[PEL] = { send: function (m) { sentPE.push(JSON.parse(m)); } };
+    var peNodes = [
+        { _id: PEN, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro', name: 'PE-1' },
+        { _id: PEW, meshid: 'mesh//grp2', osdesc: 'Microsoft Windows 11 Pro', name: 'PE-2' },
+        { _id: PEL, meshid: 'mesh//grp1', osdesc: 'Ubuntu 24.04', name: 'PE-3' }
+    ];
+    var dbPE = {
+        GetAllType: function (t, cb) { cb(null, t === 'node' ? peNodes.slice() : []); },
+        Get: function (id, cb) { cb(null, peNodes.filter(function (x) { return x._id === id; })); }
+    };
+    var dpPE = workdir.tmpDir('invscanner-pe-' + Date.now()); fs.mkdirSync(dpPE, { recursive: true });
+    var oPE = factory({ parent: { db: dbPE, datapath: dpPE, debug: function () { }, config: { settings: {} },
+        webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsPE }, DispatchEvent: function () { } } });
+    var goodEntries = [{ hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', type: 'dword', value: '0' }];
+    function peReset() { sentPE.length = 0; oPE.policyEnforceLast = {}; oPE.policyEnforcePending = {}; }
+
+    // 1. switched off (the default): nothing is sent, not even a log line about a run
+    oPE.pluginSettings = { policyEnforce: { enabled: false, meshes: ['mesh//grp1'], entries: goodEntries } };
+    peReset();
+    oPE.gpoOnConnect(PEN);
+    check('v7.1.0 connect enforcement is OFF by default and does nothing while off - no command reaches the device',
+        sentPE.length === 0 && oPE.policyEnforceConfig().enabled === false);
+
+    // 2. on, but no group chosen: nothing runs (an empty selection is never "all devices")
+    oPE.pluginSettings = { policyEnforce: { enabled: true, meshes: [], entries: goodEntries } };
+    peReset();
+    oPE.gpoOnConnect(PEN);
+    check('v7.1.0 connect enforcement runs only in the device groups the admin selected - an empty selection runs nothing',
+        sentPE.length === 0);
+
+    // 3. on, the group selected, a Windows device: one apply is sent, and nothing else
+    oPE.pluginSettings = { policyEnforce: { enabled: true, meshes: ['mesh//grp1'], entries: goodEntries } };
+    peReset();
+    oPE.gpoOnConnect(PEN);
+    var sentApply = sentPE.length === 1 && sentPE[0].action === 'runcommands';
+    check('v7.1.0 connect enforcement sends ONE policy write to a selected Windows device, through the group-policy engine',
+        sentApply && oPE.policyEnforcePending && oPE.policyEnforcePending[PEN] != null);
+
+    // 4. a device in a group that is not selected is left alone
+    peReset();
+    oPE.gpoOnConnect(PEW);
+    check('v7.1.0 connect enforcement leaves devices of OTHER groups untouched',
+        sentPE.length === 0);
+
+    // 5. a Linux device in the selected group is left alone (group policy is Windows-only)
+    peReset();
+    oPE.gpoOnConnect(PEL);
+    check('v7.1.0 connect enforcement never writes to a non-Windows device',
+        sentPE.length === 0);
+
+    // 6. a second connect inside the hour is skipped - a flapping connection cannot write the same values again
+    oPE.policyEnforceLast[PEN] = Date.now();
+    sentPE.length = 0;
+    oPE.gpoOnConnect(PEN);
+    check('v7.1.0 connect enforcement waits at least an hour between two runs of one device',
+        sentPE.length === 0);
+
+    // 7. gpupdate follows ONLY a write that really succeeded on that device
+    peReset();
+    oPE.gpoOnConnect(PEN);
+    sentPE.length = 0;
+    oPE.gpoAfterAnswer(PEN, { results: [{ ok: false, error: 'refused' }] });
+    check('v7.1.0 a refused write is NOT followed by gpupdate - the device gets no refresh for a change that did not happen',
+        sentPE.length === 0);
+    oPE.policyEnforcePending = { [PEN]: { forceUpdate: true } };
+    delete oPE.gpPending[PEN];
+    sentPE.length = 0;
+    oPE.gpoAfterAnswer(PEN, { results: [{ ok: true }] });
+    var peCmd = (sentPE[0] && typeof sentPE[0].cmds === 'string') ? sentPE[0].cmds : '';
+    var peScript = (function () {
+        var m = /^powershell .*FromBase64String\('([A-Za-z0-9+\/=]+)'\)/.exec(peCmd);
+        if (!m) { return ''; }
+        return require('zlib').gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    })();
+    check('v7.1.0 a successful write IS followed by one forced gpupdate /force on that device',
+        sentPE.length === 1 && sentPE[0].action === 'runcommands' && peScript.indexOf('gpupdate') >= 0);
+
+    // 8. the saved list is all-or-nothing: one unusable definition refuses the whole list, nothing is sent
+    var mixed = goodEntries.concat([{ hive: 'hklm', path: 'SYSTEM\\CurrentControlSet\\Services', name: 'x', type: 'dword', value: '1' }]);
+    var vMixed = oPE.policyEnforceValidate(mixed);
+    check('v7.1.0 a saved list with ONE unusable definition is refused as a whole - a half-valid policy set never reaches a device',
+        vMixed.ok === false && vMixed.ops.length === 0);
+    check('v7.1.0 the saved list is validated by the group-policy engine\'s own sanitizer - a path outside the two roots is refused',
+        oPE.policyEnforceValidate(goodEntries).ok === true && oPE.PE_MAX_ENTRIES === 20);
+
+    // 9. the module owns no channel, no state file and no timer of its own
+    var peSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'gpoeditor.js'), 'utf8');
+    check('v7.1.0 the connect enforcement owns no channel, no state file and no timer - it reuses the group-policy session, record and log',
+        peSrc.indexOf('setTimeout') < 0 && peSrc.indexOf('setInterval') < 0 && peSrc.indexOf('SESSION_PREFIX') < 0 &&
+        peSrc.indexOf('wgTransport') < 0 && !/\.json['"]/.test(peSrc));
+
+    // 10. the settings route: a switch ON without a group, or without a definition, is refused and stores nothing
+    var savedPE = [];
+    oPE.savePluginSettings = function (cb) { savedPE.push(JSON.parse(JSON.stringify(oPE.pluginSettings))); cb(null); };
+    function peCall(handler, body) {
+        var out = null;
+        handler({ body: body }, { type: function () { return this; }, json: function (o) { out = o; } }, { name: 'tester' });
+        return out;
+    }
+    oPE.pluginSettings = { winget: 'keep me', policyEnforce: { enabled: false, meshes: [], entries: [], forceUpdate: true } };
+    savedPE.length = 0;
+    var noGroup = peCall(oPE.policyEnforceSaveHandler, { enabled: 'true', meshes: '', entries: JSON.stringify(goodEntries) });
+    check('v7.1.0 the settings refuse "on" without a device group - an empty selection would run nothing and must not look switched on',
+        noGroup && noGroup.error && savedPE.length === 0);
+    var noEntry = peCall(oPE.policyEnforceSaveHandler, { enabled: 'true', meshes: 'mesh//grp1', entries: '[]' });
+    check('v7.1.0 the settings refuse "on" without a saved definition - switched on with nothing to write is not a state we store',
+        noEntry && noEntry.error && savedPE.length === 0);
+    var badEntry = peCall(oPE.policyEnforceSaveHandler, { enabled: 'true', meshes: 'mesh//grp1',
+        entries: JSON.stringify([{ hive: 'hklm', path: 'SYSTEM\\CurrentControlSet\\Services', name: 'x', type: 'dword', value: '1' }]) });
+    check('v7.1.0 the settings refuse a definition outside the two policy roots - nothing half-stored, the other sections survive',
+        badEntry && badEntry.error && savedPE.length === 0 && oPE.pluginSettings.winget === 'keep me');
+    var good = peCall(oPE.policyEnforceSaveHandler, { enabled: 'true', meshes: 'mesh//grp1', entries: JSON.stringify(goodEntries), forceUpdate: 'true' });
+    check('v7.1.0 a valid configuration is stored in its own section, and every other section of the settings file is kept',
+        good && good.enabled === true && good.meshes.length === 1 && oPE.pluginSettings.winget === 'keep me' &&
+        oPE.pluginSettings.policyEnforce.entries.length === 1 && savedPE.length === 1);
+
+
+    oPE.DT_ALL_PENDING.forEach(function (m) {
+        for (var k in oPE[m]) { if (oPE[m][k] && oPE[m][k].timer) { clearTimeout(oPE[m][k].timer); } delete oPE[m][k]; }
+    });
+    oPE.timerGen++;
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

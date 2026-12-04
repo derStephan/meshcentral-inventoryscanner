@@ -66,6 +66,12 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   the only way back to the machine.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
+* **Group policy on connect** (v7.1.0) - the one feature that changes devices **without a button press**, and
+  therefore the one that is off by default. When an agent of a device group you selected connects, the Windows
+  policy values you saved are written to that device, and `gpupdate /force` runs there only after a write that
+  succeeded. You choose the groups and the values; at most 20 values; a list with one unusable value is refused
+  as a whole; a device is handled at most once an hour. Every write names the value it replaced in the
+  group-policy log. Switching it on asks for confirmation. Settings > General shows the switch and the list.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
   presets for Jira and Snipe-IT). Off by default; the only feature that ever sends data off the server.
 

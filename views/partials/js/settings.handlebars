@@ -28,6 +28,7 @@
         function setBool(id, val) { var el = $(id); if (el) { el.checked = (val === true || val === 'true'); } }
 
         function loadSettings() {
+            if (typeof peLoad === 'function') { peLoad(); }
             post('get_settings', {}).then(function (data) {
                 if (data.error) { showMsg('settingsMsg', data.error, false); return; }
                 var s = data.settings || {}, src = data.sources || {};

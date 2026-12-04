@@ -204,6 +204,18 @@
   "osLifecycleInfo",
   "osMsg",
   "pageTitle",
+  "peAddBtn",
+  "peEnabled",
+  "peForce",
+  "peGroups",
+  "peMsg",
+  "peNewHive",
+  "peNewName",
+  "peNewPath",
+  "peNewType",
+  "peNewValue",
+  "peRows",
+  "peSaveBtn",
   "pvGapBody",
   "pvNotByBody",
   "refreshLicLogBtn",
@@ -404,6 +416,18 @@
   {
    "head": "What the notify threshold does: after every scan the plugin notifies all site ad",
    "len": 774
+  },
+  {
+   "head": "Group policy on connect (v7.1.0). Off by default. When an agent of a selected de",
+   "len": 644
+  },
+  {
+   "head": "Device groups that are enforced - none selected means nothing runs:",
+   "len": 67
+  },
+  {
+   "head": "Definitions written on connect (at most 20; the whole list is refused if one is ",
+   "len": 222
   },
   {
    "head": "Every NVD CVE names the affected software with a technical code, a CPE like cpe:",

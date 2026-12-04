@@ -2630,3 +2630,19 @@ Not in this release, on purpose:
 - The browser layout of the scroll bar and the sticky device name is not checked in a browser; the tests check markup and structure only.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.0.0 -> 7.0.1).
+
+(this release) v7.1.0: group policy enforcement on connect - the one feature that writes to devices without a button press, off by default
+
+- New feature, deliberately the one exception to "nothing runs on its own": when an agent of a device group the admin selected connects, the Windows policy values the admin saved are written to that device, and gpupdate /force runs there only after a write that succeeded. Off by default. While off nothing happens at all.
+- Limits, all enforced on the server and again before every run: only the device groups the admin selects (an empty selection runs nothing); at most 20 saved definitions, validated as ONE list by the group-policy sanitizer (one unusable definition refuses the whole list); the same write a bulk policy write sends, so the device re-checks the two writable roots itself; at most one run per device per hour; no run while the device holds another task; no timer, no sweep, no fleet loop.
+- gpupdate is forced only after a result that says ok for that device. A refused definition is never followed by a refresh, and a timed-out apply drops its pending verdict instead of keeping it.
+- Settings: a new section "Group policy on connect" with the switch, the device groups, the force option and the list of definitions. Switching it ON asks for confirmation in the page and is refused by the server without a group or without a definition. A save stores only this section; every other section of the settings file is kept.
+- Routes pe_get (read, no device traffic) and pe_save (validate the whole section, then store). Module lib/gpoeditor.js; the connect hook in lib/collector.js calls it after the usual stagger delay; lib/grouppolicy.js hands an apply answer to it.
+- Documentation: SECURITY.md describes the exception to the trust model, AGENTS.md has the module and route rows, README names the feature and what it does not do.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1649 PASS + 11 SKIP over 121 steps (new: 15 assertions for the connect rules and the settings save), tools/test-views.js 251, tools/test-panel.js 294 (new: 5 assertions that run the settings area in the page sandbox). The frozen panel inventory was regenerated for the new area and its help texts.
+
+Not verified:
+- The connect enforcement has NOT been run against a real Windows device. The tests check the script that is sent, the decisions and the refusals, not what Windows does with it. Run it first on a test device in a test group.
+- The settings area has not been checked in a browser.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.0.1 -> 7.1.0).
