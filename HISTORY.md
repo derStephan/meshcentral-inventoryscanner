@@ -2227,3 +2227,76 @@ v6.9.0: bulk operations the other way round - group the fleet's stored listings 
   device-selection section, the entry-file budget and the testing counts).
 
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.8.0 -> 6.9.0).
+
+---
+
+v6.9.1: read the Administrative Templates correctly - a category-only ADMX no longer inflates the policy count, and a measurement tool documents what the device's own definitions really contain (this release)
+
+- Fixed a phantom count in the ADMX index that BOTH gp_list and gp_admx build on the device. `@($null)` in
+  PowerShell is an array holding ONE $null element, so `foreach ($invAp in @($xml.policyDefinitions.policies.policy))`
+  iterated once for an ADMX that declares no policy at all. Measured on a real Windows 11: 2 of the 224 files
+  (Windows.admx and WindowsProducts.admx declare categories and products only) made the loop report
+  `admxPolicies` = 3562 where the true count is 3560. The index MAP was unaffected - a null policy yields no
+  value name and adds no entry, so no registry value was ever joined to a wrong definition - but that count is
+  the evidence that the index is complete, and a number that is wrong by two on this machine is wrong by
+  however many category-only files the next Windows build ships. One `if ($invAp -eq $null) { continue }` guard
+  in each of the two scripts, the same family as the per-policy `try` that v6.4.0 added after a definition
+  without <elements> silently dropped 458 of 3560 policies.
+
+- The correction was found by an INDEPENDENT cross-check, not by reading the code: a dependency-free Node scan
+  of the same 224 files counted 3560 `<policy>` elements while PowerShell counted 3562, and the difference was
+  traced to exactly the two category-only files. That is why the new tool carries a self-check - it compares
+  its parsed tag count against a raw count per file and FAILS by name instead of reporting a quietly short
+  inventory. A green run is not evidence; a number counted twice by different means is.
+
+- Added tools/gen-privacy-table.js, the evidence tool for the Windows privacy layer that issue #25 asks for. It
+  reads the Administrative Templates of a real Windows machine and reports which privacy-relevant group
+  policies exist there, with their registry key, value names, value types and the enumerated values that mean
+  enabled or disabled - resolved from the ADML in the language that device actually has. It follows the
+  gen-license-meta.js pattern: evidence in, nothing invented, and whatever cannot be resolved is REPORTED
+  rather than guessed. It has no dependencies, prints SKIP and changes nothing on a machine without a
+  PolicyDefinitions folder (so CI on Linux is unaffected), and it is not wired into the plugin yet - this
+  release ships the measurement, the feature comes next.
+
+- Three traps it had to learn, all measured, all of them silent:
+  (1) TWO of the 224 ADMX files are UTF-16LE (`Search.admx` 66,032 bytes and `Camera.admx`), not UTF-8 like the
+  other 222. Read as UTF-8 they decode to garbage with NUL bytes between every character and a tag scanner
+  finds ZERO policies in them, without any error - which dropped all 50 Search policies (AllowCortana,
+  AllowSearchToUseLocation, DisableWebSearch, AllowIndexingEncryptedStoresOrItems, ...) and both Camera
+  policies from the first inventory. A privacy list missing exactly the search and camera settings would have
+  looked complete. The tool now sniffs the BOM. The plugin itself was never affected: PowerShell's `[xml]`
+  load detects the BOM even when `-Encoding UTF8` is passed, verified on both files.
+  (2) An EXISTING language folder is not a USABLE one: `en-US` exists on this machine and is EMPTY (0 files)
+  while `de-DE` holds all 224 .adml. Testing for the folder resolved no display name at all. The tool now
+  layers every language that actually contains .adml files, first match wins. `gp_admx` already did this
+  correctly by testing the concrete `<base>.adml` per language and falling through.
+  (3) ADMX NESTS: an `<enum>` carries its allowed values as `<item><value><decimal value="0"/></value></item>`,
+  so scanning `<elements>` for `decimal` as well as `enum` invented three phantom value rows per
+  `LetAppsAccess*` policy. Only direct children are read now. Related: a simple boolean policy carries
+  `valueName` as an attribute of `<policy>` itself with `<enabledValue>`/`<disabledValue>` as its direct
+  children, not inside `<elements>` - both shapes have to be read, which is why `DisableAdvertisingId` first
+  reported no value name and now correctly reports `DisabledByGroupPolicy`.
+
+- Measured inventory of a real Windows 11 (224 ADMX files, 3560 policies: 1723 Machine / 1085 Both / 753 User,
+  382 categories): 3621 of 3672 registry keys (98.6 %) lie under the two roots this plugin is allowed to write,
+  only 51 elsewhere and none of them a privacy setting. A category filter finds 367 privacy-relevant policies,
+  321 of them machine-scope, and **274 machine-scope policies under a writable root** - the surface a privacy
+  feature can actually reach without widening the group-policy engine's boundary by one byte. The biggest
+  privacy categories are Search (44), AppPrivacy (30), DeliveryOptimization (29), DataCollection (22).
+
+- The reason this is measured rather than downloaded: no external list is both permissively licensed and
+  machine-readable in a form this plugin may consume. winutil (MIT) is not valid JSON at all - 295 raw control
+  characters inside its string literals, the first at byte offset 2204 - and only 36.4 % of its registry writes
+  are under the two roots; privacy.sexy is AGPL-3.0 and 100 % scripts; the Microsoft Security Compliance
+  Toolkit is structurally ideal (95.8 %) but "All rights reserved"; the GPO reference spreadsheet is licensed
+  for "internal, reference purposes" only; DISA STIGs are the cleanest licence of all (US Government work) but
+  a security list at 67.7 %; the Policy CSP documentation is the richest content but its GitHub repository has
+  been DELETED, so nothing is pinnable. And the device's own ADMX needs no download, has no licence question,
+  and cannot go stale - it ships with the build it runs on, which the data proves: this machine's AppPrivacy
+  category contains LetAppsAccessSystemAIModels, LetAppsAccessHumanPresence and
+  LetAppsAccessGraphicsCaptureProgrammatic, which no 2024/2025-era list contains.
+
+- Tests: one new assertion (1543 PASS + 11 SKIP over 119 steps; views 230, panel 259, check 361), pinning the
+  null guard in BOTH the list script and the admx search script and its position before the counter it guards.
+
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.9.0 -> 6.9.1).

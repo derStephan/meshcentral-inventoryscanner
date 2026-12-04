@@ -6997,6 +6997,11 @@ steps.push(function (next) {
         gList.indexOf('foreach ($invAp in $invAps) {') >= 0 && gList.indexOf('$invOut.admxPolicies') >= 0 &&
         gList.indexOf('GetAttribute(\'valueName\')') >= 0 && gList.indexOf('if ($invAp.elements -ne $null)') >= 0 &&
         gList.indexOf('if ($invAe -ne $null)') >= 0);
+    check('v6.9.1 gp admx: a category-only ADMX adds no phantom policy to the count. @($null) is an array holding ONE $null element, so the foreach ran once for the 2 of 224 files that declare categories but no policy (Windows.admx, WindowsProducts.admx) - measured on a real Windows 11, admxPolicies answered 3562 where the true count is 3560. The index map was unaffected (a null policy yields no value name), but the count is the evidence that the index is complete, so it has to be true',
+        gList.indexOf('foreach ($invAp in $invAps) {') >= 0 &&
+        gList.indexOf('if ($invAp -eq $null) { continue }') >= 0 &&
+        gList.indexOf('if ($invAp -eq $null) { continue }') < gList.indexOf('$invOut.admxPolicies = $invOut.admxPolicies + 1') &&
+        obj.gpBuildAdmxScript('telemetry').indexOf('if ($invAp -eq $null) { continue }') >= 0);
     check('v6.4.0 gp list: an event log that cannot be queried is reported as such, and an empty one is not reported as "never applied"',
         gList.indexOf('could not be queried') >= 0 && gList.indexOf('holds no processing event') >= 0 &&
         gList.indexOf('not proof that policy was never applied') >= 0 && gList.indexOf('Get-WinEvent -ListLog') >= 0);

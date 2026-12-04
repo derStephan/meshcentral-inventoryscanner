@@ -58,6 +58,22 @@ tools/                         self-contained verification for agents (no MeshCe
                                and the curated value; `--write` refreshes the table, `--json` is machine-readable, and
                                on a machine without winget it prints SKIP and changes nothing. Normalization is an
                                explicit map (NORMALIZE) - an unmapped upstream string is reported, never written.
+  gen-privacy-table.js         evidence tool for the Windows privacy layer (v6.9.1, issue #25): reads the
+                               Administrative Templates (ADMX/ADML) of a REAL Windows machine and reports which
+                               privacy-relevant group policies exist there, with their registry key, value names,
+                               value types and the enumerated values that mean enabled/disabled - resolved from the
+                               ADML of a language that machine actually has. Same contract as gen-license-meta.js:
+                               evidence in, nothing invented, and whatever cannot be resolved is REPORTED rather
+                               than guessed. `--json` machine-readable, `--dir` another PolicyDefinitions folder,
+                               `--lang` another ADML language, `--winutil <file>` cross-references a pinned
+                               winutil config/tweaks.json (whose invalid JSON is repaired HERE, at generation time
+                               under review, never at runtime on a server), `--write` refreshes privacy-table.json
+                               keeping the human-authored `recommend`/`note` of an existing row while refreshing
+                               every FACT. Prints SKIP and changes nothing without a PolicyDefinitions folder, so
+                               CI on Linux is unaffected. Carries a SELF-CHECK: it compares its parsed `<policy>`
+                               count against a raw count per file and fails by name instead of reporting a quietly
+                               short inventory - the check that found the UTF-16 trap below. NOT wired into the
+                               plugin yet; it ships the measurement, the feature follows.
   winget-ids.json              the evidence linkage for that tool: `ids` maps a cpe-table row (keyed by its `match`
                                regex, so edition-specific rows get their own package) to a winget package id, and
                                `overrides` lists the rows whose curated value DELIBERATELY differs from the upstream
@@ -585,7 +601,7 @@ POST body `action=`:
 | `sh_get` | `nodeId` | (v6.3.0) the STORED listing of one device (`{data:{time,listTime,platform,source,shares,total,maps,users,skippedUsers,openError,admin,runAs,unresolved,namesFromTableOnly,samba?,nfsd?,results,error}, pending}`); no device traffic - this is what the two Manage-dialog branches render |
 | `sh_apply` | `nodeId`, `ops` (JSON array), `confirm` (typed device name - required for create/change/delete/grant) | (v6.3.0) runs a validated DATA-ONLY op list on ONE device: create/change/delete/grant/revoke/block/unblock (≤ 20 ops, ≤ 20 permission entries on a create, one unusable op refuses the whole list). `confirm` is re-checked against the device name; an op must name a share the stored listing reported (a `create` must NOT) and a built-in administrative, clustered, Samba or foreign-defined share is refused before dispatch and again on the device; identities travel as the SID the listing reported, never as a name resolved on the server; no folder (NTFS) permission is ever written. Offline/unsupported/busy devices answer an error, they are never queued |
 | `gp_status` | — | (v6.4.0, issue #20) every WINDOWS device `{devices:[{id,host,given,group,os,platform,online,last:{time,listTime,values,total,machine,user,resolved,unknownKind,admxPolicies,admxFiles,localPol,domain,domainName,admin,runAs,gpoTime,gpos,gpoError,updateTime,updateExit,ops,error}|null,pending}], running}` - `resolved` counts the values a policy definition of that device declares, `unknownKind` the values whose kind Windows would not name, `localPol` whether gpedit.msc ever wrote a local policy file |
-| `gp_list` | `nodeId` | (v6.4.0) dispatches the READ-ONLY listing on one Windows device (`invscanner-gp-` session, type 1); refused offline, on Linux and while any engine holds the device. Stored in `group-policies.json` with its own `listTime`. Measured: 1.4 s for 214 values plus the ADMX index |
+| `gp_list` | `nodeId` | (v6.4.0) dispatches the READ-ONLY listing on one Windows device (`invscanner-gp-` session, type 1); refused offline, on Linux and while any engine holds the device. Stored in `group-policies.json` with its own `listTime`. Measured: 1.4 s for 214 values plus the ADMX index. **v6.9.1:** both ADMX loops skip a null element - `@($null)` is an array holding ONE `$null`, so the 2 of 224 files that declare categories but no policy (`Windows.admx`, `WindowsProducts.admx`) used to inflate `admxPolicies` to 3562 where the true count is 3560; the index map was unaffected, only the count that evidences completeness |
 | `gp_get` | `nodeId` | (v6.4.0) the STORED state of one device (`{data:{...,values,admxHits,gpos,cses,results,...}, pending}`); no device traffic - this is what both Manage-dialog branches render |
 | `gp_admx` | `nodeId`, `query` | (v6.4.0) searches the policy definitions OF THAT DEVICE (≤ 120 characters, no quoting character, travels base64) and answers `{admxQuery,admxLang,admxMatched,admxFiles,admxPolicies,admxHits:[{name,display,admx,pclass,key,valueNames,listOn,listOff,options:[{id,kind,valueName,implied,values:[{label,value}]}]}]}`. Its own run kind, measured at ~3 s |
 | `gp_gpo` | `nodeId` | (v6.4.0) the SLOW read of which GPOs the device applies (`gpresult /x /f /scope:computer` into the ACL-protected folder, parsed, deleted): `{gpos:[{name,path,enabled,isValid,filterAllowed,accessDenied,somPath,appliedOrder,linkEnabled,noOverride}],cses:[{id,name,begin,end,error}],gpoReadTime,gpoScope,gpoSlowLink,gpoDomain,gpoExit,gpoMs,gpoOutput,gpoError}`. Answers `{started,slow:true}`; 45-84 s measured, ten-minute watchdog. A device without a protected folder refuses the run with the reason |
@@ -1848,7 +1864,7 @@ MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a gua
   legitimately quotes the partial syntax), each `js/*` fragment is `node --check`ed **on its own** (wrapped in a
   function) and screened for a stray `{{`, and the composed panel script is checked by INLINING the partials
   itself - so the combined-syntax guard survived the split without needing handlebars.
-- `tools/test-plugin.js`: 1542 behavioral assertions at v6.9.0 (119 steps; 1542 PASS + 11 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
+- `tools/test-plugin.js`: 1543 behavioral assertions at v6.9.1 (119 steps; 1543 PASS + 11 SKIP on Windows without a POSIX shell) against the real module (mocked MeshCentral DB/webserver):
   the module wiring itself (every lib file attaches, a fresh instance exposes the same function surface, no
   module-level locals in `lib/`), locations grouping & counting, manual-rating severity override, FP exclusion, host-name preference, coverage
   numbers, multi-mesh scan/`mixed` logic, all POST handlers incl. validation/rejections, routes, admin gating
