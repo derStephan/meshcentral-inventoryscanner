@@ -2656,3 +2656,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified in a browser: the pinned header and scroll bar, and the layout of the device list. The tests check markup and structure only.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.0 -> 7.1.1).
+
+(this release) v7.1.2: applied GPOs lists only real objects, sideways scroll bar works on its own line
+
+- Group policy: "Applied GPOs" showed about 25 empty rows marked "applied" under the real objects. The gpresult reader took every GPO element of the report, including elements without a name. The reader now skips a GPO without a name, and the stored answer keeps only named objects, so older results are cleaned too.
+- Device list: the sideways scroll bar sat inside the scrolling table box, so it moved with the table and the table did not move when it was dragged. The bar now sits on its own line above the table box, and the box holds only the table.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1651 PASS + 11 SKIP over 121 steps (new: applied GPOs keep only named objects), tools/test-views.js 252 (new: the scroll bar sits outside the scrolling box), tools/test-panel.js 294. The frozen panel inventory was regenerated.
+
+Not verified in a browser: the scroll bar and the applied GPOs view. The tests check the report reader and the markup only.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.1 -> 7.1.2).

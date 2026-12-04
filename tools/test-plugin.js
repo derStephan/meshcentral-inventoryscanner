@@ -9039,6 +9039,14 @@ steps.push(function (next) {
             tidy(dirN);
             return r;
         })());
+    check('v7.1.2: a group-policy answer with empty GPO entries shows only the real objects - an entry without a name is not a policy object and is never listed as applied',
+        (function () {
+            var dirG = factory({ parent: { db: dbP, datapath: dpP, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: agentsP }, DispatchEvent: function () { } } });
+            var rec = dirG.gpShape({ gpos: [{ name: 'Default Domain Policy', path: '{31B2}' }, { name: '', path: '' }, { name: '   ', path: '' }, { path: '' }] }, { kind: 'gpo' });
+            var r = Array.isArray(rec.gpos) && rec.gpos.length === 1 && rec.gpos[0].name === 'Default Domain Policy';
+            tidy(dirG);
+            return r;
+        })());
     check('v6.7.0 the store survives a server restart: a SECOND instance reads printers.json back, including the per-account rows and the German runAs text',
         (function () {
             oP.prSaveResults();
