@@ -53,11 +53,15 @@
   "bkGpType",
   "bkGpValue",
   "bkGtPolicy",
+  "bkGtStateName",
+  "bkGtStatePath",
   "bkGtTree",
   "bkGtValue",
   "bkGtValueName",
   "bkIcList",
   "bkIcState",
+  "bkMpList",
+  "bkMpType",
   "bkMsg",
   "bkOsRef",
   "bkPane",
@@ -774,20 +778,28 @@
    "len": 226
   },
   {
-   "head": "This device has not been read yet. Read a policy category first (Manage &gt; Gro",
-   "len": 155
+   "head": "This device has not been read yet. Use \"Read ALL categories\" first, then the tre",
+   "len": 95
   },
   {
-   "head": "What this device reported, one category at a time. Each category shows when it w",
-   "len": 175
+   "head": "Like the domain policy editor: the policies of this device, by configuration and",
+   "len": 139
   },
   {
    "head": "Reading all categories of ' + d.started + ' device(s) in the background.' + (sk ",
    "len": 114
   },
   {
+   "head": "' + esc(String(d.listed)) + ' of ' + esc(String(d.devices)) + ' device(s) were l",
+   "len": 151
+  },
+  {
    "head": "Tree of ' + esc(first.split('/').pop()) + ':",
    "len": 44
+  },
+  {
+   "head": "' + esc(d && d.note || 'Not read yet.') + '",
+   "len": 43
   },
   {
    "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",

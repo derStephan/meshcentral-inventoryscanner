@@ -2707,3 +2707,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser: the read-all run, its timing on a real fleet, and the catalogue size. The tests check storage, skip reasons and the request chain only.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.2.0 -> 7.2.1).
+
+(this release) v7.3.0: policy editor - several policies in one run, every value type, domain-style tree, bulk read of one policy
+
+- Bulk read: "Where is this policy set?" reads the stored listings of the ticked devices for one registry key and value name. It sends NO command to any device. A device that was never listed is shown as "never listed", never as "not set" (peBulkState, pe_state).
+- Domain-style tree: the policy editor shows Computer Configuration and User Configuration, each with Administrative Templates, the category as a folder and the policy as a line, with a writable flag per policy (peDomainTree, pe_domain). The class (Machine, User, Both) and the category come from the catalogue.
+- Several policies in one run: the bulk editor builds a list of up to GP_MAX_OPS (20) policies with a value type each (REG_DWORD, REG_SZ, REG_EXPAND_SZ, REG_MULTI_SZ). The whole list is checked by the group-policy sanitizer first, and one unusable entry refuses it before any device is asked. Each device then gets only the entries it reports, through pvValidateWrite, and the entries it does not report are named as skipped with the reason (peMultiWriteHandler, pe_multi_write).
+- Fixes found while building this: pvHit now resolves a catalogue reference, so a policy saved after the catalogue change can be written again (7.2.1 had refused every write). The catalogue creates its data folder and reports a failed write in the log instead of dropping it silently (peCatalogSave). peCategoryJoined no longer resolves the references twice, which had left the domain tree empty.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1680 PASS + 11 SKIP over 121 steps (new: bulk read set / not-set / never-listed, domain tree structure and writable flag, multi-policy plan per device, acknowledgement and the 20-entry limit, one unusable entry refusing the whole list, the reporting device written and the other skipped), tools/test-views.js 252, tools/test-panel.js 296. The frozen panel inventory was regenerated for the new controls and help text.
+- AGENTS.md: the lib/gpoeditor.js row describes v7.2.1 to v7.3.0.
+
+Not verified against a real device or in a browser: the bulk read, the domain tree, and the multi-policy write on a real Windows fleet. The tests check planning, refusals and the markup only.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.2.1 -> 7.3.0).

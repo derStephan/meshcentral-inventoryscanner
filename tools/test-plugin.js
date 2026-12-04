@@ -11300,6 +11300,53 @@ steps.push(function (next) {
     oPE.peOnCensus(PEN, { admxCategories: [{ name: 'Search' }, { name: 'DataCollection' }] });
     check('v7.2.1 the category census starts the category reads in order - the first category is asked, and the rest wait for it',
         oPE.peReadPending[PEN] == null || oPE.peReadPending[PEN].categories.join(',') === 'Search,DataCollection' || oPE.peReadPending[PEN].stage !== 'categories');
+    // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
+    oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
+    oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };
+    var stBulk = oPE.peBulkState([PEN, PEW, PEL], 'software\\policies\\microsoft\\windows\\datacollection', 'allowtelemetry');
+    check('v7.2.2 bulk read: a device with the value shows it set with its value, a listed device without it shows not set',
+        stBulk.rows[0].state === 'set' && stBulk.rows[0].value === '0' && stBulk.rows[1].state === 'not-set');
+    check('v7.2.2 bulk read: a device that was never listed is "never listed", not "not set" - nobody reads an unknown as an absence',
+        stBulk.rows[2].state === 'never-listed' && stBulk.listed === 2 && stBulk.notListed === 1);
+    // 17. several policies in one run (v7.3.0): the device gets only what it reports, every value type is checked
+    // its own instance and data folder, so no other step's catalogue or device file can change what it plans
+    var dpMP = workdir.tmpDir('invscanner-mp-' + Date.now()); fs.mkdirSync(dpMP, { recursive: true });
+    var oMP = factory({ parent: { db: dbPE, datapath: dpMP, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsPE }, DispatchEvent: function () { } } });
+    oMP.peStoreCategoryCatalogue(PEN, 'Multi', [
+        { name: 'AllowTelemetry', display: 'Allow Telemetry', admx: 'DataCollection.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', valueNames: ['AllowTelemetry'], options: [{ id: 'x', kind: 'decimal', valueName: 'AllowTelemetry', implied: false, values: [{ label: 'Off', value: '0' }] }] },
+        { name: 'ListPol', display: 'List policy', admx: 'List.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Test\\List', valueNames: ['Items'], options: [{ id: 'y', kind: 'list', valueName: 'Items', implied: false, values: [] }] }
+    ], '2026-12-04T14:00:00Z');
+    var mp1 = oMP.peMultiPlanFor(PEN, [
+        { policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' },
+        { policy: 'ListPol', valueName: 'Items', value: 'alpha\nbeta' }
+    ]);
+    check('v7.3.0 several policies in one run: each entry is planned for a device that reports it, and the list is written as one run per device',
+        mp1.ops.length === 2 && mp1.ops[0].op === 'set' && mp1.ops[1].type === 'multistring' && mp1.problems.length === 0);
+    var mp2 = oMP.peMultiPlanFor(PEW, [{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }]);
+    check('v7.3.0 a device that does not report one entry of the list gets the rest, and the missing entry is named with its reason',
+        mp2.ops.length === 0 && mp2.problems.length === 1 && mp2.problems[0].indexOf('AllowTelemetry') >= 0);
+    // one unusable entry refuses the whole list for every device - it is not written partly (v7.3.0)
+    sentPE.length = 0;
+    var mpBad = peCall(oMP.peMultiWriteHandler, { riskAck: 'true', entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', type: 'dword', value: '0' }, { policy: 'AllowTelemetry', valueName: 'Nope;rm', type: 'dword', value: '0' }]), nodeIds: PEN });
+    check('v7.3.0 one unusable entry in a multi-policy list refuses the whole list before anything is sent',
+        mpBad && mpBad.error && sentPE.length === 0);    var mpSentBefore = sentPE.length; sentPE.length = 0;
+    var mpAck = peCall(oMP.peMultiWriteHandler, { entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }]), nodeIds: PEN });
+    check('v7.3.0 a multi-policy write without the explicit acknowledgement sends nothing',
+        mpAck && mpAck.error && sentPE.length === 0);
+    var mpLong = []; for (var mi = 0; mi < 21; mi++) { mpLong.push({ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }); }
+    var mpTooMany = peCall(oMP.peMultiWriteHandler, { riskAck: 'true', entries: JSON.stringify(mpLong), nodeIds: PEN });
+    check('v7.3.0 more than 20 policies in one run are refused before anything is sent',
+        mpTooMany && mpTooMany.error && mpTooMany.error.indexOf('At most') >= 0 && sentPE.length === 0);
+    sentPE.length = 0;
+    var mpOk = peCall(oMP.peMultiWriteHandler, { riskAck: 'true', entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', type: 'dword', value: '0' }]), nodeIds: PEN + ',' + PEL });
+    check('v7.3.0 a multi-policy write goes to the reporting device and names the Linux device as skipped',
+        mpOk && mpOk.started === 1 && mpOk.skipped.some(function (s) { return s.node === PEL; }) && sentPE.length === 1);
+
+    // 18. the domain-style tree (v7.2.3): folders by configuration and category, writable where the device reports it
+    var dom = oMP.peDomainTree(PEN);
+    check('v7.2.3 the domain tree puts a machine policy under Computer Configuration and a category folder, and a user policy under User Configuration only',
+        dom.computer.folders.some(function (f) { return f.name === 'Multi' && f.policies.some(function (p) { return p.name === 'AllowTelemetry'; }); }) &&
+        dom.user.folders.every(function (f) { return f.policies.every(function (p) { return p.pclass === 'User' || p.pclass === 'Both'; }); }));
     oPE.DT_ALL_PENDING.forEach(function (m) {
         for (var k in oPE[m]) { if (oPE[m][k] && oPE[m][k].timer) { clearTimeout(oPE[m][k].timer); } delete oPE[m][k]; }
     });

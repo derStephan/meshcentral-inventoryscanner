@@ -3017,18 +3017,17 @@ try {
     check('v7.1.0 switching the enforcement ON with no group selected is refused in the page - nothing is sent',
         lookup('peMsg').textContent.indexOf('Select at least one device group') >= 0);
 try {
-    const treeHtml = inv.gpTreeHtml({ categories: [{ name: 'DataCollection', count: 2, time: '2026-12-04T10:00:00Z' }], category: { name: 'DataCollection', time: '2026-12-04T10:00:00Z', policies: [
-        { name: 'AllowTelemetry', display: 'Allow Telemetry', admx: 'DataCollection.admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
-          values: [{ valueName: 'AllowTelemetry', values: [{ label: 'Off', value: '0' }] }], writable: true, why: '' },
-        { name: 'UserOnly', display: 'User only', admx: 'DataCollection.admx', pclass: 'User', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection',
-          values: [], writable: false, why: 'user scope, or outside the two writable roots' }
-    ] } }, 'DataCollection');
-    check('v7.2.0 the tree lists the categories with their counts and read times, and the open category shows its policies with yes or the reason',
-        treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('2 policies') >= 0 && treeHtml.indexOf('>yes<') >= 0 && treeHtml.indexOf('no - user scope') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
-    check('v7.2.0 a category that is not open shows only its line - its policies are not part of the answer until it is opened',
-        inv.gpTreeHtml({ categories: [{ name: 'Search', count: 50, time: '2026-12-04T10:00:00Z' }], category: null }, '').indexOf('Allow') < 0);
-    check('v7.2.0 a device that was never read says so instead of showing an empty tree',
-        inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
+    const treeHtml = inv.gpTreeHtml({
+        computer: { label: 'Computer Configuration', folders: [{ name: 'DataCollection', count: 1, time: '2026-12-04T10:00:00Z', policies: [
+            { name: 'AllowTelemetry', display: 'Allow Telemetry', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', values: [{ valueName: 'AllowTelemetry', values: [{ label: 'Off', value: '0' }] }], writable: true }
+        ] }] },
+        user: { label: 'User Configuration', folders: [] }
+    });
+    check('v7.2.3 the tree has the domain structure: Computer and User Configuration, Administrative Templates, the category as a folder, the policy as a line',
+        treeHtml.indexOf('Computer Configuration') >= 0 && treeHtml.indexOf('User Configuration') >= 0 && treeHtml.indexOf('Administrative Templates') >= 0 &&
+        treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
+    check('v7.2.3 a writable policy says yes in the tree, and a device that was never read says so instead of showing an empty tree',
+        treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
 } catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
