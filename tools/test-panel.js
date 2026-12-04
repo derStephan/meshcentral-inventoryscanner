@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpReadFirstTree', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpReadFirstTree', 'gpWhereSet', 'gpReadAll', 'mpHandle', 'mpRender', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3028,6 +3028,13 @@ try {
         treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
     check('v7.2.3 a writable policy says yes in the tree, and a device that was never read says so instead of showing an empty tree',
         treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
+    // v7.3.0: the Bulk-editor actions run in the panel - a click with nothing ticked says so instead of failing
+    try {
+        inv.gpWhereSet();
+        check('v7.3.0 "where is it set" with no device ticked says so in the page and sends nothing', lookup('bkGtTree').innerHTML.indexOf('Tick at least one device') >= 0);
+        inv.mpHandle({ getAttribute: function (n) { return n === 'data-mpadd' ? '1' : null; } });
+        check('v7.3.0 adding a policy to the list with no name given says so and adds nothing', lookup('bkMsg').textContent.indexOf('Name the policy first') >= 0);
+    } catch (e) { check('v7.3.0 bulk actions run in the panel', false, String((e && e.message) || e)); }
 } catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');

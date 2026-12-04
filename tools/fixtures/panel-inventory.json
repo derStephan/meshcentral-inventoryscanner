@@ -794,8 +794,8 @@
    "len": 151
   },
   {
-   "head": "Tree of ' + esc(first.split('/').pop()) + ':",
-   "len": 44
+   "head": "Tree of ' + esc(first.split('/').pop()) + (sel.nodeIds.length > 1 ? ' (the first",
+   "len": 163
   },
   {
    "head": "' + esc(d && d.note || 'Not read yet.') + '",

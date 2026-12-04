@@ -519,7 +519,7 @@
             if (box) { box.innerHTML = '<span class="hint">Reading ' + esc(first.split('/').pop()) + '...</span>'; }
             post('pe_domain', { nodeId: first }).then(function (d) {
                 if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + ':</div>' + (d && d.tree ? gpTreeHtml(d.tree) : '<div class="hint">' + esc(d && d.note || 'Not read yet.') + '</div>'); }
+                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + (sel.nodeIds.length > 1 ? ' (the first of ' + sel.nodeIds.length + ' ticked devices - the tree is per device)' : '') + ':</div>' + (d && d.tree ? gpTreeHtml(d.tree) : '<div class="hint">' + esc(d && d.note || 'Not read yet.') + '</div>'); }
             }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
         /** @brief Run the selected option over the selected devices. */

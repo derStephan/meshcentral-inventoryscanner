@@ -2720,3 +2720,15 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser: the bulk read, the domain tree, and the multi-policy write on a real Windows fleet. The tests check planning, refusals and the markup only.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.2.1 -> 7.3.0).
+
+(this release) v7.3.1: policy editor - value type checked against the device's definition, bulk write refuses a policy no device reports, tree read says which device
+
+- Value type: the type chosen in the bulk editor is checked against the device's own definition (peMultiPlanFor). Before, the chosen type was ignored and the definition's type was written silently. A mismatch is now refused with the reason. A text value may be written as an expandable text (REG_EXPAND_SZ), because the ADMX definition only says "text".
+- Bulk write of one policy (peBulkWriteHandler): a policy that no selected device reports is refused with nothing sent, so a typo cannot reach a fleet.
+- Domain tree read (gpReadFirstTree): with several devices ticked, the tree says that it shows the first of them, instead of looking like the tree of all of them.
+- Panel tests: the bulk actions (where-is-it-set, add to the list) now run in the panel and check the message the admin sees. One earlier assertion was empty and always passed; it is replaced by a real check.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1683 PASS + 11 SKIP over 121 steps (new: a wrong value type is refused with its reason, a list definition refuses a plain text type, a bulk write of an unreported policy sends nothing), tools/test-views.js 252, tools/test-panel.js 298 (new: the bulk actions run in the page and report a missing name). The frozen panel inventory was regenerated.
+
+Not verified against a real device or in a browser: reading and writing policies on a Windows device, and the tree and the list as a click sequence in a browser.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.0 -> 7.3.1).

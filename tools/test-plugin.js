@@ -11329,7 +11329,17 @@ steps.push(function (next) {
     sentPE.length = 0;
     var mpBad = peCall(oMP.peMultiWriteHandler, { riskAck: 'true', entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', type: 'dword', value: '0' }, { policy: 'AllowTelemetry', valueName: 'Nope;rm', type: 'dword', value: '0' }]), nodeIds: PEN });
     check('v7.3.0 one unusable entry in a multi-policy list refuses the whole list before anything is sent',
-        mpBad && mpBad.error && sentPE.length === 0);    var mpSentBefore = sentPE.length; sentPE.length = 0;
+        mpBad && mpBad.error && sentPE.length === 0);    // the chosen value type must fit the device's definition (v7.3.0): a mismatch is refused with the reason, never rewritten
+    var mpWrongType = oMP.peMultiPlanFor(PEN, [{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', type: 'string', value: '0' }]);
+    check('v7.3.0 a value type that does not fit the definition is refused with the reason, and the definition type is not silently used instead',
+        mpWrongType.ops.length === 0 && mpWrongType.problems.length === 1 && mpWrongType.problems[0].indexOf('takes dword') >= 0);
+    var mpExpand = oMP.peMultiPlanFor(PEN, [{ policy: 'ListPol', valueName: 'Items', type: 'string', value: 'x' }]);
+    check('v7.3.0 a list definition refuses a plain text type - only the type it implies is written',
+        mpExpand.ops.length === 0 && mpExpand.problems.length === 1);    // v7.3.0: the single-policy bulk write sends nothing when no selected device reports the policy
+    sentPE.length = 0;
+    var bulkNone = peCall(oMP.peBulkWriteHandler, { riskAck: 'true', policy: 'NoSuchPolicy', valueName: 'NoSuch', value: '0', nodeIds: PEN + ',' + PEW });
+    check('v7.3.0 a bulk write of a policy no selected device reports is refused and nothing is sent',
+        bulkNone && bulkNone.error && sentPE.length === 0);    var mpSentBefore = sentPE.length; sentPE.length = 0;
     var mpAck = peCall(oMP.peMultiWriteHandler, { entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }]), nodeIds: PEN });
     check('v7.3.0 a multi-policy write without the explicit acknowledgement sends nothing',
         mpAck && mpAck.error && sentPE.length === 0);
