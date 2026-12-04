@@ -2583,3 +2583,32 @@ v6.10.1: the privacy branch becomes a view of everything the device defines - th
   label escape); tools/test-panel.js 286; tools/check.js green.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.1 -> 6.10.2).
+
+(this release) v7.0.0: by-name options in their own groups, restriction test in bulk, device name stays visible
+
+- Bulk operations: the by-name group is gone. Each by-name option now sits in the group of the thing it flips
+  (accounts, network, startup, services, shares, printers, policy and restrictions), so an option is found where
+  its topic is and not in a separate tree. Nothing was lost: the test that checks every former batch operation still
+  passes with the same operations, now 33 options in 14 groups.
+- Restrictions: "would these programs run?" has its own branch, Test restrictions, in the Manage dialog of a device.
+  The Software restriction and AppLocker branches point to it instead of repeating the question, because one test
+  answers for both mechanisms. In bulk, Test restrictions asks every selected online Windows device the same
+  question (new route sr_bulk_test, read-only, so no acknowledgement). The SRP panel explains the default level and
+  the three flags in plain words under the controls, not only in the hover text. A stopped AppID service now links to
+  the Services branch of the same device.
+- Device list: the Manage button sits in the device cell, and the device name stays visible when the table scrolls
+  sideways (the first column is pinned). The separate action column is gone, so the table has eighteen columns.
+- Manage dialog: a Refresh button sits in the dialog header next to Close. The texts that said "press Refresh when
+  the device answered" now name it, because the button they meant was not visible.
+- Documentation: the description in the plugin manifest and the README introduction name the whole scope of the
+  plugin, not only inventory and vulnerabilities. Two broken arrows in the README (a double space instead of the
+  path separator) are fixed, and the restriction paragraph names the new test.
+- Security reporting: SECURITY.md asks for vulnerabilities to be reported as issues again, as the maintainer decided.
+- Maintenance: no tool reads HTML with a regular expression any more. tools/html-blocks.js finds each tag by position
+  and compares the count of opening tags with the blocks it extracted; check.js fails when a lib or tools file
+  contains such a regex. This answers the GitHub code scanning finding on tools/test-panel.js.
+- Tests: tools/check.js 421 PASS (including the new no-regex rule), tools/test-plugin.js 1633 PASS + 11 SKIP over
+  121 steps, tools/test-views.js 251, tools/test-panel.js 289. The frozen panel inventory was regenerated because the
+  dialog header gained the Refresh button and the device table lost its action column.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.2 -> 7.0.0).

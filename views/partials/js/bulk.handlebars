@@ -44,69 +44,49 @@
                     ]
                 },
                 {
-                    // v6.9.0 (issue #23): the FLIPPED view. Not "pick devices, then an action" but "pick a NAME,
-                    // then the devices that have it" - one row per distinct name of a stored listing, with the
-                    // operations the device's Manage dialog offers for that name, offered for all of them at once.
-                    // The devices of a name are a RESULT of the search, so these are the only branches of this
-                    // register that never render the shared picker - the plugin still has exactly one device
-                    // selection, and no `select` of machines appears here either. All eight branches render the
-                    // same pane (js/byname.handlebars) over what `bn_index` says, so a grouping the server adds
-                    // later appears without a second copy of the panel.
-                    key: 'byname', label: 'By name (the flipped view)', items: [
-                        { key: 'bnaccounts', label: 'Local accounts & profiles by name', help: 'bk.bnaccounts', fit: wl, online: false, why: '', bn: ['accounts', 'profiles'] },
-                        { key: 'bnstartup', label: 'Startup programs by name', help: 'bk.bnstartup', fit: wl, online: false, why: '', bn: ['startup'] },
-                        { key: 'bnservices', label: 'Services by name', help: 'bk.bnservices', fit: wl, online: false, why: '', bn: ['services'] },
-                        { key: 'bntasks', label: 'Scheduled tasks & cron jobs by name', help: 'bk.bntasks', fit: wl, online: false, why: '', bn: ['tasks'] },
-                        { key: 'bnshares', label: 'Shared folders by name', help: 'bk.bnshares', fit: win, online: false, why: '', bn: ['shares'] },
-                        { key: 'bnprinters', label: 'Printers by name', help: 'bk.bnprinters', fit: wl, online: false, why: '', bn: ['printers'] },
-                        { key: 'bnnetwork', label: 'Network settings by name', help: 'bk.bnnetwork', fit: wl, online: false, why: '', bn: ['netif', 'netroute'] },
-                        { key: 'bnpolicy', label: 'Group policy & restrictions by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] }
-                    ]
-                },
-                {
-                    key: 'updates', label: 'Updates & restart', items: [
-                        { key: 'appupdates', label: 'Software updates (winget)', help: 'bk.appupdates', fit: win, online: true, why: 'winget is the Windows package manager' },
-                        { key: 'osupdate', label: 'OS updates', help: 'bk.osupdate', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'osupgrade', label: 'OS upgrade to the next release', help: 'bk.osupgrade', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'troubleshoot', label: 'Windows Update repair', help: 'bk.troubleshoot', fit: win, online: true, why: 'the Windows Update stack only exists on Windows' }
-                    ]
-                },
-                {
                     key: 'accounts', label: 'Accounts', items: [
                         { key: 'users', label: 'Read local accounts & profiles', help: 'bk.users', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'setpw', label: 'Set one administrator password', help: 'bk.setpw', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'setpw', label: 'Set one administrator password', help: 'bk.setpw', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bnaccounts', label: 'Accounts & profiles by name', help: 'bk.bnaccounts', fit: wl, online: false, why: '', bn: ['accounts', 'profiles'] }
                     ]
                 },
                 {
                     key: 'network', label: 'Network', items: [
-                        { key: 'netlist', label: 'Read the network configuration', help: 'bk.netlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'netlist', label: 'Read the network configuration', help: 'bk.netlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bnnetwork', label: 'Adapters & routes by name', help: 'bk.bnnetwork', fit: wl, online: false, why: '', bn: ['netif', 'netroute'] }
                     ]
                 },
                 {
                     key: 'automation', label: 'Startup & scheduled work', items: [
                         { key: 'stalist', label: 'Read startup programs', help: 'bk.stalist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'tsklist', label: 'Read scheduled tasks / cron jobs', help: 'bk.tsklist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'bnstartup', label: 'Startup programs by name', help: 'bk.bnstartup', fit: wl, online: false, why: '', bn: ['startup'] },
+                        { key: 'tsklist', label: 'Read scheduled tasks / cron jobs', help: 'bk.tsklist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bntasks', label: 'Scheduled tasks & cron jobs by name', help: 'bk.bntasks', fit: wl, online: false, why: '', bn: ['tasks'] }
                     ]
                 },
                 {
                     key: 'services', label: 'Services', items: [
-                        { key: 'svclist', label: 'Read services', help: 'bk.svclist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'svclist', label: 'Read services', help: 'bk.svclist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bnservices', label: 'Services by name', help: 'bk.bnservices', fit: wl, online: false, why: '', bn: ['services'] }
                     ]
                 },
                 {
                     key: 'shares', label: 'Shared folders', items: [
-                        { key: 'shlist', label: 'Read shared folders', help: 'bk.shlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'shlist', label: 'Read shared folders', help: 'bk.shlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bnshares', label: 'Shared folders by name', help: 'bk.bnshares', fit: win, online: false, why: '', bn: ['shares'] }
                     ]
                 },
                 {
                     key: 'printing', label: 'Printing', items: [
                         { key: 'prlist', label: 'Read printers', help: 'bk.prlist', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
-                        { key: 'prset', label: 'Add or change one printer', help: 'bk.prset', fit: wl, online: true, why: 'no Windows or Linux operating system reported' }
+                        { key: 'prset', label: 'Add or change one printer', help: 'bk.prset', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'bnprinters', label: 'Printers by name', help: 'bk.bnprinters', fit: wl, online: false, why: '', bn: ['printers'] }
                     ]
                 },
                 {
                     key: 'restrict', label: 'Software restrictions', items: [
                         { key: 'srlist', label: 'Read restriction policies', help: 'bk.srlist', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' },
+                        { key: 'srtest', label: 'Test restrictions', help: 'bk.srtest', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' },
                         { key: 'srset', label: 'Add one restriction rule', help: 'bk.srset', fit: win, online: true, why: 'software restriction policies and AppLocker are Windows facilities' }
                     ]
                 },
@@ -115,7 +95,16 @@
                         { key: 'gplist', label: 'Read policy values', help: 'bk.gplist', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' },
-                        { key: 'pvset', label: 'Apply recommended privacy settings', help: 'bk.pvset', fit: win, online: true, why: 'Windows privacy settings are group policies, and group policy is a Windows facility' }
+                        { key: 'pvset', label: 'Apply recommended privacy settings', help: 'bk.pvset', fit: win, online: true, why: 'Windows privacy settings are group policies, and group policy is a Windows facility' },
+                        { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] }
+                    ]
+                },
+                {
+                    key: 'updates', label: 'Updates & restart', items: [
+                        { key: 'appupdates', label: 'Software updates (winget)', help: 'bk.appupdates', fit: win, online: true, why: 'winget is the Windows package manager' },
+                        { key: 'osupdate', label: 'OS updates', help: 'bk.osupdate', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'osupgrade', label: 'OS upgrade to the next release', help: 'bk.osupgrade', fit: wl, online: true, why: 'no Windows or Linux operating system reported' },
+                        { key: 'troubleshoot', label: 'Windows Update repair', help: 'bk.troubleshoot', fit: win, online: true, why: 'the Windows Update stack only exists on Windows' }
                     ]
                 },
                 {
@@ -225,6 +214,10 @@
                     + '<select id="bkGpType" class="filter-select" data-help="bk.gptype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable (REG_EXPAND_SZ)</option><option value="multistring">text list (REG_MULTI_SZ)</option></select>'
                     + '<input id="bkGpValue" type="text" class="filter-input" style="min-width:150px" placeholder="value" data-help="bk.gpvalue"></div>'
                     + '<div class="hint">The path must be under <code>SOFTWARE\\Policies</code> or <code>SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies</code> - 3514 of the 3560 policy definitions of a real Windows 11 live there, and the other 46 (services, drivers, shell) are refused with the reason. The exact key and value name of any policy can be read off the device itself in its Manage dialog (Group policy &gt; Policy values &gt; search the definitions). Offline, non-Windows and busy devices are reported as skipped, never queued.</div>';
+            } else if (key === 'srtest') {
+                extra = '<div class="mbar"><span class="hint">Programs to test, on every selected device:</span>'
+                    + '<input id="bkSrTestFiles" type="text" class="filter-input" style="min-width:420px" placeholder="absolute paths on each device, comma separated (max 12)" data-help="bk.srtestfiles"></div>'
+                    + '<div class="hint">Each device answers with its own AppLocker verdict and its own software restriction verdict. The paths are looked up on each device, so a program installed in one place only on some machines answers differently there. Nothing is changed.</div>';
             } else if (key === 'srset') {
                 extra = '<div class="mbar"><span class="hint">One rule for every selected device:</span>'
                     + '<select id="bkSrKind" class="filter-select" data-help="bk.srkind">'
@@ -341,6 +334,7 @@
                 case 'stalist': return 'Runs the READ-ONLY listing of what starts automatically: the Windows Run keys, the Startup folders and their enabled/disabled state, or the XDG autostart entries on Linux. Enabling or disabling one entry is per device in the Manage dialog.';
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
                 case 'srlist': return 'Runs the READ-ONLY listing on every selected online Windows device and stores one answer per device: the software restriction policy with every rule (level, pattern or hash, description, when it was changed), the AppLocker policy with its rules and enforcement modes, the state of the AppID service that enforces AppLocker, and the recent enforcement events. About two seconds per device. Nothing is changed.';
+                case 'srtest': return 'Asks every selected online Windows device whether the programs you name would be allowed to run. The AppLocker verdict is the device\'s own (Test-AppLockerPolicy, with the matching rule named); the software restriction verdict is computed from its rules and is an indication, not a guarantee. Each answer is stored per device and shown in its Manage dialog, in the Test restrictions branch. Nothing is changed. Slow by nature - the first AppLocker test of a session takes about 43 seconds on a device.';
             case 'srset': return 'Writes ONE restriction rule to every selected online Windows device, one run per device. Choose the kind of rule, fill the fields it needs, and the run asks for an explicit acknowledgement naming the number of devices. EVERY device still checks the candidate against its own agent executable before applying anything, and refuses a rule that would block it - a bulk run is not a way around that guard. Offline, non-Windows and busy devices are reported as skipped, never queued. AppLocker is an allow list: as soon as a collection enforces, every program no rule allows is blocked, so an Allow rule for the agent or for Windows usually has to exist first.';
             case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
             case 'gpset': return 'Writes ONE policy value to every selected online Windows device, one run per device - the same shape as setting one administrator password on many devices. Only a VALUE under the two group-policy roots is ever written, never a key and never anything outside those roots; the device re-checks the root itself. The result per device names the value that was there before, so the change can be undone. A domain policy overwrites a local value at the next refresh, so on a domain member the change may not stick.';
@@ -421,6 +415,12 @@
                     showMsg('bkMsg', 'Password change started on ' + d.started + ' of ' + d.devices + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
                     bkAfterRun({ started: true }, 0);
                 }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                return;
+            }
+            if (key === 'srtest') {
+                var tf = (($('bkSrTestFiles') || {}).value || '').trim();
+                if (!tf) { showMsg('bkMsg', 'Name at least one absolute path of a file on the devices.', false); return; }
+                post('sr_bulk_test', { nodeIds: csv, files: tf }).then(function (d) { bkAfterRun(d, skipped); }).catch(function (e) { showMsg('bkMsg', e.message, false); });
                 return;
             }
             if (key === 'srset') {

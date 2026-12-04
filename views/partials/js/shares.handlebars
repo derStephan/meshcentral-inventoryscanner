@@ -220,7 +220,7 @@
                             + (d.namesFromTableOnly ? ' - on a member whose domain controller does not answer, one dead account costs about a minute, so the listing stops asking rather than never answering' : '') + '.</div>';
                     }
                     if (sh && sh.pending) {
-                        a += '<div class="hint" style="margin-top:6px">a ' + esc(sh.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sh.pending.since)) + ' - press Refresh when the device answered.</div>';
+                        a += '<div class="hint" style="margin-top:6px">a ' + esc(sh.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sh.pending.since)) + ' - press Refresh in the dialog header when the device answered.</div>';
                     }
                 }
                 h += '<div class="msec wide"><h4>' + (isLinux ? 'Shares (Samba &amp; NFS)' : 'File shares (Windows)') + '</h4>'

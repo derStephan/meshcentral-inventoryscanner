@@ -1905,6 +1905,7 @@ the CURRENT release).
 
 Data dumps from support sessions (CSV exports, browser output TXTs) live OUTSIDE the repo (they sit in the
 MeshCentral install folder) and root `/*.txt` + `/*.csv` are gitignored as a guard - never copy them in.
+- **No regular expression over HTML (v7.0.0, GitHub CodeQL js/bad-html-filtering on tools/test-panel.js).** A tag pattern such as <script[^>]*>...</script> is not a parser: an attribute, a quote or an unusual end tag makes it skip a block silently. Every reader of the views and of the fixture goes through 	ools/html-blocks.js (extractElements and extractByClass), which finds each tag by position and compares the number of opening tags with the blocks it extracted. 	ools/check.js fails when a lib or tools file contains a regex over an HTML tag, so the warning cannot come back unnoticed.
 - `tools/check.js`: `node --check` on the entry AND on every `lib/*.js`, the module wiring (each lib file is in the
   entry's `modules` list and vice versa, no orphan), the module rules (no `__dirname` in `lib/`, entry stays thin),
   inline-script syntax/`{{`-hazard check over EVERY `<script>` block of every view (v4.3.0; the report views must

@@ -7,8 +7,7 @@ version; there are no maintained branches).
 
 ## Reporting a Vulnerability
 
-Please do not report security vulnerabilities in a public issue. Contact the maintainer privately; the private
-reporting channel is being set up and will be named here.
+Please report security vulnerabilities by opening an issue.
 
 ---
 

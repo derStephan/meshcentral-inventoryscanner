@@ -54,11 +54,12 @@ while ((m = reId.exec(out)) !== null) { ids.add(m[1]); }
 // Help prose has no ids, so it needs its own fingerprint: the first 80 characters of the tag-stripped,
 // whitespace-collapsed text plus its full length (a truncated block would change the length).
 const prose = [];
-const reProse = /<div class="(info|hint)"[^>]*>([\s\S]*?)<\/div>/g;
-while ((m = reProse.exec(out)) !== null) {
-    const t = m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const proseFound = require('./html-blocks').extractByClass(out, 'div', ['info', 'hint']);
+if (!proseFound.complete) { throw new Error('gen-panel-inventory: a div.info/div.hint block is not closed - refusing to write a fixture from a cut page'); }
+proseFound.blocks.forEach(function (b) {
+    const t = b.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
     if (t.length > 25) { prose.push({ head: t.substring(0, 80), len: t.length }); }
-}
+});
 
 const links = [];
 const reLink = /action=([a-zA-Z]+)(?:&(?:amp;)?type=([a-zA-Z]+))?/g;

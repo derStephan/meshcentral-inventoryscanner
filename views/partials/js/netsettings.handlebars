@@ -208,7 +208,7 @@
             if (act === 'netread') {
                 post('net_list', { nodeId: id }).then(function (r) {
                     if (r.error) { dlSay(r.error, false); return; }
-                    dlSay('Read-only network listing dispatched - press Refresh when the device answered.', true);
+                    dlSay('Read-only network listing dispatched - press Refresh in the dialog header when the device answered.', true);
                     after(4000);
                 }).catch(function (e) { dlSay(e.message, false); });
                 return;

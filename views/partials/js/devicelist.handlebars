@@ -350,7 +350,8 @@
                 if (d.osNote) { oss += '<div class="hint">' + esc(String(d.osNote).substring(0, 70)) + '</div>'; }
 
                 html += '<tr>'
-                    + '<td><b>' + esc(d.given || d.host) + '</b><div class="hint">' + esc(d.host) + '</div></td>'
+                    + '<td><b>' + esc(d.given || d.host) + '</b><div class="hint">' + esc(d.host) + '</div>'
+                    + '<div style="margin-top:4px"><button class="rowbtn act" data-dlact="manage" data-id="' + esc(d.id) + '" data-help="dl.manage">Manage</button></div></td>'
                     + '<td>' + esc(d.group) + '</td>'
                     + '<td>' + (d.online ? 'yes' : '<span style="color:#a33">offline</span>') + '</td>'
                     + '<td style="font-size:11px">' + esc(d.os || '') + '<div class="hint">' + pf + '</div></td>'
@@ -432,10 +433,9 @@
                                     + (d.prAdmin === false ? ' &middot; <span title="the agent runs as ' + esc(d.prRunAs) + '">no admin rights</span>' : '') + '</div>'))) + '</td>'
                     + '<td style="font-size:11px">' + apps + '</td>'
                     + '<td style="font-size:11px">' + oss + '</td>'
-                    + '<td><button class="rowbtn act" data-dlact="manage" data-id="' + esc(d.id) + '" data-help="dl.manage">Manage</button></td>'
                     + '</tr>';
             }
-            if (html === '') { html = '<tr><td colspan="19" style="color:#888">No devices found.</td></tr>'; }
+            if (html === '') { html = '<tr><td colspan="18" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
@@ -564,7 +564,8 @@
                 {
                     key: 'restrict', label: 'Software restrictions', items: [
                         { key: 'srp', label: 'Restriction policies (SRP)', help: 'br.srp', ok: isWin, why: 'Software restriction policies are a Windows mechanism: they are registry rules about which programs may run, and Linux has no equivalent.' },
-                        { key: 'applocker', label: 'AppLocker', help: 'br.applocker', ok: isWin, why: 'AppLocker is a Windows mechanism enforced by the AppID service - there is no equivalent on Linux.' }
+                        { key: 'applocker', label: 'AppLocker', help: 'br.applocker', ok: isWin, why: 'AppLocker is a Windows mechanism enforced by the AppID service - there is no equivalent on Linux.' },
+                        { key: 'srtest', label: 'Test restrictions', help: 'br.srtest', ok: isWin, why: 'Testing whether programs may run is a Windows restriction question - Linux has no software restriction policy or AppLocker to ask.' }
                     ]
                 },
                 {
@@ -747,6 +748,7 @@
                 case 'gplocal': return gpLocalPane(dev, dlg.gp || {});
                 case 'gpgpo': return gpGpoPane(dev, dlg.gp || {});
                 case 'srp': return srSrpPane(dev, dlg.sr || {});
+                case 'srtest': return srTestPane(dev, dlg.sr || {});
                 case 'applocker': return srAlPane(dev, dlg.sr || {});
                 case 'prqueue': return prQueuePane(dev, dlg.pr || {});
                 case 'prports': return prPortsPane(dev, dlg.pr || {});
@@ -1132,7 +1134,7 @@
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {
                     if (r.error) { dlSay(r.error, false); return; }
-                    dlSay('Read-only collection dispatched - press Refresh when the device answered.', true);
+                    dlSay('Read-only collection dispatched - press Refresh in the dialog header when the device answered.', true);
                     setTimeout(function () { dlLoadDlg(id, true); loadDeviceList(); }, 3000);
                 }).catch(function (ex) { dlSay(ex.message, false); });
             }
@@ -1248,6 +1250,7 @@
         // the dialog is closed by its button, by a click beside it, by Escape and by leaving the view; it
         // holds no state of its own - the fetched answers stay cached, so reopening a device is instant
         $('invModalClose').addEventListener('click', dlCloseManage);
+        $('invModalRefresh').addEventListener('click', function () { if (dlApp.modalId) { dlLoadDlg(dlApp.modalId, true); } });
         $('invModal').addEventListener('click', function (e) { if (e.target === this) { dlCloseManage(); } });
         document.addEventListener('keydown', function (e) {
             if ((e.key === 'Escape' || e.keyCode === 27) && dlApp.modalId) { dlCloseManage(); }

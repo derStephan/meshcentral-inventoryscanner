@@ -94,6 +94,7 @@
   "bkSrName",
   "bkSrPath",
   "bkSrSid",
+  "bkSrTestFiles",
   "bkTargetBody",
   "bkTree",
   "bnAck",
@@ -173,6 +174,7 @@
   "invModal",
   "invModalBody",
   "invModalClose",
+  "invModalRefresh",
   "invModalSub",
   "invModalTitle",
   "licCollectAllBtn",
@@ -362,6 +364,10 @@
    "len": 660
   },
   {
+   "head": "Loading the collections...",
+   "len": 26
+  },
+  {
    "head": "A collection that already automates itself (logs &amp; events, license keys) is ",
    "len": 489
   },
@@ -463,7 +469,7 @@
   },
   {
    "head": "A device template is a stored definition of what a device should have: packages ",
-   "len": 1365
+   "len": 1375
   },
   {
    "head": "Choose a template above, or create one.",
@@ -704,6 +710,10 @@
   {
    "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
    "len": 481
+  },
+  {
+   "head": "Each device answers with its own AppLocker verdict and its own software restrict",
+   "len": 237
   },
   {
    "head": "Only the fields of the chosen kind are sent. A publisher or hash rule is built f",
@@ -962,6 +972,10 @@
    "len": 242
   },
   {
+   "head": "' + esc(d.updateOutput) + '",
+   "len": 27
+  },
+  {
    "head": "a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.p",
    "len": 140
   },
@@ -1006,6 +1020,10 @@
    "len": 61
   },
   {
+   "head": "One question answers for BOTH mechanisms: the AppLocker verdict comes from the d",
+   "len": 178
+  },
+  {
    "head": "never read - nothing about this device\\'s restrictions is stored yet.",
    "len": 69
   },
@@ -1034,6 +1052,14 @@
    "len": 58
   },
   {
+   "head": "Default level decides what happens to a program that NO rule matches: Unrestrict",
+   "len": 571
+  },
+  {
+   "head": "Would these programs run? Use the Test restrictions branch - one test answers fo",
+   "len": 98
+  },
+  {
    "head": "SRP is the older of the two mechanisms and Microsoft\\'s own guidance is to prefe",
    "len": 609
   },
@@ -1047,7 +1073,7 @@
   },
   {
    "head": "the ' + esc(ap.name || 'AppID') + ' service is ' + esc(ap.state) + ' (' + esc(ap",
-   "len": 233
+   "len": 220
   },
   {
    "head": "the ' + esc(ap.name || 'AppID') + ' service is running as ' + esc(ap.startName |",
@@ -1080,6 +1106,10 @@
   {
    "head": "' + esc(String(r.id || '').substring(0, 13)) + '&hellip;",
    "len": 56
+  },
+  {
+   "head": "Would these programs run? Use the Test restrictions branch - one test answers fo",
+   "len": 98
   },
   {
    "head": "AppLocker is an allow list. As soon as a collection enforces, every program that",
@@ -1232,6 +1262,10 @@
   {
    "head": "Coverage: ' + (c.privacyPolicies || 0) + ' privacy-relevant policies on this bui",
    "len": 287
+  },
+  {
+   "head": "' + unc.map(function (x) { return esc(x.name) + ' (' + esc(String(x.policies)) +",
+   "len": 310
   },
   {
    "head": "The curated privacy table could not be read' + (pv && pv.tableError ? (': ' + es",

@@ -149,19 +149,28 @@ for (const f of libFiles) {
     report('lib/' + f + ' uses obj.pluginDir, not its own __dirname', src.indexOf('__dirname') < 0,
         src.split('\n').filter(l => l.indexOf('__dirname') >= 0)[0]);
 }
+// No regular expression over HTML in the tools or the plugin: a tag pattern such as `<script[^>]*>...</script>`
+// is what CodeQL reports (js/bad-html-filtering, js/bad-tag-filter), and a block it does not match goes unchecked.
+// tools/html-blocks.js is the one place that reads HTML, by position, with a count of the opening tags.
+const toolsDir = path.join(pluginDir, 'tools');
+const toolFiles = fs.readdirSync(toolsDir).filter(f => f.endsWith('.js'));
+for (const f of [].concat(libFiles.map(x => path.join('lib', x)), toolFiles.map(x => path.join('tools', x)))) {
+    if (f === path.join('tools', 'html-blocks.js')) { continue; }
+    const src = fs.readFileSync(path.join(pluginDir, f), 'utf8');
+    const bad = src.split('\n').filter(l => /\/[^\/\n]*<[a-zA-Z][^\/\n]*\[\^>\][^\/\n]*\/[^\n]*/.test(l) && /\/[gimsuy]*\s*[;,)]/.test(l));
+    report(f + ' reads no HTML with a regular expression (use tools/html-blocks.js)', bad.length === 0, bad[0]);
+}
 
 // 2. inline scripts of ALL views (audit 3: before, only the FIRST <script> of the panel was checked;
 //    every block is checked now, and the report views must not contain any script at all)
 for (const vf of fs.readdirSync(viewsDir).filter(function (f) { return f.endsWith('.handlebars'); })) {
     const vsrc = fs.readFileSync(path.join(viewsDir, vf), 'utf8');
-    const blocks = [];
-    const re = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi;
-    let mm;
-    while ((mm = re.exec(vsrc)) !== null) { blocks.push(mm[1]); }
+    const scriptFound = require(path.join(toolsDir, 'html-blocks.js')).extractElements(vsrc, 'script');
+    const blocks = scriptFound.blocks;
     // Every opening tag must belong to a block that was extracted and checked - an unusual end tag
     // (e.g. `</script >`, CodeQL js/bad-tag-filter) or an unclosed block must never hide code.
-    const openers = (vsrc.match(/<script\b/gi) || []).length;
-    report(vf + ': every <script> block is extracted for the checks', openers === blocks.length, openers + ' opening tag(s), ' + blocks.length + ' block(s)');
+    const openers = scriptFound.openers;
+    report(vf + ': every <script> block is extracted for the checks', scriptFound.complete, openers + ' opening tag(s), ' + blocks.length + ' block(s)');
     if (vf === 'assessment.handlebars') {
         report('assessment.handlebars has an inline <script>', blocks.length > 0);
     } else {

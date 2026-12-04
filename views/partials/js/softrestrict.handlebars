@@ -93,6 +93,18 @@
             return h;
         }
 
+        /** @brief Branch: Test restrictions - one "would these programs run?" question, answered by both mechanisms. */
+        function srTestPane(device, sr) {
+            var d = (sr && sr.data) || {};
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Test restrictions</h4>' + srOfflineNote(device)
+                + '<div class="hint">One question answers for BOTH mechanisms: the AppLocker verdict comes from the device, the software restriction verdict is computed from its rules. Nothing is changed by testing.</div>';
+            if (d.error) { h += '<div class="hint" style="color:#a33">' + esc(d.error) + '</div>'; }
+            h += srTestBox(d, id, off);
+            return h + '</div>';
+        }
+
         /** @brief Branch one: the Software Restriction Policies of this device. */
         function srSrpPane(device, sr) {
             var d = sr && sr.data;
@@ -167,7 +179,8 @@
                 + '<input class="sr-hfile filter-input" type="text" style="min-width:330px" placeholder="absolute path of a file ON that device, e.g. C:\\Tools\\app.exe" data-help="srp.file">'
                 + '<input class="sr-hdesc filter-input" type="text" style="min-width:180px" placeholder="description (optional)">'
                 + '<button class="small" data-dlact="srpaddhash" data-id="' + id + '" data-help="srp.addhash"' + off + '>Add hash rule</button></div>';
-            h += '<div class="mbar"><span class="hint">default level:</span>'
+            h += '<div class="hint" style="margin-top:8px"><b>Default level</b> decides what happens to a program that NO rule matches: <i>Unrestricted</i> lets it run (the normal setting), <i>Disallowed</i> turns SRP into an allow list (nothing runs unless a rule allows it - the device refuses that unless a rule covers its own agent), <i>Basic user</i> blocks only what a non-administrator may not run. <b>Flags</b> are the three root settings: <i>enforcement</i> (TransparentEnabled, 0 = SRP does not apply at all), <i>Authenticode check</i> (verify the signature before falling back to the hash) and <i>policy scope</i> (PolicyScope, 0 = this machine only, 1 = child accounts too).</div>'
+                + '<div class="mbar"><span class="hint">default level:</span>'
                 + '<select class="sr-deflevel filter-select" data-help="srp.default"><option value="262144">Unrestricted - programs run unless a rule blocks them</option><option value="0">Disallowed - nothing runs unless a rule allows it</option><option value="131072">Basic user</option></select>'
                 + '<button class="small" data-dlact="srpdefault" data-id="' + id + '" data-help="srp.setdefault"' + off + '>Set default level</button>'
                 + '<span class="hint">flags:</span>'
@@ -175,7 +188,7 @@
                 + '<select class="sr-flagvalue filter-select" data-help="srp.flagvalue"><option value="1">1 (on)</option><option value="0">0 (off)</option><option value="2">2</option></select>'
                 + '<button class="small" data-dlact="srpflag" data-id="' + id + '" data-help="srp.setflag"' + off + '>Set flag</button></div>';
 
-            h += srTestBox(d, id, off);
+            h += '<div class="hint" style="margin-top:8px">Would these programs run? Use the <b>Test restrictions</b> branch - one test answers for both mechanisms.</div>';
 
             h += '<div class="hint" style="margin-top:6px">SRP is the older of the two mechanisms and Microsoft\'s own guidance is to prefer AppLocker (or WDAC) on current Windows; it still works, and many hardened machines carry it - the three Disallowed rules on a typical setup are the folders a standard user can write to. A rule is created or removed as a whole: only the rule subkey changes, never another part of the registry. <b>A Disallowed rule that covers the agent, a Disallowed hash of the agent, or a default level of Disallowed that no Unrestricted rule covers are refused</b> - on the server and again on the device - because that would cut the only way back.</div>';
 
@@ -190,7 +203,7 @@
                     }).join('') + '</div>';
             }
             if (sr && sr.pending) {
-                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh when the device answered.</div>';
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh in the dialog header when the device answered.</div>';
             }
             return h + '</div>';
         }
@@ -216,7 +229,7 @@
             // the service that enforces AppLocker, and the honest consequence when it is not running
             if (ap.state && String(ap.state).toLowerCase() !== 'running') {
                 h += '<div class="hint" style="color:#a33">the <b>' + esc(ap.name || 'AppID') + '</b> service is <b>' + esc(ap.state) + '</b> ('
-                    + esc(ap.startMode || '') + ') - AppLocker rules are <b>not enforced</b> while it is not running. Starting it is a service change, which is done in the Services branch.</div>';
+                    + esc(ap.startMode || '') + ') - AppLocker rules are <b>not enforced</b> while it is not running. Starting it is a service change: <button class="rowbtn" data-branch="svcwin" data-help="sr.gosvc">Open the Services branch</button></div>';
             } else if (ap.state) {
                 h += '<div class="hint">the ' + esc(ap.name || 'AppID') + ' service is running as ' + esc(ap.startName || '') + ' - AppLocker rules are enforced.</div>';
             }
@@ -275,7 +288,7 @@
                 + '<select class="al-mode filter-select" data-help="al.mode"><option value="auditonly">Audit only (log, do not block)</option><option value="enabled">Enabled (block)</option><option value="notconfigured">Not configured (off)</option></select>'
                 + '<button class="small" data-dlact="almode" data-id="' + id + '" data-help="al.setmode"' + off + '>Set enforcement</button></div>';
 
-            h += srTestBox(d, id, off);
+            h += '<div class="hint" style="margin-top:8px">Would these programs run? Use the <b>Test restrictions</b> branch - one test answers for both mechanisms.</div>';
 
             h += '<div class="hint" style="margin-top:6px"><b>AppLocker is an allow list.</b> As soon as a collection enforces, every program that no rule allows is blocked - measured on a real device as <code>DeniedByDefault</code>, and that includes the agent, which would cut the only way back to the device. So the device tests every candidate policy against its own executable before applying it and refuses a change that would block it; the usual order is an Allow rule for <code>%WINDIR%</code> and <code>%PROGRAMFILES%</code> (or for the agent itself) <b>first</b>, then the Deny rules. A publisher rule needs a signed file - an unsigned one is refused with that reason instead of producing a rule that matches nothing. Identities are always SIDs: <code>Everyone</code> as a name does not resolve on a localized Windows (measured).</div>';
 
@@ -300,7 +313,7 @@
                     }).join('') + '</div>';
             }
             if (sr && sr.pending) {
-                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh when the device answered.</div>';
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(sr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(sr.pending.since)) + ' - press Refresh in the dialog header when the device answered.</div>';
             }
             return h + '</div>';
         }

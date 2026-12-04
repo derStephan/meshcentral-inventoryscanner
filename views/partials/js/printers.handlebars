@@ -242,7 +242,7 @@
                         }).join('') + '</div>';
                 }
                 if (pr && pr.pending) {
-                    a += '<div class="hint" style="margin-top:6px">a ' + esc(pr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(pr.pending.since)) + ' - press Refresh when the device answered.</div>';
+                    a += '<div class="hint" style="margin-top:6px">a ' + esc(pr.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(pr.pending.since)) + ' - press Refresh in the dialog header when the device answered.</div>';
                 }
             }
             h += '<div class="msec wide"><h4>' + (isLinux ? 'Printers (CUPS queues)' : 'Printers (Windows)') + '</h4>' + prOfflineNote(device) + a + '</div>';
@@ -411,7 +411,7 @@
             if (act === 'prread') {
                 post('pr_list', { nodeId: id }).then(function (r) {
                     if (r.error) { dlSay(r.error, false); return; }
-                    dlSay('Read-only listing dispatched - press Refresh when the device answered.', true);
+                    dlSay('Read-only listing dispatched - press Refresh in the dialog header when the device answered.', true);
                     after(4000);
                 }).catch(function (e) { dlSay(e.message, false); });
                 return;

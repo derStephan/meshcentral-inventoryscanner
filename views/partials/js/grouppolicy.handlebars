@@ -149,7 +149,7 @@
                     + (d.updateOutput ? '<div class="hint" title="reported verbatim: gpupdate answers in the language of the device">' + esc(d.updateOutput) + '</div>' : '') + '</div>';
             }
             if (gp && gp.pending) {
-                h += '<div class="hint" style="margin-top:6px">a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.pending.since)) + ' - press Refresh when the device answered.</div>';
+                h += '<div class="hint" style="margin-top:6px">a ' + esc(gp.pending.kind || 'run') + ' is in flight since ' + esc(fmtLocal(gp.pending.since)) + ' - press Refresh in the dialog header when the device answered.</div>';
             }
             return h + '</div>';
         }

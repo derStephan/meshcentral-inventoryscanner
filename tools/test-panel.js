@@ -33,8 +33,9 @@ function check(name, cond, extra) {
 
 // ---------- compose the panel script exactly the way check.js does ----------
 const shell = fs.readFileSync(path.join(ROOT, 'views', 'assessment.handlebars'), 'utf8');
-const block = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(shell);
-if (!block) { console.log('FAIL the panel has no inline <script>'); process.exit(1); }
+const scripts = require('./html-blocks').extractElements(shell, 'script');
+if (scripts.blocks.length !== 1 || !scripts.complete) { console.log('FAIL the panel has no inline <script>, or it is not closed exactly once'); process.exit(1); }
+const block = { 1: scripts.blocks[0] };
 function inlinePartials(text, depth) {
     if (depth > 6) { return text; }
     return text.replace(/\{\{\s*>\s*([A-Za-z0-9_.\-/]+)\s*\}\}/g, function (all, name) {
@@ -1828,7 +1829,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 31 branches in 13 groups', keys.length === 31 && tree.length === 13, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 32 branches in 13 groups', keys.length === 32 && tree.length === 13, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2087,11 +2088,13 @@ try {
         inv.srRightsNote({ admin: true, runAs: 'SYSTEM', agentPath: '' }).indexOf('agent executable unknown') >= 0
         && inv.srRightsNote({ admin: true, runAs: 'SYSTEM', agentPath: 'C:\\x\\MeshAgent.exe' }).indexOf('agent executable unknown') < 0
         && inv.srRightsNote({ admin: false, runAs: 'user', agentPath: '' }).indexOf('no administrator rights') >= 0);
+    inv.dlSelectBranch('srtest');
     check('the test box reports the computed SRP verdict, the blocked program and the honest AppLocker error of that machine',
         paneEl.innerHTML.indexOf('would these programs run?') >= 0 && paneEl.innerHTML.indexOf('blocked') >= 0
         && paneEl.innerHTML.indexOf('C:\\Windows\\tracing\\evil.exe') >= 0 && paneEl.innerHTML.indexOf('(not on the device)') >= 0
         && paneEl.innerHTML.indexOf('could not be written into the protected folder') >= 0
         && paneEl.innerHTML.indexOf('an indication, not a guarantee') >= 0);
+    inv.dlSelectBranch('srp');
     check('the outcome of the last change is reported per operation, with the refusal the device really gave',
         paneEl.innerHTML.indexOf('Last change') >= 0 && paneEl.innerHTML.indexOf('refused') >= 0
         && paneEl.innerHTML.indexOf('E_ACCESSDENIED') >= 0 && paneEl.innerHTML.indexOf('would be a guess') >= 0);
@@ -2110,7 +2113,8 @@ try {
     check('the enforcement events are listed with their German text intact',
         paneEl.innerHTML.indexOf('What the enforcement logged') >= 0
         && paneEl.innerHTML.indexOf('AppLocker-Richtlinie wurde erfolgreich') >= 0 && paneEl.innerHTML.indexOf('event 8001') >= 0);
-    check('the test box is in the AppLocker branch too, because one run answers for both mechanisms',
+    inv.dlSelectBranch('srtest');
+    check('the test lives in its own branch, and the SRP and AppLocker panes point to it instead of repeating the box, so one run answers for both mechanisms',
         (paneEl.innerHTML.match(/data-dlact="srtest"/g) || []).length === 1
         && paneEl.innerHTML.indexOf('sr-files') >= 0);
     inv.dlApp.dlg = { id: WIN.id, row: WIN, d: details, lu: lu, sy: sy, net: net, tsk: tsk, sta: staWin, svc: svcWin, sh: shWin, gp: gpWin, sr: srWinAl };
@@ -2229,9 +2233,9 @@ try {
     const bt = inv.bkTree();
     const bkeys = [];
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
-    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
+    const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srtest', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 32 && bt.length === 15, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 33 && bt.length === 14, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a
@@ -2549,7 +2553,7 @@ try {
         (function () {
             const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'printing'; })[0] || { items: [] };
             const t = (inv.dlTree() || []).filter(function (x) { return x.key === 'printing'; })[0] || { items: [] };
-            return g.items.length === 2 && g.items[0].key === 'prlist' && g.items[1].key === 'prset' &&
+            return g.items.length === 3 && g.items[0].key === 'prlist' && g.items[1].key === 'prset' && g.items[2].key === 'bnprinters' &&
                 t.items.length === 2 && t.items[0].key === 'prqueue' && t.items[1].key === 'prports' &&
                 g.items[0].help === 'bk.prlist' && t.items[0].help === 'br.prqueue';
         })());
@@ -2605,14 +2609,14 @@ try {
         ]
     };
 
-    check('v6.9.0 the bulk tree gained ONE group for the flipped view, at the third position, so the information collection stays second',
-        inv.bkTree()[1].key === 'collection' && inv.bkTree()[2].key === 'byname' && inv.bkTree()[2].items.length === 8 &&
-        inv.bkTree()[2].items.every(function (i) { return /^bn/.test(i.key) && Array.isArray(i.bn) && i.bn.length > 0 && i.online === false; }));
+    check('v6.10.3 the by-name branches sit in the groups of the thing they flip (no separate by-name group), and the bulk tree keeps its order',
+        inv.bkTree()[1].key === 'collection' && inv.bkTree().every(function (g) { return g.key !== 'byname'; }) &&
+        inv.bkTree().reduce(function (n, g) { return n + g.items.filter(function (i) { return /^bn/.test(i.key); }).length; }, 0) === 8 &&
+        inv.bkTree().every(function (g) { return g.items.every(function (i) { return !/^bn/.test(i.key) || (Array.isArray(i.bn) && i.bn.length > 0 && i.online === false); }); }));
     check('v6.9.0 every branch names the groupings it flips, and each of them is a grouping the server knows',
         (function () {
-            const g = inv.bkTree()[2];
             const all = [];
-            g.items.forEach(function (i) { i.bn.forEach(function (k) { all.push(k); }); });
+            inv.bkTree().forEach(function (g) { g.items.forEach(function (i) { if (i.bn) { i.bn.forEach(function (k) { all.push(k); }); } }); });
             return all.length === 11 && (new Set(all)).size === 11 &&
                 ['accounts', 'profiles', 'startup', 'services', 'tasks', 'shares', 'printers', 'netif', 'netroute', 'policies', 'restrictions']
                     .every(function (k) { return all.indexOf(k) >= 0 && inv.BN_SOURCE_LABELS[k]; });
@@ -2737,7 +2741,7 @@ try {
             .every(function (k) { return String(inv.BN_BRANCH_NOTE[k] || '').length > 60; }));
     check('v6.9.0 the OneDrive case the issue names is reachable: startup by name, and only the reversible pair',
         (function () {
-            const it = inv.bkTree()[2].items.filter(function (x) { return x.key === 'bnstartup'; })[0];
+            const it = inv.bkTree().filter(function (g) { return g.key === 'automation'; })[0].items.filter(function (x) { return x.key === 'bnstartup'; })[0];
             return !!it && it.bn.join(',') === 'startup' && it.help === 'bk.bnstartup' &&
                 inv.BN_BRANCH_NOTE.bnstartup.indexOf('OneDrive') >= 0 &&
                 inv.BN_BRANCH_NOTE.bnstartup.indexOf('reversible pair') >= 0;
@@ -2833,7 +2837,7 @@ try {
         (function () {
             const g = (inv.bkTree() || []).filter(function (x) { return x.key === 'policy'; })[0] || { items: [] };
             const it = (g.items || []).filter(function (x) { return x.key === 'pvset'; })[0];
-            return g.items.length === 4 && !!it && it.help === 'bk.pvset' && it.online === true &&
+            return g.items.length === 5 && !!it && it.help === 'bk.pvset' && it.online === true &&
                 typeof it.fit === 'function' && it.fit({ platform: 'windows' }) === true && it.fit({ platform: 'linux' }) === false;
         })());
     check('v6.10.0 the branch renders the FOUR honest states apart - already recommended, set to something else, not set, and never read - and names the current value beside the recommended one',

@@ -1,13 +1,13 @@
 # MeshCentral Inventory & Vulnerability Scanner
 
-One admin panel for [MeshCentral](https://github.com/Ylianst/MeshCentral) that answers three questions about your
-fleet: **what is installed**, **what is vulnerable**, and **what needs updating**.
+One admin panel for [MeshCentral](https://github.com/Ylianst/MeshCentral) that turns the devices you already manage into
+a **managed fleet**. It answers the questions every administrator asks: **what is installed**, **what is vulnerable**,
+**what needs updating** - and then does the work: updates, software, local accounts, network, services, shares,
+printers, scheduled tasks, startup programs, group policy, privacy settings and software restrictions.
 
-It collects the hardware and software inventory of every device through the agent you already have, matches the
-installed programs and operating systems against the public NVD vulnerability feeds **offline on your own server**,
-lets you rate findings per location, prints audit-ready reports and exports CSV lists. On top of that it can do the
-maintenance work itself - install updates, deploy software, manage local accounts, read logs, change network settings,
-manage scheduled tasks - always because you pressed a button, never on its own.
+It collects everything through the agent you already have, matches the installed programs against the public NVD
+vulnerability feeds **offline on your own server**, and reports what it could not check. Every change is made by
+pressing a button: one device at a time, or in bulk for the devices you tick. Nothing runs on its own.
 
 Everything is opt-in and admin-only. This README explains **what you can do and what to expect**. How it works
 internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md](SECURITY.md).
@@ -58,8 +58,9 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   not from a list maintained here.
 * **Software restrictions** - list what a Windows device is allowed to execute at all: the legacy Software
   Restriction Policies (every rule with its level, pattern or hash) and AppLocker (every rule, the enforcement
-  mode of each collection, the service that enforces them and what the enforcement logged). Ask the device
-  **would this program run?**, and create, change or delete a rule - per device **and** in bulk. A publisher or
+  mode of each collection, the service that enforces them and what the enforcement logged). Ask a device or the
+  whole selection **would this program run?** under *Test restrictions* - one question answered by both mechanisms
+  - and create, change or delete a rule - per device **and** in bulk. A publisher or
   hash rule is derived from the file itself, never typed. Before any change is applied the device tests the
   result against **its own agent executable** and refuses a rule that would lock it out, because that would cut
   the only way back to the machine.
@@ -83,8 +84,8 @@ and a user's default printer are not its to change), and **no driver is ever ins
 the drivers that device reports. A device without CUPS says so instead of showing an empty list.
 * **Device templates** - store what a new device should have and push it in one run: packages from the
 installer library plus configuration in eight areas (startup programs, services, shared folders, network
-settings, scheduled tasks, printers, group policies, software restrictions). Under **Devices  Templates**, and as one
-option under **Devices  Bulk operations**. A template is **additive only**: it never deletes, stops,
+settings, scheduled tasks, printers, group policies, software restrictions). Under **Devices > Templates**, and as one
+option under **Devices > Bulk operations**. A template is **additive only**: it never deletes, stops,
 restarts or removes anything, and it carries no local account and no password - every operation it does not
 allow is listed in the editor **with the reason**, so nothing disappears silently. It bypasses no guard
 either: each section is run by the engine that owns it, with that engine's own checks on the device, and the
@@ -108,9 +109,10 @@ apply refuse, naming it - a template never silently installs less than it says.
   (gpresult, the AppLocker test, gpupdate, the Windows Update diagnose, the PC reset check and the core
   software inventory, which has its own interval) are listed with their reasons in the panel.
 
-- **Everything the device dialog does, flipped** (v6.9.0): a new **By name** group under **Devices >
-  Bulk operations** turns the fleet around - instead of picking devices and then an action, you pick a
-  NAME and get the devices that have it. "If we have smith on 3 devices, show user smith with its 3
+- **Everything the device dialog does, flipped** (v6.9.0): under **Devices > Bulk operations** the by-name views
+  turn the fleet around - instead of picking devices and then an action, you pick a NAME and get the devices that
+  have it. Each by-name option sits in the group of the thing it flips (accounts, network, startup, services,
+  shares, printers, policy and restrictions), so there is no separate by-name group to search. "If we have smith on 3 devices, show user smith with its 3
   devices, and then all the options of the devices tab for user smith on all devices." Eleven listings
   are grouped this way: local accounts, profile directories, startup entries (the OneDrive case),
   services, scheduled tasks and cron jobs, shares, printers, network adapters, routes, group-policy
@@ -162,7 +164,7 @@ labour:
 |---|---|
 | **Devices → Device list** | One row per device with everything the server knows: online state, OS and its support state, findings, licenses, local accounts, stored events, network, scheduled tasks, startup entries, services, shared folders, policy values, restriction rules, update state. Sorting, filtering, and **one `Manage` button per row**. Nothing is changed by looking at this page. |
 | **The `Manage` dialog** | The workplace for ONE device: a tree (like Windows Computer Management) with everything stored about it and everything you can do to it - overview, findings, installed programs, its logs, software updates, OS updates and upgrade, Windows Update repair, restart, PC reset, local accounts and profiles, network interfaces/DNS/routes/WLAN, startup programs, services, shared folders, group policies, software restriction policies and AppLocker, scheduled tasks or cron jobs, licenses, and its stored events. One branch is open at a time so it gets the full width. An option that does not apply to the device is **listed anyway with the reason** - nothing is silently hidden. |
-| **Devices → Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. **By name** (its eight branches) is the exception: it has no picker, because the devices there are what a search for a NAME found. |
+| **Devices > Bulk operations** | The workplace for MANY devices: the same tree order, one option at a time, each with its own settings and the location/device picker you know from deployment. Devices an option cannot use are left out of its selection. **By name** (its eight branches) is the exception: it has no picker, because the devices there are what a search for a NAME found. |
 | **Devices → Logs & events** | The fleet-wide search over the stored events and the cross-device correlation. |
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
 | **Vulnerabilities** | Assessment (the findings table with ratings), the printable report, the CPE mapping table, the NVD database. |
