@@ -417,12 +417,16 @@
                 h += '<details open style="margin-left:12px"><summary><b>Administrative Templates</b></summary>';
                 (part.folders || []).forEach(function (f) {
                     h += '<details style="margin-left:12px;margin-top:4px"><summary>' + esc(f.name) + ' <span class="hint">(' + esc(String(f.count)) + ', read ' + esc(fmtLocal(f.time || '')) + ')</span></summary>';
-                    h += '<table style="font-size:11px;margin:4px 0 6px 12px"><thead><tr><th>Policy</th><th>Writable</th><th>Values</th></tr></thead><tbody>';
+                    h += '<table style="font-size:11px;margin:4px 0 6px 12px"><thead><tr><th>Policy</th><th>Writable</th><th>Values</th><th></th></tr></thead><tbody>';
                     (f.policies || []).forEach(function (p) {
                         var vals = (p.values || []).map(function (e) { return esc(e.valueName || '') + ' (' + (e.values || []).map(function (v) { return esc(v.label) + '=' + esc(v.value); }).join(', ') + ')'; }).join('; ');
+                        var types = (p.types || []).map(function (t) { return esc(t.valueName || '') + ': ' + esc(t.type || ''); }).join('; ');
+                        var first = (p.types || [])[0] || {};
+                        var pick = esc(JSON.stringify({ policy: p.name, valueName: first.valueName || '', type: first.type || '' }));
                         h += '<tr><td>' + esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + '</div></td>'
                             + '<td>' + (p.writable ? '<b style="color:#1d7a3a">yes</b>' : '<span class="hint">no - not a machine policy of the two writable roots</span>') + '</td>'
-                            + '<td class="hint">' + (vals || '-') + '</td></tr>';
+                            + '<td class="hint">' + (vals || '-') + (types ? '<div>type: ' + types + '</div>' : '') + '</td>'
+                            + '<td>' + (p.writable ? '<button class="small" data-gtpick="' + pick + '" data-help="bk.gtpick">Use in the form</button>' : '') + '</td></tr>';
                     });
                     h += '</tbody></table></details>';
                 });
@@ -444,6 +448,18 @@
             }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
 
+        /** @brief Copy a policy of the tree into the form: name, value name and the type the definition declares. */
+        function gpPickPolicy(json) {
+            var p = null;
+            try { p = JSON.parse(json); } catch (e) { return; }
+            if (!p || !p.policy) { return; }
+            var set = function (id, v) { var el = $(id); if (el) { el.value = v; } };
+            set('bkGtPolicy', p.policy);
+            set('bkGtValueName', p.valueName || '');
+            var typ = $('bkMpType');
+            if (typ && p.type) { typ.value = (p.type === 'expandstring' || p.type === 'multistring' || p.type === 'dword') ? p.type : 'string'; }
+            showMsg('bkMsg', 'Copied to the form: ' + p.policy + (p.valueName ? ' / ' + p.valueName : '') + ' (' + (p.type || 'type unknown') + ').', true);
+        }
         /** @brief The list of policies being built for one run (in the page only, until it is written). */
         var mpList = [];
 
@@ -731,6 +747,8 @@
             if (gtb) { gpReadFirstTree(); return; }
             var gta = e.target && e.target.closest ? e.target.closest('[data-gtreadall]') : null;
             if (gta) { gpReadAll(); return; }
+            var gpk = e.target && e.target.closest ? e.target.closest('[data-gtpick]') : null;
+            if (gpk) { gpPickPolicy(gpk.getAttribute('data-gtpick')); return; }
             var gst = e.target && e.target.closest ? e.target.closest('[data-gtstate]') : null;
             if (gst) { gpWhereSet(); return; }
             var mpb = e.target && e.target.closest ? e.target.closest('[data-mpadd],[data-mpwrite],[data-mpclear]') : null;

@@ -50,7 +50,7 @@ const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpReadFi
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
-    'gpLocalPane', 'gpGpoPane', 'gpHitsHtml', 'gpKindText',
+    'gpLocalPane', 'gpGpoPane', 'gpEditorPane', 'gpHitsHtml', 'gpKindText',
     'srSrpPane', 'srAlPane', 'srTestBox', 'srLevelWord', 'srModeWord', 'srSidText', 'srRightsNote', 'srFilterRows',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents',
@@ -1829,7 +1829,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 32 branches in 14 groups', keys.length === 32 && tree.length === 14, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 33 branches in 14 groups (v7.3.2: the policy editor branch joins the group policy group)', keys.length === 33 && tree.length === 14, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -3028,6 +3028,23 @@ try {
         treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
     check('v7.2.3 a writable policy says yes in the tree, and a device that was never read says so instead of showing an empty tree',
         treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
+    // v7.3.2: the policy editor branch of ONE device renders the tree's write area with its three actions and the device's own id
+    try {
+        const edHtml = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
+        check('v7.3.2 the device policy editor branch offers read all, show the tree and write one policy, for this device only',
+            edHtml.indexOf('data-dlact="gpedreadall"') >= 0 && edHtml.indexOf('data-dlact="gpedtree"') >= 0 &&
+            edHtml.indexOf('data-dlact="gpedwrite"') >= 0 && edHtml.indexOf('gpedPol-node//dev1') >= 0);
+        const edOffline = inv.gpEditorPane({ id: 'node//dev1', online: false }, { data: null });
+        check('v7.3.2 an offline device gets its read-all and write buttons disabled, while show-the-tree stays usable on the stored data',
+            edOffline.indexOf('data-dlact="gpedreadall" data-id="node//dev1" data-help="gp.edreadall" disabled') >= 0 &&
+            edOffline.indexOf('data-dlact="gpedwrite" data-id="node//dev1" data-help="gp.edwrite" disabled') >= 0 &&
+            edOffline.indexOf('data-dlact="gpedtree" data-id="node//dev1" data-help="gp.edtree" disabled') < 0);
+    } catch (e) { check('v7.3.2 device policy editor branch renders', false, String((e && e.message) || e)); }
+    // v7.3.2: the per-device list is built in the page - an empty name is refused with the reason and the list stays empty
+    try {
+        const edList = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
+        check('v7.3.2 the per-device list is rendered in the branch and starts empty', edList.indexOf('gpedList-node//dev1') >= 0 && edList.indexOf('The list is empty.') >= 0 && edList.indexOf('data-dlact="gpedlist"') >= 0);
+    } catch (e) { check('v7.3.2 per-device list renders', false, String((e && e.message) || e)); }
     // v7.3.0: the Bulk-editor actions run in the panel - a click with nothing ticked says so instead of failing
     try {
         inv.gpWhereSet();

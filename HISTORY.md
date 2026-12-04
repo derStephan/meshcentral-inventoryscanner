@@ -2732,3 +2732,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser: reading and writing policies on a Windows device, and the tree and the list as a click sequence in a browser.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.0 -> 7.3.1).
+
+(this release) v7.3.2: policy editor per device - the whole tree, several policies and the type of each policy from its definition
+
+- Per device: a new branch "Policy editor (the whole tree)" in the Manage dialog, group Group policy, next to Policy values and Applied GPOs (gpEditorPane, browseable key gpeditor). It shows the device's domain-style tree, reads all categories of this one device, and writes one policy or a list of several to this device only. Every write goes through the same device check as the bulk write (peWriteFor, peMultiPlanFor).
+- Types from the definition: the stored tree now carries the value type of each policy value (pvTypeOf of the ADMX element kind). The bulk and the device tree show the type per policy, and "Use in the form" copies a policy's name, value name and type into the bulk form. The type the admin chooses is checked against the definition on the device; a mismatch is refused with the reason.
+- Several policies per device: the list of up to 20 is built in the page, checked as a whole on the server (one unusable entry refuses it before anything is sent), and written in one run to this device. Entries the device does not report, or whose type does not fit, are named as refused.
+- Fixed: the first version of the device list was a bare text field; the list now has Add, Write and Clear, and each entry has Remove. Reading the tree from the bulk editor now says that it shows the first of the ticked devices.
+- Tests: tools/check.js 432 PASS (help registry: 12 new keys for the device editor, the list and the tree pick), tools/test-plugin.js 1684 PASS + 11 SKIP over 121 steps (new: a tree value carries its type, every value type passes the list gate, a wrong type is refused with its reason), tools/test-views.js 252, tools/test-panel.js 304 (new: the device editor branch offers read-all, show-the-tree and write for this device only, an offline device gets its read and write buttons disabled while show-the-tree stays usable, the per-device list renders empty). The Manage tree count moved from 32 to 33 branches in 14 groups. The frozen panel inventory was regenerated.
+- AGENTS.md: the lib/gpoeditor.js row is extended to v7.3.2.
+
+Not verified against a real device or in a browser: reading and writing policies on a Windows device, the device branch and the bulk tree as click sequences, and the type shown for each policy against the real definition on a machine.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.1 -> 7.3.2).

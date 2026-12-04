@@ -558,6 +558,7 @@
                 {
                     key: 'policy', label: 'Group policy', items: [
                         { key: 'gplocal', label: 'Policy values', help: 'br.gplocal', ok: isWin, why: 'Group policy is a Windows facility: a Linux device has no registry policies, no ADMX definitions and no gpupdate.' },
+                        { key: 'gpeditor', label: 'Policy editor (the whole tree)', help: 'br.gpeditor', ok: isWin, why: 'The policy editor is a Windows facility: a Linux device has no Administrative Templates to edit.' },
                         { key: 'gpgpo', label: 'Applied GPOs', help: 'br.gpgpo', ok: isWin, why: 'Which group policy objects a device applies is a Windows (and domain) concept - there is no equivalent report on Linux.' }
                     ]
                 },
@@ -753,6 +754,7 @@
                 case 'shwin': return shWinPane(dev, dlg.sh || {});
                 case 'shnix': return shNixPane(dev, dlg.sh || {});
                 case 'gplocal': return gpLocalPane(dev, dlg.gp || {});
+                case 'gpeditor': return gpEditorPane(dev, dlg.gp || {});
                 case 'gpgpo': return gpGpoPane(dev, dlg.gp || {});
                 case 'srp': return srSrpPane(dev, dlg.sr || {});
                 case 'srtest': return srTestPane(dev, dlg.sr || {});

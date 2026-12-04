@@ -11339,7 +11339,13 @@ steps.push(function (next) {
     sentPE.length = 0;
     var bulkNone = peCall(oMP.peBulkWriteHandler, { riskAck: 'true', policy: 'NoSuchPolicy', valueName: 'NoSuch', value: '0', nodeIds: PEN + ',' + PEW });
     check('v7.3.0 a bulk write of a policy no selected device reports is refused and nothing is sent',
-        bulkNone && bulkNone.error && sentPE.length === 0);    var mpSentBefore = sentPE.length; sentPE.length = 0;
+        bulkNone && bulkNone.error && sentPE.length === 0);    // v7.3.1 regression guard: every type the bulk page can send must pass the list gate (the gate was never run with real input)
+    var gateFails = ['dword', 'string', 'expandstring', 'multistring'].filter(function (ty) {
+        var g = oMP.gpCleanValue(ty, ty === 'dword' ? '1' : (ty === 'multistring' ? 'a\nb' : 'x'));
+        return !g || g.type !== ty;
+    });
+    check('v7.3.1 every value type the bulk page sends passes the list gate - none is refused as unusable',
+        gateFails.length === 0);    var mpSentBefore = sentPE.length; sentPE.length = 0;
     var mpAck = peCall(oMP.peMultiWriteHandler, { entries: JSON.stringify([{ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }]), nodeIds: PEN });
     check('v7.3.0 a multi-policy write without the explicit acknowledgement sends nothing',
         mpAck && mpAck.error && sentPE.length === 0);

@@ -1010,6 +1010,14 @@
    "len": 66
   },
   {
+   "head": "The tree of this device: Computer and User Configuration, Administrative Templat",
+   "len": 183
+  },
+  {
+   "head": "Press \"Show the tree\" to read the stored categories.",
+   "len": 52
+  },
+  {
    "head": "never read - nothing about this device\\'s policies is stored yet.",
    "len": 65
   },
@@ -1072,6 +1080,10 @@
   {
    "head": "this definition names no registry value of its own",
    "len": 50
+  },
+  {
+   "head": "' + esc((d && d.note) || 'Not read yet.') + '",
+   "len": 45
   },
   {
    "head": "this device is offline - everything below is the last stored read.",

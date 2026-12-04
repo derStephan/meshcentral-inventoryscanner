@@ -46,6 +46,33 @@
         }
 
         /**
+         * @brief Branch: the policy editor of ONE device - the same domain-style tree the bulk editor shows, for this
+         * device only. Reading the tree is stored data; reading all categories is the same run the bulk editor uses.
+         * A write goes to THIS device only, through the same device check as the bulk write (peWriteFor).
+         */
+        function gpEditorPane(device, gp) {
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Policy editor - this device</h4>' + gpOfflineNote(device);
+            h += '<div class="hint">The tree of this device: Computer and User Configuration, Administrative Templates, the categories as folders, the policies as lines. Only a policy this device reports can be written.</div>';
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpedreadall" data-id="' + id + '" data-help="gp.edreadall"' + off + '>Read ALL categories of this device</button>'
+                + '<button class="rowbtn" data-dlact="gpedtree" data-id="' + id + '" data-help="gp.edtree">Show the tree</button></div>';
+            h += '<div id="gpedTree-' + id + '" class="gped-box" style="margin-top:6px"><div class="hint">Press "Show the tree" to read the stored categories.</div></div>';
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">Write one policy on this device:</span>'
+                + '<input id="gpedPol-' + id + '" type="text" class="filter-input" style="min-width:240px" placeholder="policy name" data-help="gp.edpol">'
+                + '<input id="gpedVn-' + id + '" type="text" class="filter-input" style="min-width:160px" placeholder="value name (if several)" data-help="gp.edvn">'
+                + '<input id="gpedVal-' + id + '" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="gp.edval">'
+                + '<button class="rowbtn warn" data-dlact="gpedwrite" data-id="' + id + '" data-help="gp.edwrite"' + off + '>Write this policy</button></div>';
+            h += '<div class="mbar" style="margin-top:8px"><span class="hint">Or several policies in one run (up to 20) on this device:</span>'
+                + '<select id="gpedType-' + id + '" class="filter-select" data-help="gp.edtype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable</option><option value="multistring">text list (one per line)</option></select>'
+                + '<button class="rowbtn" data-dlact="gpedadd" data-id="' + id + '" data-help="gp.edadd">Add to the list</button>'
+                + '<button class="rowbtn warn" data-dlact="gpedlist" data-id="' + id + '" data-help="gp.edlist"' + off + '>Write the list to this device</button>'
+                + '<button class="rowbtn" data-dlact="gpedclear" data-id="' + id + '" data-help="gp.edclear">Clear the list</button></div>';
+            h += '<div id="gpedList-' + id + '" class="hint" style="margin-top:4px">The list is empty.</div>';
+            h += '<div id="gpedMsg-' + id + '" class="hint" style="margin-top:4px"></div></div>';
+            return h;
+        }
+        /**
          * @brief Branch one: the policy values of this device, joined to the policy definition each one comes from,
          * plus the definition search that fills the form, and the three runs (read, gpupdate, set/remove).
          */
@@ -285,7 +312,84 @@
                 }).catch(function (e) { after('Request failed: ' + esc(e.message || e), true); });
             };
 
-            if (act === 'gpread') { go('gp_list', {}, 'Reading the policies of this device...'); return; }
+            // the policy editor of ONE device (v7.3.2): the same tree and the same write as the bulk editor, for this device only
+            var edBox = $('gpedTree-' + id), edMsg = $('gpedMsg-' + id);
+            var edSay = function (m, ok) { if (edMsg) { edMsg.innerHTML = '<span style="color:' + (ok ? '#1d7a3a' : '#a33') + '">' + esc(m) + '</span>'; } };
+            // the list of several policies on ONE device (v7.3.2): the same validation and the same run as the bulk list, one device
+            if (act === 'gpedadd' || act === 'gpedclear' || act === 'gpedlist') {
+                var lst = (window.__gpedLists = window.__gpedLists || {});
+                var cur = lst[id] = lst[id] || [];
+                var lbox = $('gpedList-' + id);
+                var redraw = function () {
+                    if (!lbox) { return; }
+                    lbox.innerHTML = cur.length ? cur.map(function (e, i) {
+                        return '<div>' + (i + 1) + '. ' + esc(e.policy) + (e.valueName ? (' / ' + esc(e.valueName)) : '') + ' = ' + esc(e.type) + ' ' + esc(e.value === '' ? '(remove)' : e.value)
+                            + ' <button class="small" data-dlact="gpeddel" data-id="' + id + '" data-idx="' + i + '">Remove</button></div>';
+                    }).join('') : 'The list is empty.';
+                };
+                if (act === 'gpedclear') { lst[id] = []; redraw(); return; }
+                if (act === 'gpedadd') {
+                    var ap = (($('gpedPol-' + id) || {}).value || '').trim();
+                    var av = (($('gpedVn-' + id) || {}).value || '').trim();
+                    var aval = ($('gpedVal-' + id) || {}).value || '';
+                    var at = (($('gpedType-' + id) || {}).value || 'dword');
+                    if (!ap) { edSay('Name the policy first.', false); return; }
+                    if (cur.length >= 20) { edSay('At most 20 policies per run.', false); return; }
+                    cur.push({ policy: ap, valueName: av, type: at, value: aval });
+                    redraw();
+                    edSay('Added. Write the list when all of them are in it.', true);
+                    return;
+                }
+                // gpedlist
+                if (!cur.length) { edSay('The list is empty.', false); return; }
+                if (!window.confirm('Write ' + cur.length + ' policy value(s) to this device?\n\nThe device re-checks the two writable roots itself, and each value must fit the type its definition declares. Any entry the device does not report, or whose type does not fit, is refused with the reason.')) { return; }
+                post('pe_multi_write', { riskAck: 'true', entries: JSON.stringify(cur), nodeIds: id }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
+                    edSay('Write started on this device.' + (sk ? ' Refused: ' + sk : ''), true);
+                    lst[id] = []; redraw();
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpeddel') {
+                var di = Number(b.getAttribute('data-idx'));
+                var dl = (window.__gpedLists || {})[id] || [];
+                if (di >= 0 && di < dl.length) { dl.splice(di, 1); }
+                var dbox = $('gpedList-' + id);
+                if (dbox) { dbox.innerHTML = dl.length ? dl.map(function (e, i) { return '<div>' + (i + 1) + '. ' + esc(e.policy) + (e.valueName ? (' / ' + esc(e.valueName)) : '') + ' = ' + esc(e.type) + ' ' + esc(e.value === '' ? '(remove)' : e.value) + ' <button class="small" data-dlact="gpeddel" data-id="' + id + '" data-idx="' + i + '">Remove</button></div>'; }).join('') : 'The list is empty.'; }
+                return;
+            }            if (act === 'gpedreadall') {
+                if (!window.confirm('Read every policy category of this device?\n\nThis reads only - nothing is changed on the device. It takes a few seconds per category.')) { return; }
+                post('pe_read_all', { nodeIds: id }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
+                    edSay('Reading all categories in the background.' + (sk ? ' Skipped: ' + sk : ''), true);
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpedtree') {
+                post('pe_domain', { nodeId: id }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    if (edBox) { edBox.innerHTML = (d && d.tree) ? gpTreeHtml(d.tree) : '<div class="hint">' + esc((d && d.note) || 'Not read yet.') + '</div>'; }
+                    edSay('', true);
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpedwrite') {
+                var edPol = (($('gpedPol-' + id) || {}).value || '').trim();
+                var edVn = (($('gpedVn-' + id) || {}).value || '').trim();
+                var edVal = ($('gpedVal-' + id) || {}).value || '';
+                if (!edPol) { edSay('Name the policy first.', false); return; }
+                if (!window.confirm('Write this policy on this device?\n\n' + edPol + (edVn ? ' / ' + edVn : '') + ' = ' + (edVal === '' ? '(remove)' : edVal) + '\n\nThe device re-checks the two writable roots itself and reports the previous value.')) { return; }
+                post('pe_bulk_write', { riskAck: 'true', policy: edPol, valueName: edVn, value: edVal, nodeIds: id }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
+                    edSay('Write started on this device.' + (sk ? ' Skipped: ' + sk : ''), true);
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }            if (act === 'gpread') { go('gp_list', {}, 'Reading the policies of this device...'); return; }
             if (act === 'gpgpo') {
                 if (!window.confirm('Read the applied group policy objects?\n\nThis runs gpresult on the device and takes 45 to 84 seconds on a domain member (measured). Nothing is changed.')) { return; }
                 go('gp_gpo', {}, 'Reading the applied GPOs - this takes up to a minute and a half...');
