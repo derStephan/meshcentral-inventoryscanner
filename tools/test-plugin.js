@@ -10376,6 +10376,11 @@ steps.push(function (next) {
     try { tblRaw = JSON.parse(fs.readFileSync(pvFile, 'utf8')); } catch (e) { tblRaw = { error: e.message }; }
     check('v6.10.0: the table is valid JSON with no repair pass needed - the one thing winutil\'s own file could not promise (295 raw control characters inside its string literals)',
         Array.isArray(tblRaw.entries) && tblRaw.entries.length > 0 && typeof tblRaw.generated === 'string' && !tblRaw.error);
+    check('v7.1.1: the camera and the microphone are never recommended as a block - both stay at 0 (the user decides), because a fleet-wide deny breaks every video and voice call',
+        Array.isArray(tblRaw.entries) && ['LetAppsAccessCamera', 'LetAppsAccessMicrophone'].every(function (n) {
+            var e = tblRaw.entries.filter(function (x) { return x.valueName === n; })[0];
+            return e != null && String(e.recommend) === '0' && String(e.caveat || '').toLowerCase().indexOf('call') >= 0;
+        }));
     check('v6.10.0: every entry passes the loader\'s own re-validation, so the shipped file was not edited into something the generator would have refused',
         (function () {
             var bad = (tblRaw.entries || []).map(function (e) { return { e: e, why: obj.pvEntryProblem(e) }; }).filter(function (x) { return x.why !== ''; });

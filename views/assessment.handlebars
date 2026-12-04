@@ -111,6 +111,12 @@
            that scroll under it do not show through. */
         #tab-devicelist th:first-child, #tab-devicelist td:first-child { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 2px 0 0 #e4e9f1; }
         #tab-devicelist thead th:first-child { z-index: 2; }
+        /* v7.1.1 (issue #26): the table scrolls inside its own box, so the header row and the scroll bar above it
+           stay in view while the page or the table moves. The box is as tall as the window allows. */
+        #tab-devicelist .table-container { overflow: auto; max-height: calc(100vh - 170px); }
+        #tab-devicelist .dlhscroll { position: sticky; top: 0; z-index: 4; background: #fff; }
+        #tab-devicelist thead th { position: sticky; top: 0; z-index: 3; }
+        #tab-devicelist thead th:first-child { z-index: 5; }
         /* v6.0.0 (issue #18): the Manage dialog and the Bulk operations register are both a TREE plus one
            pane - one branch open at a time, so the branch being worked on gets the whole width. */
         .mtwrap { display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 14px; align-items: start; }

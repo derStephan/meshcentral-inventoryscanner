@@ -2646,3 +2646,13 @@ Not verified:
 - The settings area has not been checked in a browser.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.0.1 -> 7.1.0).
+
+(this release) v7.1.1: device list keeps its header and scroll bar in view, camera and microphone stay out of the recommended blocks
+
+- Device list: the table now scrolls inside its own box, so the header row and the sideways scroll bar above it stay in view while the page or the table moves. Before, the header was pinned only against a box that never scrolled vertically, so it moved away with the page.
+- Privacy: camera and microphone are never recommended as a block. Both stay at 0 (the user decides), because a fleet-wide deny breaks every video and voice call. The data already said this; a new test now keeps it that way across future table updates, so a recommended deny cannot creep in unnoticed.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1650 PASS + 11 SKIP over 121 steps (new: the camera and microphone recommendation), tools/test-views.js 251, tools/test-panel.js 294.
+
+Not verified in a browser: the pinned header and scroll bar, and the layout of the device list. The tests check markup and structure only.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.0 -> 7.1.1).
