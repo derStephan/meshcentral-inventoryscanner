@@ -4403,6 +4403,9 @@ steps.push(function (next) {
                             obj.formatCsvField('=1+1') === "'=1+1" && obj.formatCsvField('+x') === "'+x" && obj.formatCsvField('-x') === "'-x" && obj.formatCsvField('@x') === "'@x" &&
                             obj.formatCsvField('\tx') === "'\tx" && obj.formatCsvField('a,b') === '"a,b"' && obj.formatCsvField('a"b') === '"a""b"' && obj.formatCsvField('a\nb') === '"a\nb"' &&
                             obj.formatCsvField('=HYPERLINK("x")') === '"\'=HYPERLINK(""x"")"' && obj.formatCsvField(null) === '""' && obj.formatCsvField('plain') === 'plain');
+                        check('v6.10.2: a formula behind LEADING SPACES is neutralised too (" =cmd" is evaluated by a spreadsheet), while a tab or CR as the first character keeps its prefix',
+                            obj.formatCsvField(' =1+1') === "' =1+1" && obj.formatCsvField('   @x') === "'   @x" && obj.formatCsvField(' plain') === ' plain' &&
+                            obj.formatCsvField('\tx') === "'\tx" && obj.formatCsvField('\rx') === "\"'\rx\"");
                         check('audit4 helpers: safeNodeDir never returns a path element (.. / \\ : are neutralised)',
                             ['node//..', 'node//a/../b', 'node//a\\b', 'node//c:x', ''].every(function (x) { var d = obj.safeNodeDir(x); return d !== '..' && d !== '.' && !/[\/\\:]/.test(d) && d !== ''; }),
                             ['node//..', 'node//a\\b'].map(obj.safeNodeDir));
@@ -5542,6 +5545,7 @@ steps.push(function (next) {
     check('v5.10.0 tsk name: Windows allows the real task-name charset but no path separator, Linux is a cron.d file name',
         obj.tskValidName('Backup nightly', 'windows') === true && obj.tskValidName('My Task (v2)', 'windows') === true &&
         obj.tskValidName('Microsoft\\Windows\\X', 'windows') === false && obj.tskValidName('a/b', 'windows') === false &&
+        obj.tskValidName('*', 'windows') === false && obj.tskValidName('Back?p', 'windows') === false && obj.tskValidName('[x]', 'windows') === false &&
         obj.tskValidName('', 'windows') === false && obj.tskValidName(new Array(70).join('x'), 'windows') === false &&
         obj.tskValidName('backup-nightly_1', 'linux') === true && obj.tskValidName('has.dot', 'linux') === false &&
         obj.tskValidName('two words', 'linux') === false && obj.tskValidName('../etc/passwd', 'linux') === false);
@@ -6209,6 +6213,30 @@ steps.push(function (next) {
         obj.svcSanitizeOp({ op: 'create', name: 'NewSvc', path: 'C:\\x.exe' }, 'windows').start === 'automatic' &&
         obj.svcSanitizeOp({ op: 'change', name: 'Spooler' }, 'windows') === null &&
         obj.svcSanitizeOp({ op: 'change', name: 'Spooler', description: 'new text' }, 'windows').description === 'new text');
+    check('v6.10.2 services create: the existence check no longer applies its owner and Unknown-StartMode refusals to a create - a free name reaches New-Service, an existing name is refused by the first branch',
+        (function () {
+            var s = obj.svcBuildWinApplyScript([{ op: 'create', name: 'NewSvc', path: 'C:\\x.exe', start: 'automatic' }]);
+            return s.indexOf("if (($invKind -eq 'create') -and ($invSvc -ne $null))") >= 0 &&
+                s.indexOf("elseif (($invSvc -eq $null) -and ($invKind -ne 'create'))") >= 0 &&
+                s.indexOf("elseif (($invKind -ne 'create') -and (& $invIsOwn") >= 0 &&
+                s.indexOf("elseif (([string]$invSvc.StartMode -eq 'Unknown') -and ($invKind -ne 'start') -and ($invKind -ne 'create'))") >= 0 &&
+                s.indexOf("New-Service @invNew") >= 0;
+        })());
+    check('v6.10.2: the Linux apply scripts split their fields on the ASCII unit separator (U+001F), never on tab - POSIX read collapses empty tab-separated fields and shifts every later one',
+        (function () {
+            var scripts = [
+                obj.tskBuildLinuxApplyScript([{ op: 'delete', name: 'job1' }]),
+                obj.svcBuildLinuxApplyScript([{ op: 'enable', name: 'ssh.service' }]),
+                obj.shBuildLinuxApplyScript([{ op: 'delete', name: 'share1' }]),
+                obj.luBuildLinuxApplyScript([{ op: 'deleteprofile', sid: '1001' }], ''),
+                obj.prBuildLinuxApplyScript([{ op: 'delete', name: 'Printer1' }]),
+                obj.netBuildLinuxApplyScript([{ op: 'setdns', iface: 'eth0', servers: [] }], true)
+            ];
+            return scripts.every(function (s) {
+                return typeof s === 'string' && s.indexOf("inv_us=$(printf '\\037')") >= 0 &&
+                    s.indexOf('IFS="$inv_us"') >= 0 && s.indexOf('IFS=\t') < 0 && s.indexOf('IFS="\t"') < 0;
+            });
+        })());
     check('v6.2.0 svc ops: dependencies are validated names, de-duplicated and capped',
         (obj.svcSanitizeOp({ op: 'change', name: 'S', depends: ['RpcSs', 'RpcSs', 'Dnscache'] }, 'windows').depends || []).join(',') === 'RpcSs,Dnscache' &&
         obj.svcSanitizeOp({ op: 'change', name: 'S', depends: 'RpcSs, Dnscache' }, 'windows').depends.length === 2 &&
@@ -8947,6 +8975,57 @@ steps.push(function (next) {
             var rec = oP.prResults[oP.safeNodeDir('node//p5')];
             return rec.error === 'timeout' && oP.prPending['node//p5'] == null && rec.printers.length === 0;
         })());
+    check('v6.10.2: a watchdog timeout keeps the LAST printer listing (it said "timeout" and wiped 14 printers in the fleet fixture) - it must not erase what an earlier run read',
+        (function () {
+            var e = { nodeid: 'node//p6', since: Date.now(), kind: 'list', platform: 'windows' };
+            oP.prResults[oP.safeNodeDir('node//p6')] = { time: '2026-01-01T00:00:00.000Z', listTime: '2026-01-01T00:00:00.000Z', printers: [{ name: 'Kept' }], ports: [], drivers: [], users: [], total: 1, results: [], error: '' };
+            oP.prPending['node//p6'] = e;
+            oP.prTimeout(e);
+            var rec = oP.prResults[oP.safeNodeDir('node//p6')];
+            return rec.error === 'timeout' && rec.printers.length === 1 && rec.printers[0].name === 'Kept' && rec.listTime === '2026-01-01T00:00:00.000Z';
+        })());
+    check('v6.10.2: the watchdog of EVERY other engine keeps its last listing too (startup, local users, network, tasks, services, shares, group policy) - each says error=timeout and keeps its rows',
+        (function () {
+            var NOWT = '2026-01-01T00:00:00.000Z';
+            var keep = { time: NOWT, listTime: NOWT, error: '' };
+            var nodeW = 'node//wd1';
+            var dirW = factory({ parent: { db: dbP, datapath: dpP, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: agentsP }, DispatchEvent: function () { } } });
+            var ok = true;
+            var cases = [
+                { pend: 'staPending', res: 'staResults', tmo: 'staTimeout', save: 'staSaveResults', field: 'entries', seed: { entries: [{ name: 'Kept' }], users: 0, skippedUsers: 0 } },
+                { pend: 'luPending', res: 'luResults', tmo: 'luTimeout', save: 'luSaveResults', field: 'users', seed: { users: [{ name: 'Kept' }], profiles: [] } },
+                { pend: 'netPending', res: 'netResults', tmo: 'netTimeout', save: 'netSaveResults', field: 'adapters', seed: { adapters: [{ name: 'Kept' }], addresses: [], routes: [], dns: [], wifis: [] } },
+                { pend: 'tskPending', res: 'tskResults', tmo: 'tskTimeout', save: 'tskSaveResults', field: 'tasks', seed: { tasks: [{ name: 'Kept' }], crons: [], timers: [], total: 1 } },
+                { pend: 'svcPending', res: 'svcResults', tmo: 'svcTimeout', save: 'svcSaveResults', field: 'services', seed: { services: [{ name: 'Kept' }], total: 1, ownService: '' } },
+                { pend: 'shPending', res: 'shResults', tmo: 'shTimeout', save: 'shSaveResults', field: 'shares', seed: { shares: [{ name: 'Kept' }], total: 1, maps: [] } }
+            ];
+            cases.forEach(function (c) {
+                var e = { nodeid: nodeW, since: Date.now(), kind: 'list', platform: 'windows' };
+                var rec = Object.assign({}, keep, c.seed, { results: [] });
+                dirW[c.res][dirW.safeNodeDir(nodeW)] = rec;
+                dirW[c.pend][nodeW] = e;
+                dirW[c.tmo](e);
+                var out = dirW[c.res][dirW.safeNodeDir(nodeW)];
+                if (!out || out.error !== 'timeout' || !out[c.field] || out[c.field].length !== c.seed[c.field].length || out[c.field][0].name !== 'Kept' || out.listTime !== NOWT) { ok = false; }
+                if (dirW[c.pend][nodeW] != null) { ok = false; }
+            });
+            var gpE = { nodeid: nodeW, since: Date.now(), kind: 'list', platform: 'windows' };
+            dirW.gpResults[dirW.safeNodeDir(nodeW)] = Object.assign({}, keep, { values: [{ name: 'Kept' }], total: 1, results: [] });
+            dirW.gpPending[nodeW] = gpE;
+            dirW.gpTimeout(gpE);
+            var gpOut = dirW.gpResults[dirW.safeNodeDir(nodeW)];
+            if (!gpOut || gpOut.error !== 'timeout' || !gpOut.values || gpOut.values[0].name !== 'Kept' || gpOut.listTime !== NOWT) { ok = false; }
+            tidy(dirW);
+            return ok;
+        })());
+    check('v6.10.2: a group-policy run whose answer cannot be read keeps the stored values - gpShape(null) returns NO empty lists for them',
+        (function () {
+            var dirN = factory({ parent: { db: dbP, datapath: dpP, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: agentsP }, DispatchEvent: function () { } } });
+            var rec = dirN.gpShape(null, { kind: 'list' });
+            var r = rec.error === 'unparsable' && rec.values === undefined && rec.total === undefined && rec.machine === undefined && rec.user === undefined;
+            tidy(dirN);
+            return r;
+        })());
     check('v6.7.0 the store survives a server restart: a SECOND instance reads printers.json back, including the per-account rows and the German runAs text',
         (function () {
             oP.prSaveResults();
@@ -10754,6 +10833,11 @@ steps.push(function (next) {
             key: 'Software\\Policies\\Microsoft\\Windows\\Y', valueNames: [], listOn: '', listOff: '', options: []
         }
     ];
+    var USER_HIT = {
+        name: 'UserScopePolicy', display: 'nur je Benutzer', admx: 'Z.admx', pclass: 'User',
+        key: 'Software\\Policies\\Microsoft\\Windows\\Z', valueNames: ['ZValue'], listOn: '', listOff: '',
+        options: [{ id: 'z', kind: 'enum', valueName: 'ZValue', implied: false, values: [{ label: 'aus', value: '0' }, { label: 'an', value: '1' }] }]
+    };
 
     // ---------- 1. the category filter of gp_admx ----------
     check('v6.10.1: gp_admx gained a CATEGORY filter beside the free-text search and the batched names - without it the privacy branch could only ever show the curated subset, because the other policies were reachable only by knowing their name in advance',
@@ -10860,6 +10944,15 @@ steps.push(function (next) {
         pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'SomeServicePolicy', value: '4', confirm: 'PvbWin' }).error.indexOf('outside the two group-policy roots') >= 0);
     check('v6.10.1: a policy with no writable value name is refused instead of guessing one',
         pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'NoValuePolicy', value: '1', confirm: 'PvbWin' }).error.indexOf('no writable value name') >= 0);
+    check('v6.10.2: a USER-scope policy is refused - pv_set writes HKLM only, so a per-user definition would be recorded as a machine value under the wrong hive',
+        (function () {
+            seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS.concat([USER_HIT]));
+            sentB.length = 0;
+            var e = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'UserScopePolicy', valueName: 'ZValue', value: '1', confirm: 'PvbWin' }).error;
+            var out = String(e || '').indexOf('user-scope policy') >= 0 && String(e || '').indexOf('each user') >= 0 && sentB.length === 0;
+            seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS);
+            return out;
+        })());
     check('v6.10.1: the typed device name is required exactly as for a single policy write in gp_apply, and a wrong one is refused before anything is dispatched',
         (function () {
             sentB.length = 0;

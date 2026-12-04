@@ -138,7 +138,7 @@
                     var rec = p.recommended && (p.recommended.valueName === el.valueName) ? p.recommended : null;
                     var opts = (el.values || []).map(function (v) {
                         var sel = (rec && String(v.value) === String(rec.value)) ? ' selected' : '';
-                        return '<option value="' + esc(v.value) + '"' + sel + '>' + esc(v.value) + (v.label ? (' - ' + v.label) : '') + '</option>';
+                        return '<option value="' + esc(v.value) + '"' + sel + '>' + esc(v.value) + (v.label ? (' - ' + esc(v.label)) : '') + '</option>';
                     }).join('');
                     h += '<tr' + (rec ? ' style="background:#f4faf5"' : '') + '>'
                         + '<td>' + (ix === 0 ? (esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + ' &middot; ' + esc(p.pclass) + '</div>') : '')

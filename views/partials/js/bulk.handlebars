@@ -349,7 +349,7 @@
                 case 'licenses': return 'Reads the license keys with the configured rules - read-only, as SYSTEM, only while the master switch under Software &gt; License keys is on. The keys stay on this server and are never logged.';
                 case 'syslogs': return 'Runs the READ-ONLY collection of error and warning events plus each device\'s own log files.';
                 case 'asset': return 'Sends the aggregated hardware, software and vulnerability data of the selected devices to the external asset-management system.';
-            case 'dtapply': return 'Applies ONE stored device template to every selected online device: the packages it names plus its configuration in up to seven areas (startup programs, services, shared folders, network settings, scheduled tasks, group policies, software restrictions). The sections run ONE AT A TIME per device, each through the engine that owns it with that engine\'s own validation and device-side guards - a template bypasses nothing. It is additive only: it never deletes, stops or restarts anything, and it carries no local account and no password. The packages are handed to the deployment engine when every device run has finished, so an installer that restarts the machine cannot lose configuration. Offline, unsupported and busy devices are reported as skipped with a reason, never queued. Templates are maintained under Devices &gt; Templates.';
+            case 'dtapply': return 'Applies ONE stored device template to every selected online device: the packages it names plus its configuration in up to eight areas (startup programs, services, shared folders, network settings, scheduled tasks, printers, group policies, software restrictions). The sections run ONE AT A TIME per device, each through the engine that owns it with that engine\'s own validation and device-side guards - a template bypasses nothing. It is additive only: it never deletes, stops or restarts anything, and it carries no local account and no password. The packages are handed to the deployment engine when every device run has finished, so an installer that restarts the machine cannot lose configuration. Offline, unsupported and busy devices are reported as skipped with a reason, never queued. Templates are maintained under Devices &gt; Templates.';
                 case 'prlist': return 'Runs the READ-ONLY printer listing on every selected online device and stores one answer per device: on Windows every printer with its driver, port, share, state, queue depth and default configuration, every port with its kind, every installed driver and the connections and default printers of the signed-in accounts; on Linux the CUPS queues with their device URI, state and options, plus the backends and driver models an add may name. Nothing is changed.';
                 case 'prset': return 'Writes ONE printer definition to every selected online device, one run per device - the shape the group-policy and restriction bulk writes established: a single definition, an explicit acknowledgement naming the number of devices, one result per device, and every device still running its own guards. A connection to another machine&#39;s share is never changed, a printer with jobs in its queue is never deleted and a driver is never installed. The definition is validated per device with that device&#39;s platform, so a Windows-only field is refused on Linux with the reason and the other way round.';
                 default: return '';
@@ -361,6 +361,13 @@
             var info = $('bkRunInfo');
             if (d && d.busy) { if (info) { info.textContent = 'another batch is already running - try again when it finishes.'; } return; }
             if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
+            if (d && typeof d.started === 'number' && d.started === 0) {
+                // a run that started nothing must not read as success: say why nothing ran
+                var why = ((d.skipped || []).map(function (s) { return s.reason; })[0]) || 'every selected device was skipped';
+                showMsg('bkMsg', 'Nothing was started - ' + why + '.', false);
+                if (info) { info.textContent = 'nothing started.'; }
+                return;
+            }
             if (info) {
                 info.textContent = 'started' + (skippedOffline ? (' - ' + skippedOffline + ' offline device(s) skipped') : '') +
                     '. The device list updates while the run is in flight.';

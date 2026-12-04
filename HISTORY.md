@@ -2546,3 +2546,40 @@ v6.10.1: the privacy branch becomes a view of everything the device defines - th
   tools/gen-privacy-table.js (--seed and --validate in the usage block).
 
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.0 -> 6.10.1).
+
+(this release) v6.10.2: fix linux deleteprofile, privacy availability and policy scope, watchdog keeps listings
+
+- Linux local users: deleteprofile was refused on every device with "unusable profile id". luSanitizeOp returns
+  only op and sid for it, and the apply script read its tab-separated fields with POSIX read, which collapses the
+  empty name and third field, so the sid landed in the name slot. All six Linux apply scripts (tasks, services,
+  shares, local users, printers, network settings) now separate their fields with the ASCII unit separator
+  U+001F read with IFS set to that character, and an empty field stays in place instead of shifting the rest.
+- Privacy: the availability check (pvAvailability) only runs for a batched name lookup. A category browse or a
+  search no longer marks every recommendation as "never asked" or "not defined" on the device.
+- Privacy: a policy whose definition is USER scope is refused by pvValidateWrite. pv_set writes HKLM only, so a
+  per-user policy would have been recorded as a machine value under the wrong hive.
+- Privacy: an option label of a policy definition is escaped like its value in the browse pane. The label comes
+  from an ADML file, which is device text.
+- Group policy: a run whose answer cannot be read (gpShape with null) keeps the stored values instead of replacing
+  them with empty lists. The carry-over of the last listing already existed; only the empty-list path was wrong.
+- Watchdogs of startup, local users, network, tasks, services, shares, printers and group policy keep the previous
+  stored listing and set only error=timeout and a fresh time, the same rule the apply branches follow. Before, a
+  timed-out listing wiped the rows the admin had just looked at.
+- Services: a create is excluded from the existing-service, owner and Unknown-StartMode checks. A free name now
+  reaches New-Service; an existing name is still refused by the first branch.
+- Scheduled tasks: a Windows task name may no longer contain a wildcard or a bracket. Get-ScheduledTask -TaskName
+  treats * and ? as patterns, so a name of * could pick and change or delete an arbitrary task.
+- Shared folders: the delete and revoke notes ("only the export was withdrawn") are written only when the file
+  change and the exportfs reload both succeeded, so a failed write is never reported as a removal.
+- CSV: a formula character after leading spaces is neutralized too. The protection for a leading tab or CR stays.
+- Bulk operations: a run that started no device says so instead of reporting success.
+
+- Documentation: the security reporting hint no longer asks for a public issue. The template area count is eight
+  (startup, services, shares, network, tasks, printers, group policies, restrictions) everywhere, the pending map
+  count is seventeen, and the partial counts in AGENTS.md are 13 panels and 35 JS partials.
+- Tests: tools/test-plugin.js 1633 PASS + 11 SKIP over 121 steps (new assertions cover the watchdog of every other
+  engine keeping its listing, the group-policy null answer, the USER-scope refusal, the services create branches,
+  the U+001F separator in the six Linux scripts and the task name wildcards); tools/test-views.js 251 (the option
+  label escape); tools/test-panel.js 286; tools/check.js green.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.1 -> 6.10.2).
