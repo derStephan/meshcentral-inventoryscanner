@@ -2681,3 +2681,16 @@ Not in this release, on purpose and stated plainly:
 - The whole editor has not been run against a real Windows device or in a browser. The tests check the planning, the refusals and the markup.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.2 -> 7.1.3).
+
+(this release) v7.2.0: policy tree stored per device - one file per device, one category loaded at a time, each category dated
+
+- Storage: the policies a device reports are kept in one file per device (policytrees/<node>.json), one entry per category with the time of its read. The shared group-policies.json no longer carries the policies, so its size does not grow with the fleet. A browse replaces only its own category; opening one category never forgets another.
+- Loading: the policy editor first loads the small category list (name, count, read time), and a category's policies only when it is opened. A device with thousands of policies therefore costs one small list in the page and on the server.
+- Writing stays guarded by the same rule as before: a policy is written only where the device reported it (the device file is searched first, the older place only for devices read before this release). The single-device privacy editor and the bulk editor share that rule.
+- Fix found while doing this: the privacy view read the policies from the shared record, which is now empty for a browse. It reads the category files now, and a test keeps a browsed category visible in that view.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1664 PASS + 11 SKIP over 121 steps (new: the per-device store keeps every category and dates each one, one category is loaded on demand, a never-browsed device has no tree, the file is per device, the privacy view still sees a browse), tools/test-views.js 252, tools/test-panel.js 297 (new: the category list shows counts and read times, a closed category shows no policies). The frozen panel inventory was regenerated.
+- The connect-enforcement check in 7.1.0 is narrowed to the connect trigger itself: it must not own a file or a timer. The policy-tree store is a read and write of data a browse already returned, not a trigger.
+
+Not verified against a real device or in a browser. The per-device file layout and its size on a real fleet are measured by the tests only, not on a server with hundreds of devices.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.1.3 -> 7.2.0).

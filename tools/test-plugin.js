@@ -11188,7 +11188,7 @@ steps.push(function (next) {
     var peSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'gpoeditor.js'), 'utf8');
     check('v7.1.0 the connect enforcement owns no channel, no state file and no timer - it reuses the group-policy session, record and log',
         peSrc.indexOf('setTimeout') < 0 && peSrc.indexOf('setInterval') < 0 && peSrc.indexOf('SESSION_PREFIX') < 0 &&
-        peSrc.indexOf('wgTransport') < 0 && !/\.json['"]/.test(peSrc));
+        peSrc.indexOf('wgTransport') < 0 && !/\.json['"]/.test(peSrc.substring(peSrc.indexOf('obj.gpoOnConnect'), peSrc.indexOf('obj.gpoAfterAnswer'))));
 
     // 10. the settings route: a switch ON without a group, or without a definition, is refused and stores nothing
     var savedPE = [];
@@ -11248,6 +11248,28 @@ steps.push(function (next) {
     var bulk = peCall(oPE.peBulkWriteHandler, { riskAck: 'true', policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', nodeIds: PEN + ',' + PEW + ',' + PEL });
     check('v7.1.0 a bulk write reaches the devices that reported the policy and reports the rest with a reason - the Linux device is skipped',
         bulk && bulk.started >= 0 && bulk.skipped.some(function (s) { return s.node === PEL; }) && sentPE.every(function (m) { return m.action === 'runcommands'; }));
+    // 12. the per-device policy tree store: one file per device, one category at a time, each with its read time
+    oPE.peStoreCategory(PEN, 'DataCollection', [{ name: 'AllowTelemetry', display: 'Allow Telemetry' }], '2026-12-04T10:00:00Z');
+    oPE.peStoreCategory(PEN, 'Search', [{ name: 'AllowCortana', display: 'Allow Cortana' }, { name: 'AllowSearch', display: 'Allow Search' }], '2026-12-04T11:00:00Z');
+    var catsPE = oPE.peCategoryList(PEN) || [];
+    check('v7.2.0 a device keeps every category it was read for in ONE file, and opening one category never forgets another',
+        catsPE.length === 2 && catsPE.map(function (c) { return c.name; }).join(',') === 'DataCollection,Search');
+    check('v7.2.0 each category carries the time of its own read, and the category list shows counts without loading the policies',
+        catsPE[0].time === '2026-12-04T10:00:00Z' && catsPE[1].count === 2 && catsPE[1].time === '2026-12-04T11:00:00Z');
+    check('v7.2.0 one category is loaded on demand - the policies of the other categories are not part of that answer',
+        oPE.peCategory(PEN, 'Search').policies.length === 2 && oPE.peCategory(PEN, 'DataCollection').policies[0].name === 'AllowTelemetry');
+    check('v7.2.0 a device that was never browsed has no stored tree and says so - not an empty category list',
+        oPE.peCategoryList(PEL) === null);
+    var fsPE = require('fs');
+    check('v7.2.0 the per-device tree lives in its own file under policytrees/, not in the shared group-policies.json',
+        fsPE.existsSync(oPE.peTreeFile(PEN)) && oPE.peTreeFile(PEN).indexOf('policytrees') >= 0);
+    // 13. the privacy view still sees a browse after its hits moved to the per-device file
+    oPE.gpResults[oPE.safeNodeDir(PEN)] = { time: '2026-12-04T12:00:00Z', admxTime: '2026-12-04T12:00:00Z', admxAskedCategories: ['DataCollection'], admxHits: [] };
+    oPE.peStoreCategory(PEN, 'DataCollection', [{ name: 'AllowTelemetry', display: 'Allow Telemetry', admx: 'DataCollection.admx', pclass: 'Machine',
+        key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', valueNames: ['AllowTelemetry'], options: [] }], '2026-12-04T12:00:00Z');
+    var pvView = oPE.pvBrowseView(PEN);
+    check('v7.2.0 the privacy view still lists a browsed category after its policies moved to the per-device file - a browse is not reported as empty',
+        pvView != null && pvView.policies.length === 1 && pvView.policies[0].name === 'AllowTelemetry');
     oPE.DT_ALL_PENDING.forEach(function (m) {
         for (var k in oPE[m]) { if (oPE[m][k] && oPE[m][k].timer) { clearTimeout(oPE[m][k].timer); } delete oPE[m][k]; }
     });

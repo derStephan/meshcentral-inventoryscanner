@@ -774,12 +774,12 @@
    "len": 226
   },
   {
-   "head": "This device has not been read yet. Read its policy tree first (Manage &gt; Group",
-   "len": 153
+   "head": "This device has not been read yet. Read a policy category first (Manage &gt; Gro",
+   "len": 155
   },
   {
-   "head": "What this device reported, grouped by its categories. Only the policies it decla",
-   "len": 162
+   "head": "What this device reported, one category at a time. Each category shows when it w",
+   "len": 175
   },
   {
    "head": "Tree of ' + esc(first.split('/').pop()) + ':",

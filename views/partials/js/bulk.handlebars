@@ -390,45 +390,55 @@
          * has it (the server re-checks that for every device). A device that does not have it is listed as skipped
          * with the reason - never written.
          */
-        function gpTreeRead(nodeId) {
-            return post('pe_tree', { nodeId: nodeId }).then(function (d) { return d; });
+        /** @brief The stored category list of one device (small). */
+        function gpTreeRead(nodeId, category) {
+            return post('pe_tree', { nodeId: nodeId, category: category || '' }).then(function (d) { return d; });
         }
 
-        function gpTreeHtml(tree) {
-            if (!tree) { return '<div class="hint">This device has not been read yet. Read its policy tree first (Manage &gt; Group policy &gt; Policy values &gt; browse a category), then it appears here.</div>'; }
-            var h = '<div class="hint">What this device reported, grouped by its categories. Only the policies it declares can be written, and a write goes only to devices that declare the same policy.</div>';
-            var byCat = {};
-            (tree.policies || []).forEach(function (p) {
-                var cat = (p.admx || 'other').replace(/\.admx$/i, '');
-                (byCat[cat] = byCat[cat] || []).push(p);
-            });
-            Object.keys(byCat).sort().forEach(function (cat) {
-                h += '<details style="margin-top:6px"><summary><b>' + esc(cat) + '</b> <span class="hint">(' + byCat[cat].length + ')</span></summary><table style="font-size:11px"><thead><tr><th>Policy</th><th>Writable</th><th>Current</th><th>Values</th></tr></thead><tbody>';
-                byCat[cat].forEach(function (p) {
-                    var vals = (p.values || []).map(function (e) { return esc(e.valueName || '') + ' (' + (e.values || []).map(function (v) { return esc(v.label) + '=' + esc(v.value); }).join(', ') + ')'; }).join('; ');
-                    var cur = Object.keys(p.current || {}).map(function (k) { return esc(k) + '=' + esc(p.current[k] == null ? 'not set' : p.current[k]); }).join(', ');
-                    h += '<tr><td>' + esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + '</div></td>'
-                        + '<td>' + (p.writable ? '<b style="color:#1d7a3a">yes</b>' : '<span class="hint">no - ' + esc(p.why || '') + '</span>') + '</td>'
-                        + '<td>' + (cur || '<span class="hint">-</span>') + '</td>'
-                        + '<td class="hint">' + (vals || '-') + '</td></tr>';
-                });
-                h += '</tbody></table></details>';
+        /**
+         * @brief The tree as a list of categories with their counts and read times. The policies of a category are
+         * loaded only when the category is opened (a click asks the server for that one category).
+         */
+        function gpTreeHtml(tree, openCat) {
+            if (!tree || !tree.categories) { return '<div class="hint">This device has not been read yet. Read a policy category first (Manage &gt; Group policy &gt; Policy values &gt; browse a category), then it appears here.</div>'; }
+            var h = '<div class="hint">What this device reported, one category at a time. Each category shows when it was read. Open a category to see its policies; only the ones the device declares can be written.</div>';
+            tree.categories.forEach(function (c) {
+                var open = (c.name === openCat);
+                h += '<div style="margin-top:6px"><button class="small" data-gtcat="' + esc(c.name) + '" data-help="bk.gtcat">' + (open ? '&#9660; ' : '&#9654; ') + esc(c.name) + '</button> '
+                    + '<span class="hint">' + esc(String(c.count)) + ' policies, read ' + esc(fmtLocal(c.time || '')) + '</span>';
+                if (open && tree.category && tree.category.name === c.name) {
+                    h += '<table style="font-size:11px;margin-top:4px"><thead><tr><th>Policy</th><th>Writable</th><th>Values</th></tr></thead><tbody>';
+                    (tree.category.policies || []).forEach(function (p) {
+                        var vals = (p.values || []).map(function (e) { return esc(e.valueName || '') + ' (' + (e.values || []).map(function (v) { return esc(v.label) + '=' + esc(v.value); }).join(', ') + ')'; }).join('; ');
+                        h += '<tr><td>' + esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + '</div></td>'
+                            + '<td>' + (p.writable ? '<b style="color:#1d7a3a">yes</b>' : '<span class="hint">no - ' + esc(p.why || '') + '</span>') + '</td>'
+                            + '<td class="hint">' + (vals || '-') + '</td></tr>';
+                    });
+                    h += '</tbody></table>';
+                }
+                h += '</div>';
             });
             return h;
         }
         /** @brief Read the policy tree of the first ticked device and show it under the policy editor. */
-        function gpReadFirstTree() {
+        /** @brief The first ticked device, and the open category of the policy editor (kept while the page is open). */
+        var gpOpen = { node: '', category: '' };
+
+        /** @brief Read the category list of the first ticked device, and show the categories it has. */
+        function gpReadFirstTree(category) {
             var sel = dpSelection('bkTargetBody');
             var first = (sel.onlineIds && sel.onlineIds[0]) || (sel.nodeIds && sel.nodeIds[0]);
             var box = $('bkGtTree');
             if (!first) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
-            if (box) { box.innerHTML = '<span class="hint">Reading the tree of ' + esc(first.split('/').pop()) + '...</span>'; }
-            gpTreeRead(first).then(function (d) {
+            if (category) { gpOpen.category = (gpOpen.category === category) ? '' : category; } else { gpOpen.category = ''; }
+            gpOpen.node = first;
+            if (box) { box.innerHTML = '<span class="hint">Reading ' + esc(first.split('/').pop()) + '...</span>'; }
+            gpTreeRead(first, gpOpen.category).then(function (d) {
                 if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + ':</div>' + gpTreeHtml(d && d.tree); }
+                var tree = { categories: d.categories, category: d.category };
+                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + ':</div>' + gpTreeHtml(tree, gpOpen.category); }
             }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
-
         /** @brief Run the selected option over the selected devices. */
         function bkRun(key) {
             var item = bkItem(key);
@@ -636,6 +646,8 @@
         $('bkPane').addEventListener('click', function (e) {
             var gtb = e.target && e.target.closest ? e.target.closest('[data-gtread]') : null;
             if (gtb) { gpReadFirstTree(); return; }
+            var gtc = e.target && e.target.closest ? e.target.closest('[data-gtcat]') : null;
+            if (gtc) { gpReadFirstTree(gtc.getAttribute('data-gtcat')); return; }
             var b = e.target;
             while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bkact'))) { b = b.parentNode; }
             if (!b || b === this) { return; }
