@@ -32,6 +32,8 @@
  *   node tools/gen-privacy-table.js --dir <path>     read another PolicyDefinitions folder (e.g. a central store)
  *   node tools/gen-privacy-table.js --lang de-DE     resolve display names from another ADML folder
  *   node tools/gen-privacy-table.js --winutil <file> cross-reference a pinned winutil config/tweaks.json
+ *   node tools/gen-privacy-table.js --seed <file>    another editorial half (default tools/privacy-recommendations.json)
+ *   node tools/gen-privacy-table.js --validate       check the seed against the measured ADMX and change nothing
  *   node tools/gen-privacy-table.js --write          refresh privacy-table.json from the measured evidence
  *
  * On a machine without a PolicyDefinitions folder it prints SKIP and changes nothing, so `npm test` and CI on

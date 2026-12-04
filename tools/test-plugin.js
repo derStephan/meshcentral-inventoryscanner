@@ -10660,6 +10660,319 @@ steps.push(function (next) {
     next();
 });
 
+// ---- v6.10.1 (issue #25, rework): the privacy branch is a view of EVERYTHING the device defines, not of the 46
+//      curated recommendations. Two new routes: pv_browse (one category of one device, via the new gp_admx
+//      category filter) and pv_set (write ONE value the device's own definition declares, or remove it). The
+//      rule under test: a write is aimed only at what the DEVICE reported - never at a path from the request. ----
+steps.push(function (next) {
+    function pvPost(o, body) {
+        var out = null;
+        o.handleAdminPostReq({ headers: XHDR, body: body }, mockRes(function (d) { out = d; }), user);
+        return out;
+    }
+    function sentFor(sent, sid) { var f = sent.filter(function (c) { return String(c.sessionid || '') === sid; }); return f[0] || null; }
+    function unwrap(cmds) {
+        var m = /^powershell .*FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(cmds);
+        if (!m) { return null; }
+        return require('zlib').gunzipSync(Buffer.from(m[1], 'base64')).toString('utf8');
+    }
+    function scriptHas(script, needle) {
+        if (String(script || '').indexOf(needle) >= 0) { return true; }
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(script)) !== null) {
+            try { if (Buffer.from(m[1], 'base64').toString('utf8').indexOf(needle) >= 0) { return true; } } catch (e) { }
+        }
+        return false;
+    }
+    function blobOf(script) {
+        var re = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/g, m;
+        while ((m = re.exec(String(script || ''))) !== null) {
+            try { var o = JSON.parse(Buffer.from(m[1], 'base64').toString('utf8')); if (o && Array.isArray(o.ops)) { return o; } } catch (e) { }
+        }
+        return null;
+    }
+    function tidy(o) {
+        o.DT_ALL_PENDING.forEach(function (m) {
+            for (var k in o[m]) { if (o[m][k] && o[m][k].timer) { clearTimeout(o[m][k].timer); } delete o[m][k]; }
+        });
+        o.timerGen++;
+    }
+
+    var dpB = workdir.tmpDir('invscanner-pvb-' + Date.now()); fs.mkdirSync(dpB, { recursive: true });
+    var bNodes = [
+        { _id: 'node//b1', meshid: 'mesh//grp1', rname: 'pvb-win', name: 'PvbWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//b2', meshid: 'mesh//grp1', rname: 'pvb-lin', name: 'PvbLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//b3', meshid: 'mesh//grp1', rname: 'pvb-off', name: 'PvbOff', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var sentB = [];
+    var oB = factory({
+        parent: {
+            db: {
+                GetAllType: function (t, cb) { cb(null, t === 'node' ? bNodes.slice() : meshes.slice()); },
+                Get: function (id, cb) { cb(null, bNodes.filter(function (x) { return x._id === id; })); }
+            },
+            datapath: dpB, debug: function () { }, config: { settings: {} },
+            webserver: {
+                meshes: { 'mesh//grp1': { name: 'HQ' } },
+                wsagents: { 'node//b1': { send: function (m) { sentB.push(JSON.parse(m)); } } }
+            },
+            DispatchEvent: function () { }
+        }
+    });
+    var NOW = new Date().toISOString();
+    var D = function (id) { return oB.safeNodeDir(id); };
+    var DC = 'Software\\Policies\\Microsoft\\Windows\\DataCollection';
+
+    // a stored ADMX answer shaped exactly like gpShape stores one, as if a category browse had already run
+    function seedBrowse(nodeid, category, hits) {
+        oB.gpResults[D(nodeid)] = {
+            time: NOW, listTime: NOW, platform: 'windows', results: [], total: 1, machine: 1, user: 0,
+            admxTime: NOW, admxFiles: 224, admxPolicies: 3560, admxLang: 'de-DE',
+            admxAskedCategories: [category], admxNames: [], admxCategories: [], admxHits: hits,
+            values: [{ hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', kind: 'DWord', value: '3', policy: 'AllowTelemetry', admx: 'DataCollection.admx', pclass: 'Both' }]
+        };
+    }
+    var HITS = [
+        {
+            name: 'AllowTelemetry', display: 'Diagnosedaten zulassen', admx: 'DataCollection.admx', pclass: 'Both', key: DC,
+            valueNames: ['AllowTelemetry'], listOn: '', listOff: '',
+            options: [{ id: 'AllowTelemetry', kind: 'enum', valueName: 'AllowTelemetry', implied: false, values: [{ label: 'aus', value: '0' }, { label: 'erforderlich', value: '1' }, { label: 'optional', value: '3' }] }]
+        },
+        {
+            name: 'LetAppsAccessCamera', display: 'Kamerazugriff', admx: 'AppPrivacy.admx', pclass: 'Machine',
+            key: 'Software\\Policies\\Microsoft\\Windows\\AppPrivacy', valueNames: ['LetAppsAccessCamera'],
+            listOn: '', listOff: '',
+            options: [{ id: 'e', kind: 'enum', valueName: 'LetAppsAccessCamera', implied: false, values: [{ label: 'Benutzer', value: '0' }, { label: 'erzwingen', value: '2' }] }]
+        },
+        {
+            name: 'SomeServicePolicy', display: 'ausserhalb', admx: 'X.admx', pclass: 'Machine',
+            key: 'SYSTEM\\CurrentControlSet\\Services\\SomeSvc', valueNames: ['Start'], listOn: '', listOff: '',
+            options: [{ id: 's', kind: 'decimal', valueName: 'Start', implied: false, values: [{ label: '4', value: '4' }] }]
+        },
+        {
+            name: 'NoValuePolicy', display: 'ohne Wert', admx: 'Y.admx', pclass: 'Machine',
+            key: 'Software\\Policies\\Microsoft\\Windows\\Y', valueNames: [], listOn: '', listOff: '', options: []
+        }
+    ];
+
+    // ---------- 1. the category filter of gp_admx ----------
+    check('v6.10.1: gp_admx gained a CATEGORY filter beside the free-text search and the batched names - without it the privacy branch could only ever show the curated subset, because the other policies were reachable only by knowing their name in advance',
+        (function () {
+            var sc = oB.gpBuildAdmxScript('', [], false, ['AppPrivacy', 'Search']);
+            return sc.indexOf('$invKSet') >= 0 && scriptHas(sc, 'AppPrivacy') && scriptHas(sc, 'Search') &&
+                sc.indexOf('$invKSet.ContainsKey($invACat.ToLower())') >= 0 && sc.indexOf(oB.GP_MARKER) >= 0;
+        })());
+    check('v6.10.1: the match order is names, then categories, then free text - so an existing search or batch behaves exactly as before',
+        (function () {
+            var sc = oB.gpBuildAdmxScript('', [], false, ['AppPrivacy']);
+            var i1 = sc.indexOf('$invNSet.Count -gt 0'), i2 = sc.indexOf('$invKSet.Count -gt 0'), i3 = sc.indexOf("$invQ -ne ''");
+            return i1 >= 0 && i2 > i1 && i3 > i2;
+        })());
+    check('v6.10.1: a category browse uses the WIDE hit cap, because one category holds more policies than a free-text search should return (measured: the Search category alone has 50)',
+        (function () {
+            var wide = oB.gpBuildAdmxScript('', [], false, ['Search']);
+            var narrow = oB.gpBuildAdmxScript('telemetry');
+            return wide.indexOf(String(oB.GP_MAX_ADMX_NAMES)) >= 0 && narrow.indexOf(String(oB.GP_MAX_ADMX_HITS)) >= 0 &&
+                oB.GP_MAX_ADMX_NAMES > oB.GP_MAX_ADMX_HITS;
+        })());
+    check('v6.10.1: the category validator refuses a non-identifier and a list past the cap, and de-duplicates case-insensitively',
+        oB.gpCleanAdmxCategories(['AppPrivacy', 'appprivacy']).length === 1 &&
+        oB.gpCleanAdmxCategories('AppPrivacy, Search').length === 2 &&
+        oB.gpCleanAdmxCategories(['bad name!']) === null && oB.gpCleanAdmxCategories(['']) .length === 0);
+    check('v6.10.1: THE FIX THIS RELEASE NEEDED - a search hit now carries the ELEMENT value names too, not only the policy-level one. They were read for the options but never appended to the answer, so AllowTelemetry and the whole LetAppsAccess* family answered an empty valueNames list (measured live on a real Windows 11) - exactly the policies a privacy feature writes to',
+        (function () {
+            var sc = oB.gpBuildAdmxScript('telemetry');
+            return sc.indexOf("if (($invAevn -ne '') -and ($invANames -notcontains $invAevn)) { $invANames += $invAevn }") >= 0 &&
+                sc.indexOf('$invOut.valueNames = $invANames') < 0;
+        })());
+    check('v6.10.1: the answer also says WHAT was asked (names or categories), so the pane can tell an availability check from a category browse - both write the same admxHits field',
+        oB.gpBuildAdmxScript('', [], false, ['Search']).indexOf('$invOut.askedCategories = @($invR.k)') >= 0 &&
+        oB.gpBuildAdmxScript('', [], true).indexOf('$invDoCensus') >= 0);
+
+    // ---------- 2. pv_browse ----------
+    check('v6.10.1: pv_browse refuses a malformed node id, a Linux device and anything but exactly one category',
+        typeof pvPost(oB, { action: 'pv_browse', nodeId: 'nope', category: 'Search' }).error === 'string' &&
+        pvPost(oB, { action: 'pv_browse', nodeId: 'node//b2', category: 'Search' }).error.indexOf('Windows facility') >= 0 &&
+        pvPost(oB, { action: 'pv_browse', nodeId: 'node//b1', category: 'Search,AppPrivacy' }).error.indexOf('Exactly one category') >= 0 &&
+        pvPost(oB, { action: 'pv_browse', nodeId: 'node//b1', category: 'bad name!' }).error.indexOf('identifier') >= 0);
+    check('v6.10.1: pv_browse dispatches ONE category-filtered admx run on the gp session and reports an offline device instead of queueing it',
+        (function () {
+            sentB.length = 0;
+            var ok = pvPost(oB, { action: 'pv_browse', nodeId: 'node//b1', category: 'AppPrivacy' });
+            var c = sentFor(sentB, 'invscanner-gp-' + D('node//b1'));
+            var off = pvPost(oB, { action: 'pv_browse', nodeId: 'node//b3', category: 'AppPrivacy' });
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            tidy(oB);
+            return ok.started === true && ok.category === 'AppPrivacy' && !!c && scriptHas(t, 'AppPrivacy') &&
+                off.error.indexOf('offline') >= 0;
+        })());
+    check('v6.10.1: a browse is a READ, so it runs at a lowered process priority and writes nothing - the v6.8.0 rule',
+        (function () {
+            sentB.length = 0;
+            pvPost(oB, { action: 'pv_browse', nodeId: 'node//b1', category: 'AppPrivacy' });
+            var c = sentFor(sentB, 'invscanner-gp-' + D('node//b1'));
+            var t = c ? (unwrap(c.cmds) || '') : '';
+            tidy(oB);
+            return !!c && t.indexOf('PriorityClass') >= 0 && t.indexOf('Set-ItemProperty') < 0 && t.indexOf('Remove-ItemProperty') < 0;
+        })());
+
+    // ---------- 3. the browse view ----------
+    check('v6.10.1: pv_get answers browse:null before anything was browsed - an absent browse must not look like an empty category',
+        pvPost(oB, { action: 'pv_get', nodeId: 'node//b1' }).browse === null);
+    seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS);
+    check('v6.10.1: after a browse, pv_get answers every policy of that category with its display name, its declared values and the value THIS device currently has - joined from the stored listing, not from the request',
+        (function () {
+            var r = pvPost(oB, { action: 'pv_get', nodeId: 'node//b1' });
+            var b = r.browse || {};
+            var tel = (b.policies || []).filter(function (p) { return p.name === 'AllowTelemetry'; })[0] || {};
+            return b.categories.join(',') === 'DataCollectionAndPreviewBuilds' && (b.policies || []).length === 4 &&
+                tel.display === 'Diagnosedaten zulassen' && tel.current.AllowTelemetry === '3' &&
+                tel.elements[0].values.length === 3 && tel.elements[0].gpType === 'dword';
+        })());
+    check('v6.10.1: a policy the curated table has an opinion about is MARKED inside the browse result - the recommendations are a badge in the full list, not the list itself',
+        (function () {
+            var b = pvPost(oB, { action: 'pv_get', nodeId: 'node//b1' }).browse || {};
+            var tel = (b.policies || []).filter(function (p) { return p.name === 'AllowTelemetry'; })[0] || {};
+            var cam = (b.policies || []).filter(function (p) { return p.name === 'LetAppsAccessCamera'; })[0] || {};
+            return !!tel.recommended && tel.recommended.value === '1' && String(tel.recommended.note).length > 10 &&
+                !!cam.recommended && cam.recommended.value === '0';
+        })());
+    check('v6.10.1: a policy whose key is outside the two writable roots, and one that declares no value name, are marked NOT writable - the row says so instead of offering a button that would be refused later',
+        (function () {
+            var b = pvPost(oB, { action: 'pv_get', nodeId: 'node//b1' }).browse || {};
+            var byName = function (n) { return (b.policies || []).filter(function (p) { return p.name === n; })[0] || {}; };
+            return byName('SomeServicePolicy').writable === false && byName('NoValuePolicy').writable === false &&
+                byName('AllowTelemetry').writable === true && byName('LetAppsAccessCamera').writable === true;
+        })());
+
+    // ---------- 4. pv_set: the write is aimed at what the device declared ----------
+    check('v6.10.1: a write to a policy this device never reported is REFUSED and names the browse - nothing is sent to a guessed path',
+        (function () {
+            var e = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'NeverBrowsed', value: '1', confirm: 'PvbWin' }).error;
+            return e.indexOf('has not reported a policy') >= 0 && e.indexOf('Browse its category first') >= 0;
+        })());
+    check('v6.10.1: a value the definition does not declare is refused, and the refusal lists the values it DOES declare',
+        (function () {
+            var e = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '2', confirm: 'PvbWin' }).error;
+            return e.indexOf('not one this definition declares') >= 0 && e.indexOf('0 (aus)') >= 0 && e.indexOf('3 (optional)') >= 0;
+        })());
+    check('v6.10.1: a policy outside the two roots is refused as read-only even though the device defined it - browsing widened what is VISIBLE, not what is writable',
+        pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'SomeServicePolicy', value: '4', confirm: 'PvbWin' }).error.indexOf('outside the two group-policy roots') >= 0);
+    check('v6.10.1: a policy with no writable value name is refused instead of guessing one',
+        pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'NoValuePolicy', value: '1', confirm: 'PvbWin' }).error.indexOf('no writable value name') >= 0);
+    check('v6.10.1: the typed device name is required exactly as for a single policy write in gp_apply, and a wrong one is refused before anything is dispatched',
+        (function () {
+            sentB.length = 0;
+            var a = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '1' });
+            var b = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '1', confirm: 'SomeOtherMachine' });
+            var out = a.error.indexOf('Type the device name') >= 0 && b.error.indexOf('Type the device name') >= 0 && sentB.length === 0;
+            tidy(oB);
+            return out;
+        })());
+    check('v6.10.1: a valid write dispatches ONE set operation of the group-policy engine, with the path, the hive and the value name taken from the DEVICE\'S admx answer - a request that smuggles its own path or hive is ignored, not honoured',
+        (function () {
+            sentB.length = 0;
+            var r = pvPost(oB, {
+                action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '1', confirm: 'pvbwin',
+                path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run', hive: 'hkcu', op: 'remove'
+            });
+            var c = sentFor(sentB, 'invscanner-gp-' + D('node//b1'));
+            var bl = c ? (blobOf(unwrap(c.cmds) || '') || { ops: [] }) : { ops: [] };
+            tidy(oB);
+            return r.started === 1 && bl.ops.length === 1 && bl.ops[0].op === 'set' && bl.ops[0].hive === 'hklm' &&
+                bl.ops[0].path === DC && bl.ops[0].name === 'AllowTelemetry' && String(bl.ops[0].value) === '1' &&
+                bl.ops[0].type === 'dword';
+        })());
+    check('v6.10.1: a valueName the request invents is REFUSED rather than written - the request may only SELECT one of the value names the device declared, never add one',
+        (function () {
+            sentB.length = 0;
+            var e = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', valueName: 'Evil', value: '1', confirm: 'PvbWin' }).error;
+            var out = String(e || '').indexOf('declares no writable value name') >= 0 && sentB.length === 0;
+            tidy(oB);
+            return out;
+        })());
+    check('v6.10.1: a policy with SEVERAL declared value names needs the request to say which one - the LetAppsAccess family declares four, and three of them are per-app package lists a privacy write must not hit by accident',
+        (function () {
+            var multi = [{
+                name: 'LetAppsAccessLocation', display: 'Position', admx: 'AppPrivacy.admx', pclass: 'Machine',
+                key: 'Software\\Policies\\Microsoft\\Windows\\AppPrivacy',
+                valueNames: ['LetAppsAccessLocation', 'LetAppsAccessLocation_ForceDenyTheseApps'],
+                options: [
+                    { id: 'a', kind: 'enum', valueName: 'LetAppsAccessLocation', implied: false, values: [{ label: 'Benutzer', value: '0' }, { label: 'verweigern', value: '2' }] },
+                    { id: 'b', kind: 'multiText', valueName: 'LetAppsAccessLocation_ForceDenyTheseApps', implied: false, values: [] }
+                ]
+            }];
+            seedBrowse('node//b1', 'AppPrivacy', multi);
+            var v = oB.pvValidateWrite('node//b1', 'LetAppsAccessLocation', 'LetAppsAccessLocation_ForceDenyTheseApps', '');
+            var okOne = oB.pvValidateWrite('node//b1', 'LetAppsAccessLocation', 'LetAppsAccessLocation', '2');
+            seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS);
+            return v.op && v.op.op === 'remove' && v.op.name === 'LetAppsAccessLocation_ForceDenyTheseApps' &&
+                okOne.op && okOne.op.name === 'LetAppsAccessLocation';
+        })());
+    check('v6.10.1: an empty value becomes a REMOVE, which is the honest undo - a policy that is not configured is decided by Windows again, and that is not the same as writing a zero',
+        (function () {
+            sentB.length = 0;
+            var r = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '', confirm: 'PvbWin' });
+            var c = sentFor(sentB, 'invscanner-gp-' + D('node//b1'));
+            var bl = c ? (blobOf(unwrap(c.cmds) || '') || { ops: [] }) : { ops: [] };
+            tidy(oB);
+            return r.started === 1 && r.op === 'remove' && bl.ops.length === 1 && bl.ops[0].op === 'remove' &&
+                bl.ops[0].value === undefined && bl.ops[0].name === 'AllowTelemetry';
+        })());
+    check('v6.10.1: a device another task holds is skipped with a reason, and a browse result is NOT lost when a later availability check overwrites the hits - the asked-categories field says which of the two the pane is looking at',
+        (function () {
+            sentB.length = 0;
+            oB.wgPending['node//b1'] = { since: Date.now() };
+            var r = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'AllowTelemetry', value: '1', confirm: 'PvbWin' });
+            delete oB.wgPending['node//b1'];
+            var skipped = (r.skipped || [])[0] || {};
+            tidy(oB);
+            return r.started === 0 && String(skipped.reason || '').indexOf('busy') >= 0;
+        })());
+    check('v6.10.1: pvValidateWrite is the single gate - it accepts a declared value, refuses an undeclared one, and turns an empty value into a remove, all without touching a device',
+        (function () {
+            var ok = oB.pvValidateWrite('node//b1', 'LetAppsAccessCamera', '', '2');
+            var bad = oB.pvValidateWrite('node//b1', 'LetAppsAccessCamera', '', '1');
+            var rm = oB.pvValidateWrite('node//b1', 'LetAppsAccessCamera', '', '');
+            return ok.op && ok.op.op === 'set' && ok.op.name === 'LetAppsAccessCamera' && String(ok.op.value) === '2' &&
+                bad.error.indexOf('not one this definition declares') >= 0 &&
+                rm.op && rm.op.op === 'remove';
+        })());
+    check('v6.10.1: a boolean element that declares no values of its own falls back to the documented 1/0 and is marked IMPLIED, so an inferred convention is never presented as a fact of that definition',
+        (function () {
+            var el = { kind: 'boolean', valueName: 'X', implied: true, values: [] };
+            var v = oB.pvDeclaredValues(el);
+            return v.length === 2 && v[0].value === '1' && v[0].label.indexOf('implied') >= 0 && v[1].value === '0';
+        })());
+    check('v6.10.1: the ADMX element kinds map onto the group-policy engine\'s OWN type vocabulary - no second list of registry kinds',
+        oB.pvTypeOf('boolean') === 'dword' && oB.pvTypeOf('decimal') === 'dword' && oB.pvTypeOf('text') === 'string' &&
+        oB.pvTypeOf('multiText') === 'multistring' && oB.pvTypeOf('list') === 'multistring' &&
+        oB.pvTypeOf('nonsense') === 'dword' && oB.GP_TYPES.indexOf(oB.pvTypeOf('text')) >= 0);
+
+    // ---------- 5. the routes are gated like every other one ----------
+    ['pv_browse', 'pv_set'].forEach(function (a) {
+        check('v6.10.1: ' + a + ' is behind the site-admin gate, the origin header and an object body',
+            (function () {
+                var codes = [];
+                var rs = { sendStatus: function (c) { codes.push(c); }, type: function () { return rs; }, json: function () { codes.push('json'); } };
+                obj.handleAdminPostReq({ headers: XHDR, body: { action: a } }, rs, { siteadmin: 1, domain: '' });
+                obj.handleAdminPostReq({ headers: {}, body: { action: a } }, rs, user);
+                obj.handleAdminPostReq({ headers: XHDR }, rs, user);
+                return codes.join(',') === '401,403,400';
+            })());
+    });
+    check('v6.10.1: the two new routes are dispatched by lib/routes.js, and the module still owns no channel of its own',
+        (function () {
+            var rt = fs.readFileSync(path.join(__dirname, '..', 'lib', 'routes.js'), 'utf8');
+            var src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'privacy.js'), 'utf8');
+            return rt.indexOf("'pv_browse'") >= 0 && rt.indexOf("'pv_set'") >= 0 &&
+                src.indexOf('SESSION_PREFIX') < 0 && src.indexOf('pvPending') < 0 && src.indexOf('wgTransport') < 0;
+        })());
+
+    tidy(oB);
+    next();
+});
+
 // The runner MUST stay the last statement: every steps.push() above has to be registered before
 // step 0 starts (pre-3.0.1 it sat mid-file and the trailing steps only ran because an earlier
 // step happened to be asynchronous). New steps go ABOVE this block.

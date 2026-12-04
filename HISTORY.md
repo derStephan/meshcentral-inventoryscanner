@@ -2453,3 +2453,96 @@ v6.10.0: Windows privacy management - the device's own Administrative Templates 
   two shipped artefacts, the tool's new modes, the panel-structure and testing counts).
 
 - Version bumped in config.json, package.json and the inventoryscanner.js file header (6.9.1 -> 6.10.0).
+
+---
+v6.10.1: the privacy branch becomes a view of everything the device defines - the 46 recommendations are marked inside it instead of being the feature, and any browsed policy can be written (issue #25) (this release)
+
+
+- Reworked the framing of the v6.10.0 privacy branch after review. As shipped, the pane presented the 46
+  curated recommendations as the feature and listed the remaining 263 privacy policies of a build as a gap,
+  which read as "this plugin can do 46 privacy settings" and turned the gap report into a to-do list. Both
+  readings were wrong: every privacy policy a device defines was already reachable through the Policy values
+  branch, and the recommendations are a researched subset rather than a limit. The branch now leads with what
+  the DEVICE defines, marks the recommendations inside it as a badge, and states the gap as one number. The
+  table itself is unchanged - no recommendation was added, removed or reworded.
+
+- lib/grouppolicy.js: gp_admx gained a CATEGORY filter beside the free-text search and the v6.10.0 batched
+  name lookup (gpCleanAdmxCategories, gpBuildAdmxScript(query, names, census, categories), blob field k,
+  $invKSet). The match order is names, then categories, then query, so an existing search or batch behaves
+  exactly as before, and a category run uses the wide GP_MAX_ADMX_NAMES cap instead of GP_MAX_ADMX_HITS
+  because one category holds more policies than a search should return. The answer says what was asked
+  (askedCategories, stored as rec.admxAskedCategories), so a category browse and an availability check - which
+  write the same admxHits field - cannot be confused. Measured live on a real Windows 11: AppPrivacy answers 30
+  policies in 39 KB, Search 50 in 23 KB, an unknown category 0 without pretending to be an error, each run
+  about 3.4 s.
+
+- Fixed a defect that dated from v6.4.0 and that only the browse exposed: a gp_admx SEARCH hit read the
+  element-level valueName for its option list but never appended it to valueNames, so every policy whose value
+  name lives in an <elements> block instead of on the <policy> element answered an empty list. Measured on this
+  machine, that hit AllowTelemetry and the whole LetAppsAccess* family - exactly the policies a privacy feature
+  writes to. gp_list was never affected because gpAdmxIndexLines always did both, which is why the omission
+  survived unnoticed.
+
+- lib/privacy.js: two routes and the gate between them. pv_browse (nodeId, category) asks ONE device for every
+  policy of ONE category through that filter - a read, so it runs at the lowered process priority every read
+  uses since v6.8.0, and it refuses a malformed id, a non-Windows device, an unusable reference and anything but
+  exactly one category. pv_set (nodeId, policy, valueName, value, confirm) writes ONE declared value of ONE
+  browsed policy or removes it again through gpBulkRun. pvValidateWrite is the single gate and resolves
+  everything against the device's own stored admxHits: an unknown policy is refused naming the browse, a key
+  outside the two group-policy roots is refused as read-only, a value name the device did not declare is
+  refused rather than written, and a value the definition does not declare is refused listing the ones it does.
+  The typed device name is required exactly as for gp_apply, and gpSanitizeOps runs afterwards, so a value that
+  slipped past this gate is still refused by the engine that owns the write. pvBrowseView joins every browsed
+  policy to the value this device currently has and to its recommendation, pvDeclaredValues falls back to the
+  documented 1/0 for a boolean that declares none of its own and marks it IMPLIED rather than presenting an
+  inference as a fact, and pvTypeOf maps ADMX element kinds onto the group-policy engine's own vocabulary
+  instead of adding a second list of registry kinds. The module still owns no channel, no state file and no
+  line in the entry file.
+
+- views/partials/js/privacy.handlebars: the pane now renders the census as the real inventory - pvCoverageHtml
+  counts what this build defines and says out loud that all of it is readable and writable here, that the
+  recommendations are a subset and that the small number is the number of opinions rather than of settings.
+  pvCategoryListHtml lists every privacy category of that build with its policy count, how many
+  recommendations it has and a browse button. pvBrowseHtml shows one row per WRITABLE VALUE with the values the
+  device's own definition declares, the recommendation preselected, what the machine has now, and a write or
+  remove pair; a policy the plugin may not write says so in its row instead of offering a button the server
+  would refuse, and the pane prints no registry path of its own. pvGapHtml shrank to one number plus a
+  collapsed category list that states the uncovered ones are not blocked. Five new help keys, and the bulk pane
+  now says it writes recommendations rather than implying it is the whole privacy surface.
+
+- tools/test-views.js: every ten-dash area banner in the composed script must now be UNIQUE. This release ran
+  into exactly that trap - the v6.10.0 help keys had been grouped under section markers that copied the area
+  banners verbatim, so the slicing found the marker inside the help registry and six structural assertions
+  passed while reading the wrong 7 KB of a 935 KB page. Three markers in js/help.handlebars were reduced to
+  three dashes (including a pre-existing collision with the device-templates banner that had been sitting there
+  since v6.6.0), the privacy area banner is documented as frozen because tests anchor on its exact text, and
+  all 36 banners are now asserted distinct.
+
+- CONTRIBUTING.md: a maintenance section for privacy-table.json, which the two other curated tables do not
+  need because they are re-downloaded by running servers while this one ships inside the plugin. It documents
+  the split between the editorial seed (tools/privacy-recommendations.json) and the generated facts, the
+  six-step process, what the generator refuses and why, that a re-pin which changes an entry's facts requires a
+  human re-read of its explainText because no tool can check MEANING, that dropping counts are the shape of the
+  UTF-16 incident and must be explained before committing, that the uncovered policies are not a to-do list,
+  and that every one of these rules binds a maintainer who is an AI agent just as it binds a human one.
+
+- Tests: 42 new assertions - tools/test-plugin.js now 1626 PASS + 11 SKIP over 121 steps, tools/test-views.js
+  250, tools/test-panel.js 286, tools/check.js 369 (399 help keys, 5 of them new). The plugin step drives the
+  category filter (match order, wide cap, validator, the valueNames fix, askedCategories), pv_browse (refusals,
+  one dispatch on the gp session, read priority, offline reported not queued), the browse view (browse:null
+  before anything was browsed, the join to the current value, the recommendation as a badge, the two
+  not-writable cases), pv_set (unknown policy, undeclared value listing the declared ones, outside-roots,
+  no value name, typed name required before anything is dispatched, a smuggled path or hive ignored, an
+  invented value name refused, a policy with several value names needing the request to choose one, empty value
+  becomes a remove, a busy device skipped with a reason) and the route gates. The panel step executes the four
+  new pure functions with a mock browse answer. The frozen panel inventory was regenerated in the same commit:
+  321 ids, 242 help texts.
+
+- Docs: README (the branch shows everything a device defines, the recommendations are a marked subset, the gap
+  is one number), SECURITY.md (v6.10.1 widened what is VISIBLE and not what is writable, why pv_set stays
+  inside the old boundary by construction, and the valueNames defect with what it hit), AGENTS.md (both module
+  rows, the gp_admx and pv_get contracts, two new route rows, feature 25, the banner-uniqueness rule, the
+  panel-structure and testing counts, and CONTRIBUTING.md plus SECURITY.md in the file layout),
+  tools/gen-privacy-table.js (--seed and --validate in the usage block).
+
+- Version bumped in config.json, package.json and the inventoryscanner.js file header (6.10.0 -> 6.10.1).

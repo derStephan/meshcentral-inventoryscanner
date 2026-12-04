@@ -200,6 +200,7 @@
   "osLifecycleInfo",
   "osMsg",
   "pageTitle",
+  "pvGapBody",
   "pvNotByBody",
   "refreshLicLogBtn",
   "refreshNvdLogBtn",
@@ -1205,16 +1206,32 @@
    "len": 173
   },
   {
-   "head": "No category census for this device yet - Check against this device asks it what ",
-   "len": 137
+   "head": "This device has not been asked what it defines yet. ' + ' Check against this dev",
+   "len": 307
   },
   {
-   "head": "No recommendation yet for these privacy categories of this build - ' + 'they are",
-   "len": 134
+   "head": "This build defines ' + total + ' privacy-relevant ' + 'policies in ' + ((c.cover",
+   "len": 664
   },
   {
-   "head": "' + c.uncovered.map(function (x) { return esc(x.name) + ' (' + esc(String(x.poli",
-   "len": 111
+   "head": "' + b.policies.length + ' polic' + (b.policies.length === 1 ? 'y' : 'ies') + ' f",
+   "len": 354
+  },
+  {
+   "head": "' + esc(p.name) + ' &middot; ' + esc(p.pclass) + '",
+   "len": 50
+  },
+  {
+   "head": "recommended: ' + esc(rec.value) + ' ' + (rec.note ? (' - ' + esc(rec.note)) : ''",
+   "len": 85
+  },
+  {
+   "head": "' + esc(el.kind) + (el.implied ? ' (1/0 implied)' : '') + '",
+   "len": 59
+  },
+  {
+   "head": "Coverage: ' + (c.privacyPolicies || 0) + ' privacy-relevant policies on this bui",
+   "len": 287
   },
   {
    "head": "The curated privacy table could not be read' + (pv && pv.tableError ? (': ' + es",
@@ -1237,8 +1254,12 @@
    "len": 126
   },
   {
-   "head": "Tick what to write. At most ' + esc(String(pv.maxOps || 20)) + ' per run, becaus",
-   "len": 348
+   "head": "A researched subset, not a limit. Tick what to write. At most ' + esc(String(pv.",
+   "len": 382
+  },
+  {
+   "head": "The census of this device\\'s own Administrative Templates, by the categories Win",
+   "len": 202
   },
   {
    "head": "of ' + esc(pvAllowed(r)) + '",

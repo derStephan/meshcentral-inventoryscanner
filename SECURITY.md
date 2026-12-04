@@ -587,7 +587,7 @@ Please report security vulnerabilities by opening an issue.
   be changed (the assignment set the prototype, and the lookup answered "not a share this listing reported").
   Both are prototype-free now - the same class as the v5.5.1 fleet-index fix.
 
-### Windows privacy management (v6.10.0, issue #25)
+### Windows privacy management (v6.10.0, reworked v6.10.1, issue #25)
 
   A feature that changes privacy settings across a fleet is a feature that can break a fleet, so the design
   question was not "how do we apply tweaks" but "what is allowed to decide what a tweak is". The answer: the
@@ -636,13 +636,42 @@ Please report security vulnerabilities by opening an issue.
   server resolves them. A name that is not in the table refuses the whole run; more than `GP_MAX_OPS` (20)
   recommendations refuses it too, because one run is one policy session on one device.
 
+  **v6.10.1 widened what is VISIBLE, not what is writable.** The rework lets an administrator browse any
+  category of a device's own Administrative Templates (`pv_browse`, one `gp_admx` run with a category filter)
+  and write one declared value of one browsed policy (`pv_set`). Both stay inside the old boundary by
+  construction: a browse is a READ (it runs at the lowered process priority every read uses since v6.8.0 and
+  its generated script contains no write cmdlet at all), and `pv_set` resolves the policy against the
+  `admxHits` the DEVICE stored - the hive, the path and the value name come from that answer, never from the
+  request, and the value must be one that policy's own definition declares. `pvValidateWrite` is the single
+  gate: an unknown policy name is refused with the instruction to browse first, a key outside the two
+  group-policy roots is refused as read-only (and its row says so instead of offering a button that would be
+  refused later), a request-invented value name is refused rather than written, and an empty value becomes a
+  `remove` - the honest undo, because a policy that is not configured is decided by Windows again, which is
+  not the same as writing a zero. The typed device name is required exactly as for `gp_apply`, and the
+  group-policy engine's own sanitizer runs afterwards, so a value that slips past this gate is still refused
+  by the engine that owns the write. The category reference itself is validated as an identifier (letters,
+  digits, underscore, dot, hyphen, at most 120 characters) and exactly one is accepted per run, because a
+  category is what bounds the answer - the largest privacy category measured 50 policies.
+
+  **The rework also fixed a real defect the browse exposed.** A `gp_admx` SEARCH hit answered an empty
+  `valueNames` list for every policy whose value name lives in an `<elements>` block instead of on the
+  `<policy>` element: the element loop read the name for the option list but never appended it to the answer.
+  Measured live on a real Windows 11, that hit `AllowTelemetry` and the whole `LetAppsAccess*` family - i.e.
+  exactly the policies a privacy feature writes to. `gp_list` was never affected (the listing join always did
+  both), which is why the omission survived from v6.4.0 until something needed the value name to write to.
+
   **Honesty is a security property here.** "Not set" and "never read" are different states and are shown
   differently, because collapsing them is how a device nobody ever looked at comes to appear clean. A
   recommendation the build does not define is reported per device instead of being written to a guessed path.
-  An availability check that never ran reports `checked: false`, never "everything is defined". And the pane
-  states the gap - the census says how many privacy policies this build has (309 machine-scope on the measured
-  machine), the table says how many this plugin has an opinion about (46), and the categories nobody curated yet
-  are named, so a Windows upgrade that adds a category becomes visible instead of silently missing.
+  An availability check that never ran reports `checked: false`, never "everything is defined", and the pane
+  keeps a category BROWSE apart from an availability check through the stored `admxAskedCategories` field -
+  both write the same `admxHits`, so without it an empty browse would look like an empty category. Since
+  v6.10.1 the coverage line says out loud that all of a build's privacy policies are reachable and that the 46
+  recommendations are a researched subset rather than a limit; the v6.10.0 wording read as "this plugin can do
+  46 privacy settings" and turned the gap report into a 263-item to-do list. The gap is now ONE number - how
+  many privacy policies this build has (309 machine-scope on the measured machine) against how many the table
+  has an opinion about (46) - with the uncovered categories behind a button and the statement that they are
+  not blocked, so a Windows upgrade that adds a category still becomes visible instead of silently missing.
 
   **Two real defects were found by measuring instead of reading.** `Search.admx` (66,032 bytes) and
   `Camera.admx` are UTF-16LE while the other 222 ADMX files are UTF-8; read as UTF-8 they decode to garbage with

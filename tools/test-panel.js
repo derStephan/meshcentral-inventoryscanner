@@ -59,7 +59,8 @@ const EXPORTS = ['dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dl
     'bnApp', 'bnSourcesOf', 'bnFiltered', 'bnDiffCell', 'bnIdNoteHtml', 'bnCountText', 'bnNamesHtml', 'bnNotByHtml',
     'bnExtraFields', 'bnOpBar', 'bnDevicesHtml', 'bnDetailsHtml', 'BN_BRANCH_NOTE', 'BN_SOURCE_LABELS',
     'pvPane', 'pvRowsHtml', 'pvGapHtml', 'pvExcludedHtml', 'pvStateWord', 'pvStateHtml', 'pvAllowed',
-    'pvBulkGroupHtml', 'pvBulkControls', 'pvTicked'];
+    'pvBulkGroupHtml', 'pvBulkControls', 'pvTicked',
+    'pvCoverageHtml', 'pvCategoryListHtml', 'pvBrowseHtml', 'pvChosenValue'];
 const hook = ';globalThis.__inv = { ' + EXPORTS.map(function (f) {
     return f + ': (typeof ' + f + ' !== "undefined" ? ' + f + ' : null)';
 }).join(', ') + ' };';
@@ -2779,6 +2780,40 @@ try {
             { id: 'LetAppsAccessLocation', group: 'App access', note: 'Windows apps may not use location.', caveat: 'FORCE DENY breaks every app that needs a position.', recommend: '2', valueName: 'LetAppsAccessLocation', key: 'Software\\Policies\\Microsoft\\Windows\\AppPrivacy', gpType: 'dword', allowedValues: ['0', '1', '2'], current: '', currentKind: '', state: 'not-set' }
         ]
     };
+    // v6.10.1: the category list counts how many recommendations each category holds, so the rows have to say
+    // which category they belong to - the server's pvDeviceRows has carried categoryRef since v6.10.0.
+    PV.rows.forEach(function (r) { r.categoryRef = 'AppPrivacy'; });
+
+    // v6.10.1: a browse answer shaped exactly like lib/privacy.js pvBrowseView returns one - every policy of ONE
+    // category, with the values its OWN definition declares, what the device has now, and the recommendation as
+    // a badge. Three cases, because the pane has to tell them apart: writable with a recommendation, writable
+    // but outside the two policy roots, and defined without any writable value name.
+    const PV_BROWSE = JSON.parse(JSON.stringify(PV));
+    PV_BROWSE.browse = {
+        categories: ['AppPrivacy'], time: '2026-12-03 10:00',
+        policies: [
+            {
+                name: 'LetAppsAccessLocation', display: 'Windows-App-Zugriff auf den Standort', admx: 'AppPrivacy.admx',
+                pclass: 'Machine', key: 'Software\\Policies\\Microsoft\\Windows\\AppPrivacy',
+                valueNames: ['LetAppsAccessLocation'],
+                elements: [{ valueName: 'LetAppsAccessLocation', kind: 'enum', gpType: 'dword', implied: false, values: [{ value: '0', label: 'user decides' }, { value: '2', label: 'force deny' }] }],
+                current: { LetAppsAccessLocation: null },
+                recommended: { value: '2', valueName: 'LetAppsAccessLocation', note: 'Windows apps may not use location.', caveat: 'FORCE DENY breaks every app that needs a position.', group: 'App access' },
+                writable: true
+            },
+            {
+                name: 'SomeServicePolicy', display: 'Dienst ausserhalb der Wurzeln', admx: 'X.admx', pclass: 'Machine',
+                key: 'SYSTEM\\CurrentControlSet\\Services\\SomeSvc', valueNames: ['Start'],
+                elements: [{ valueName: 'Start', kind: 'decimal', gpType: 'dword', implied: false, values: [{ value: '4', label: 'disabled' }] }],
+                current: { Start: '2' }, recommended: null, writable: false
+            },
+            {
+                name: 'NoValuePolicy', display: 'Ohne Wertnamen', admx: 'Y.admx', pclass: 'Machine',
+                key: 'Software\\Policies\\Microsoft\\Windows\\Y', valueNames: [], elements: [],
+                current: {}, recommended: null, writable: false
+            }
+        ]
+    };
     const PV_FRESH = JSON.parse(JSON.stringify(PV));
     PV_FRESH.listed = false; PV_FRESH.listTime = ''; PV_FRESH.admxTime = ''; PV_FRESH.admxPolicies = 0;
     PV_FRESH.availability = { checked: false, defined: [], missing: [] };
@@ -2824,16 +2859,69 @@ try {
     check('v6.10.0 an unchecked build says "not asked yet" instead of claiming every recommendation is defined - the absence of evidence is not evidence of absence',
         inv.pvPane(WIN, PV_FRESH).indexOf('not asked yet') >= 0 &&
         inv.pvPane(WIN, PV_FRESH).indexOf('NOT defined by this device') < 0);
-    check('v6.10.0 the GAP is stated: how many privacy policies this build has, how many this plugin has an opinion about, and which categories nobody curated yet',
+    // v6.10.1: the gap stopped being a wall of uncovered categories and became one number plus a list you have
+    // to ask for. What it must still say is the reason the number is computed from the DEVICE at all: a category
+    // a future Windows release adds shows up here by itself, and the uncovered ones are not blocked.
+    check('v6.10.1 the gap is ONE number plus a collapsed list, it names the uncovered categories only when asked, and it says they are not blocked - the v6.10.0 wall of 263 uncovered policies read as a to-do list and hid that every one of them is writable',
         (function () {
             const h = inv.pvGapHtml(PV);
-            return h.indexOf('309') >= 0 && h.indexOf('SomeBrandNewCopilotCategory') >= 0 &&
-                h.indexOf('(7)') >= 0 && h.indexOf('No recommendation yet') >= 0 &&
-                h.indexOf('visible instead of silent') >= 0;
+            return h.indexOf('Coverage:') >= 0 && h.indexOf('309') >= 0 && h.indexOf('3') >= 0 &&
+                h.indexOf('nobody has written an opinion about yet') >= 0 &&
+                h.indexOf('Which categories have no recommendation yet (1)') >= 0 &&
+                h.indexOf('pvGapBody') >= 0 && h.indexOf('style="display:none') >= 0 &&
+                h.indexOf('SomeBrandNewCopilotCategory (7)') >= 0 &&
+                h.indexOf('These are not blocked') >= 0 && h.indexOf('visible instead of silently missing') >= 0;
         })());
-    check('v6.10.0 without a census the gap report asks for one instead of reporting an empty fleet',
-        inv.pvGapHtml(PV_FRESH).indexOf('No category census') >= 0 &&
-        inv.pvGapHtml(PV_FRESH).indexOf('Check against this device') >= 0 && inv.pvGapHtml(null).indexOf('No category census') >= 0);
+    check('v6.10.1 without a census the gap says nothing at all, and the coverage text is the one that asks for a run - reporting a gap of zero policies would claim a fact nobody measured',
+        inv.pvGapHtml(PV_FRESH) === '' && inv.pvGapHtml(null) === '' &&
+        inv.pvCoverageHtml(PV_FRESH).indexOf('has not been asked what it defines yet') >= 0 &&
+        inv.pvCoverageHtml(PV_FRESH).indexOf('Check against this device') >= 0);
+
+    check('v6.10.1 the coverage text counts the DEVICE\'S own definitions and says out loud that all of them are reachable - the number that is small is the number of opinions, not the number of settings',
+        (function () {
+            const h = inv.pvCoverageHtml(PV);
+            return h.indexOf('<b>37</b>') >= 0 && h.indexOf('<b>2</b> categories') >= 0 &&
+                h.indexOf('All of them are readable and writable from this branch') >= 0 &&
+                h.indexOf('<b>3</b>') >= 0 && h.indexOf('34') >= 0 &&
+                h.indexOf('a statement about this table and not a limit') >= 0 &&
+                h.indexOf('Policy values') >= 0;
+        })());
+
+    check('v6.10.1 every category of the census gets a row with its own policy count, how many recommendations it has, and a browse button - an administrator recognises the names from gpedit.msc, and they come from the device',
+        (function () {
+            const h = inv.pvCategoryListHtml(PV);
+            const appAt = h.indexOf('data-cat="AppPrivacy"'), newAt = h.indexOf('data-cat="SomeBrandNewCopilotCategory"');
+            return appAt >= 0 && newAt > appAt && h.indexOf('data-dlact="pvbrowse"') >= 0 &&
+                h.indexOf('>Browse<') >= 0 && h.indexOf('<b>3</b>') >= 0 &&
+                h.indexOf('none - no opinion yet') >= 0 && inv.pvCategoryListHtml(PV_FRESH) === '';
+        })());
+
+    check('v6.10.1 the browsed category shows one row per WRITABLE VALUE with the values the device\'s own definition declares, the recommendation preselected, and what this device has right now',
+        (function () {
+            const h = inv.pvBrowseHtml(PV_BROWSE);
+            return h.indexOf('Browsed: AppPrivacy') >= 0 && h.indexOf('3 policies') >= 0 &&
+                h.indexOf('LetAppsAccessLocation') >= 0 && h.indexOf('force deny') >= 0 &&
+                h.indexOf('<option value="2" selected>') >= 0 && h.indexOf('recommended: 2') >= 0 &&
+                h.indexOf('FORCE DENY breaks every app') >= 0 && h.indexOf('not set') >= 0 &&
+                h.indexOf('data-dlact="pvset"') >= 0 && h.indexOf('data-dlact="pvremove"') >= 0 &&
+                h.indexOf('data-help="dl.pvval"') >= 0 && inv.pvBrowseHtml(PV) === '';
+        })());
+
+    check('v6.10.1 a browsed policy the plugin may not write says so IN ITS ROW instead of offering a button that the server would refuse - and the pane prints no registry path of its own, because the path travels only inside the dispatched operation',
+        (function () {
+            const h = inv.pvBrowseHtml(PV_BROWSE);
+            return h.indexOf('outside the two group-policy roots - read-only here') >= 0 &&
+                h.indexOf('declares no writable value name') >= 0 &&
+                h.indexOf('CurrentControlSet') < 0 && h.indexOf('Software\\Policies') < 0 &&
+                h.indexOf('Set-ItemProperty') < 0;
+        })());
+
+    check('v6.10.1 the browse result reaches the pane through pvPane, and a category that was already fetched offers to show it again rather than implying the answer is lost',
+        (function () {
+            const h = inv.pvPane(WIN, PV_BROWSE);
+            return h.indexOf('Everything this build defines') >= 0 && h.indexOf('Browsed: AppPrivacy') >= 0 &&
+                h.indexOf('Browsed - show again') >= 0 && inv.pvPane(WIN, PV).indexOf('Browsed:') < 0;
+        })());
     check('v6.10.0 what the curation decided AGAINST is rendered from the server\'s own answer with the reason, including the policy whose name reads like privacy and whose effect is the opposite',
         (function () {
             const h = inv.pvExcludedHtml(PV);

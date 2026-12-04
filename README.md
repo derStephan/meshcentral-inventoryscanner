@@ -128,16 +128,23 @@ apply refuse, naming it - a template never silently installs less than it says.
   because it starts one program on every device at the same moment; a static address, because it belongs
   to exactly one machine.
 
-- **Windows privacy management** (v6.10.0): the privacy-relevant group policies of a Windows device, with a
-  curated recommendation beside each one - what it does, which value is advised, and what to watch out for
-  (a value that only works on Enterprise editions, a force-deny that breaks every video call). The authority is
-  **the device's own Administrative Templates**, not a downloaded tweak list, so the inventory cannot go stale
+- **Windows privacy management** (v6.10.0, reworked v6.10.1): the privacy-relevant group policies of a Windows
+  device, shown as **everything that device's own Administrative Templates define** - browse one of its
+  categories (the same names `gpedit.msc` uses) and the pane lists every policy in it with the values its own
+  definition declares, what this machine has right now, and a write/remove pair. Beside each policy the plugin
+  has an opinion about, that opinion is marked: **46 curated recommendations** in five groups, each with what it
+  does, which value is advised, and what to watch out for (a value that only works on Enterprise editions, a
+  force-deny that breaks every video call). The recommendations are a researched **subset, not a limit** - the
+  other policies are settable too, and always were through the *Policy values* branch. The authority is
+  **the device, not a downloaded tweak list**, so the inventory cannot go stale
   with a Windows update: on a real Windows 11 the 224 definition files hold 3560 policies, 98.6 % of their
   registry keys are under the two roots this plugin may write, and 309 of them are privacy-relevant and
   machine-scope - including `LetAppsAccessSystemAIModels` and `LetAppsAccessHumanPresence`, which no static list
   from 2024 contains. A policy a build no longer defines is **reported, never written to a guessed path**, and
-  the pane states the gap: how many privacy policies this build has, how many this plugin has an opinion about,
-  and which categories nobody curated yet. Writing goes through the group-policy engine, which re-checks the two
+  a value that the definition does not declare cannot be written at all. The coverage line states the gap as ONE
+  number - how many privacy policies this build has against how many this plugin has an opinion about - with the
+  categories nobody curated yet behind a button instead of as a wall of text; they are not blocked, they just
+  have no recommendation attached. Writing goes through the group-policy engine, which re-checks the two
   roots on the device and reports the previous value of every policy it changes, so each change can be undone -
   and *remove* gives a setting back to the Windows default, which is not the same as setting it to zero. Per
   device, in bulk, and through a device template. What the curation decided AGAINST is listed with its reason,
