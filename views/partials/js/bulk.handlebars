@@ -219,8 +219,6 @@
                     + '<input id="bkGtValue" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="bk.gtvalue">'
                     + '<div class="mbar"><span class="hint">Several policies in one run (up to 20), every value type:</span><select id="bkMpType" class="filter-select" data-help="bk.mptype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable</option><option value="multistring">text list (one per line)</option></select><button class="small" data-mpadd="1" data-help="bk.mpadd">Add to the list</button><button class="small" data-mpwrite="1" data-help="bk.mpwrite">Write the list to the selected devices</button><button class="small" data-mpclear="1" data-help="bk.mpclear">Clear the list</button></div>'
                     + '<div id="bkMpList" class="hint" style="margin-top:4px">The list is empty.</div>'
-                    + '<button class="small" data-gtread="1" data-help="bk.gtread">Read the tree of the first selected device</button> <button class="small" data-gtreadall="1" data-help="bk.gtreadall">Read ALL categories of the selected devices</button></div>'
-                    + '<div class="mbar"><span class="hint">Where is this policy set? Key and value name (from the tree):</span><input id="bkGtStatePath" type="text" class="filter-input" style="min-width:300px" placeholder="SOFTWARE\\Policies\\..." data-help="bk.gtstate"><input id="bkGtStateName" type="text" class="filter-input" style="min-width:170px" placeholder="value name" data-help="bk.gtstate"><button class="small" data-gtstate="1" data-help="bk.gtstate">Show where it is set</button></div>'
                     + '<div id="bkGtTree" class="hint">Read the tree of one device to see what it reports and which policies you can write.</div>'
                     + '<div class="hint" style="margin-top:6px">Each device that reports the policy gets the write; a device that does not is listed as skipped with the reason. The device list is still the selection - tick the devices here.</div>';
             } else if (key === 'gpset') {
@@ -388,17 +386,6 @@
         }
 
         /**
-         * @brief The policy editor over the whole tree of a device, written to the selected devices. The tree shows
-         * every policy the device reported, grouped by its categories. A policy is writable only where the device
-         * has it (the server re-checks that for every device). A device that does not have it is listed as skipped
-         * with the reason - never written.
-         */
-        /** @brief The stored category list of one device (small). */
-        function gpTreeRead(nodeId, category) {
-            return post('pe_tree', { nodeId: nodeId, category: category || '' }).then(function (d) { return d; });
-        }
-
-        /**
          * @brief The tree as a list of categories with their counts and read times. The policies of a category are
          * loaded only when the category is opened (a click asks the server for that one category).
          */
@@ -433,19 +420,6 @@
                 h += '</details></details>';
             });
             return h;
-        }
-        /** @brief Read every category of the ticked devices. Runs in the background; the answer says what was queued and why a device was skipped. */
-        function gpReadAll() {
-            var sel = dpSelection('bkTargetBody');
-            var ids = sel.onlineIds && sel.onlineIds.length ? sel.onlineIds : sel.nodeIds;
-            var box = $('bkGtTree');
-            if (!ids || !ids.length) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
-            if (!window.confirm('Read every policy category of ' + ids.length + ' device(s)? This reads only - nothing is changed on the devices. It runs in the background, two devices at a time.')) { return; }
-            post('pe_read_all', { nodeIds: ids.join(',') }).then(function (d) {
-                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
-                if (box) { box.innerHTML = '<div class="hint">Reading all categories of ' + d.started + ' device(s) in the background.' + (sk ? ' Skipped: ' + esc(sk) : '') + '</div>'; }
-            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
 
         /** @brief Copy a policy of the tree into the form: name, value name and the type the definition declares. */
@@ -500,45 +474,6 @@
                 return;
             }
         }
-        /** @brief Show, for every ticked device, whether one policy value is set there and with which value (stored data). */
-        function gpWhereSet() {
-            var sel = dpSelection('bkTargetBody');
-            var ids = sel.nodeIds || [];
-            var box = $('bkGtTree');
-            var path = (($('bkGtStatePath') || {}).value || '').trim();
-            var name = (($('bkGtStateName') || {}).value || '').trim();
-            if (!ids.length) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
-            if (!path || !name) { if (box) { box.innerHTML = '<span style="color:#a33">Name the key and the value name.</span>'; } return; }
-            post('pe_state', { nodeIds: ids.join(','), path: path, name: name }).then(function (d) {
-                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                var lab = { set: '<b style="color:#1d7a3a">set</b>', 'not-set': '<span class="hint">not set</span>', 'never-listed': '<span style="color:#a60">never listed - read this device first</span>' };
-                var h = '<div class="hint">' + esc(String(d.listed)) + ' of ' + esc(String(d.devices)) + ' device(s) were listed. This reads the stored listings - nothing is sent to the devices.</div>';
-                h += '<table style="font-size:11px;margin-top:4px"><thead><tr><th>Device</th><th>State</th><th>Value</th></tr></thead><tbody>';
-                (d.rows || []).forEach(function (r) {
-                    h += '<tr><td>' + esc(String(r.node).split('/').pop()) + '</td><td>' + (lab[r.state] || esc(r.state)) + '</td><td>' + (r.state === 'set' ? esc(r.value) + ' <span class="hint">(' + esc(r.kind) + ', ' + esc(r.hive) + ')</span>' : '') + '</td></tr>';
-                });
-                h += '</tbody></table>';
-                if (box) { box.innerHTML = h; }
-            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
-        }
-        /** @brief The first ticked device, and the open category of the policy editor (kept while the page is open). */
-        var gpOpen = { node: '', category: '' };
-
-        /** @brief Read the category list of the first ticked device, and show the categories it has. */
-        function gpReadFirstTree(category) {
-            var sel = dpSelection('bkTargetBody');
-            var first = (sel.onlineIds && sel.onlineIds[0]) || (sel.nodeIds && sel.nodeIds[0]);
-            var box = $('bkGtTree');
-            if (!first) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first.</span>'; } return; }
-            if (category) { gpOpen.category = (gpOpen.category === category) ? '' : category; } else { gpOpen.category = ''; }
-            gpOpen.node = first;
-            if (box) { box.innerHTML = '<span class="hint">Reading ' + esc(first.split('/').pop()) + '...</span>'; }
-            post('pe_domain', { nodeId: first }).then(function (d) {
-                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
-                if (box) { box.innerHTML = '<div class="hint">Tree of ' + esc(first.split('/').pop()) + (sel.nodeIds.length > 1 ? ' (the first of ' + sel.nodeIds.length + ' ticked devices - the tree is per device)' : '') + ':</div>' + (d && d.tree ? gpTreeHtml(d.tree) : '<div class="hint">' + esc(d && d.note || 'Not read yet.') + '</div>'); }
-            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
-        }
-        /** @brief Run the selected option over the selected devices. */
         function bkRun(key) {
             var item = bkItem(key);
             if (!item) { return; }
@@ -743,14 +678,8 @@
 
         // one delegated handler for the tree and the buttons of the open option
         $('bkPane').addEventListener('click', function (e) {
-            var gtb = e.target && e.target.closest ? e.target.closest('[data-gtread]') : null;
-            if (gtb) { gpReadFirstTree(); return; }
-            var gta = e.target && e.target.closest ? e.target.closest('[data-gtreadall]') : null;
-            if (gta) { gpReadAll(); return; }
             var gpk = e.target && e.target.closest ? e.target.closest('[data-gtpick]') : null;
             if (gpk) { gpPickPolicy(gpk.getAttribute('data-gtpick')); return; }
-            var gst = e.target && e.target.closest ? e.target.closest('[data-gtstate]') : null;
-            if (gst) { gpWhereSet(); return; }
             var mpb = e.target && e.target.closest ? e.target.closest('[data-mpadd],[data-mpwrite],[data-mpclear]') : null;
             if (mpb) { mpHandle(mpb); return; }
             var mpd = e.target && e.target.closest ? e.target.closest('[data-mpdel]') : null;

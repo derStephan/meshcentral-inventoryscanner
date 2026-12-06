@@ -2745,3 +2745,20 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser: reading and writing policies on a Windows device, the device branch and the bulk tree as click sequences, and the type shown for each policy against the real definition on a machine.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.1 -> 7.3.2).
+
+(this release) v7.3.3: policy editor simplified - one read action per device, policy reading and gpupdate as optional automations, logs & events schedule removed
+
+- Device editor: one branch now, "Policy editor". One button reads the device's policy definitions and shows the tree (gpedrun); the tree and the progress are shown there, read from the server. The separate read-all, show-the-tree and write-one buttons are gone. Write one policy stays available as the list (Add to the list, Write the list, Clear the list).
+- Bulk editor: the buttons "Read the tree of the first selected device", "Read ALL categories" and "Where is this policy set" are removed with their handlers and help texts. Use in the form and the list stay.
+- Reading all categories was slow: each category waited 4 seconds before the next one. The gap is now 0.5 seconds (PE_READ_GAP_MS). The read itself takes about 3.4 seconds per category, so a device with 384 categories needs roughly 25 minutes; this is measured cost, not the gap.
+- Progress: while a read runs, the stored read position (category N of M) is shown on the device, so an empty tree no longer looks like nothing is happening.
+- Automation for reading the policy tree: a new collection "Policy editor tree (read all categories)" (key policytree) in the information collection, Windows only. Its result is stored in the policy engine's own record so the automation can measure it (peStoreReadResult). A device that is already being read is not read a second time.
+- Automation for gpupdate /force: optional, OFF by default (setting policyUpdateIntervalHours, Settings > General, with source select and revert). Every online Windows device whose last refresh is older than the interval gets one gpupdate /force, once. It never runs on Linux and never runs together with a policy write (the device is checked for a busy session first). It is a write, so it is not part of the read-only information collection.
+- Logs & events: the own schedule (syslogCollectIntervalHours) is removed from the code, the settings panel, get_settings and revert. Logs & events is read only by the information collection. A saved value in an existing scanner-settings.json is ignored.
+- Known defect, not fixed here: running the gpupdate sweep on a test instance disturbed the route hook of the shared handler for the tests that followed (gp_status, gp_apply). The sweep is therefore not run in the test suite; its schedule and its refusals are checked only as settings. The shared route hook should be made per instance in a later release.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1686 PASS + 11 SKIP over 121 steps (changed: the vocabulary is twelve collections, the Windows run covers all twelve and the Linux run eight, the removed logs schedule is no longer offered by get_settings, the gpupdate timer is off by default and bounded), tools/test-views.js 252 (the file maximum field stays, the logs interval field is gone), tools/test-panel.js 302. The frozen panel inventory was regenerated.
+- AGENTS.md: the lib/gpoeditor.js row is extended to v7.3.3.
+
+Not verified against a real device or in a browser: the read of all categories on a device (its duration and the tree it produces), the gpupdate timer on a real fleet, and the removed interval field on a server with a saved value.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.2 -> 7.3.3).

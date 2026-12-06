@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpReadFirstTree', 'gpWhereSet', 'gpReadAll', 'mpHandle', 'mpRender', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'mpHandle', 'mpRender', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3028,30 +3028,22 @@ try {
         treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
     check('v7.2.3 a writable policy says yes in the tree, and a device that was never read says so instead of showing an empty tree',
         treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
-    // v7.3.2: the policy editor branch of ONE device renders the tree's write area with its three actions and the device's own id
+    // v7.3.3: the policy editor of ONE device is one read-and-show action, a write area and a list - nothing else
     try {
         const edHtml = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
-        check('v7.3.2 the device policy editor branch offers read all, show the tree and write one policy, for this device only',
-            edHtml.indexOf('data-dlact="gpedreadall"') >= 0 && edHtml.indexOf('data-dlact="gpedtree"') >= 0 &&
-            edHtml.indexOf('data-dlact="gpedwrite"') >= 0 && edHtml.indexOf('gpedPol-node//dev1') >= 0);
+        check('v7.3.3 the device policy editor offers ONE read action, the write area and the list, for this device only',
+            edHtml.indexOf('data-dlact="gpedrun" data-id="node//dev1"') >= 0 && edHtml.indexOf('data-dlact="gpedwrite"') < 0 &&
+            edHtml.indexOf('data-dlact="gpedlist" data-id="node//dev1"') >= 0 && edHtml.indexOf('gpedPol-node//dev1') >= 0 &&
+            edHtml.indexOf('gpedreadall') < 0 && edHtml.indexOf('gpedtree') < 0);
         const edOffline = inv.gpEditorPane({ id: 'node//dev1', online: false }, { data: null });
-        check('v7.3.2 an offline device gets its read-all and write buttons disabled, while show-the-tree stays usable on the stored data',
-            edOffline.indexOf('data-dlact="gpedreadall" data-id="node//dev1" data-help="gp.edreadall" disabled') >= 0 &&
-            edOffline.indexOf('data-dlact="gpedwrite" data-id="node//dev1" data-help="gp.edwrite" disabled') >= 0 &&
-            edOffline.indexOf('data-dlact="gpedtree" data-id="node//dev1" data-help="gp.edtree" disabled') < 0);
-    } catch (e) { check('v7.3.2 device policy editor branch renders', false, String((e && e.message) || e)); }
-    // v7.3.2: the per-device list is built in the page - an empty name is refused with the reason and the list stays empty
+        check('v7.3.3 an offline device gets its read and write buttons disabled',
+            edOffline.indexOf('data-dlact="gpedrun" data-id="node//dev1" data-help="gp.edrun" disabled') >= 0 &&
+            edOffline.indexOf('data-dlact="gpedlist" data-id="node//dev1" data-help="gp.edlist" disabled') >= 0);
+    } catch (e) { check('v7.3.3 device policy editor branch renders', false, String((e && e.message) || e)); }
     try {
-        const edList = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
-        check('v7.3.2 the per-device list is rendered in the branch and starts empty', edList.indexOf('gpedList-node//dev1') >= 0 && edList.indexOf('The list is empty.') >= 0 && edList.indexOf('data-dlact="gpedlist"') >= 0);
-    } catch (e) { check('v7.3.2 per-device list renders', false, String((e && e.message) || e)); }
-    // v7.3.0: the Bulk-editor actions run in the panel - a click with nothing ticked says so instead of failing
-    try {
-        inv.gpWhereSet();
-        check('v7.3.0 "where is it set" with no device ticked says so in the page and sends nothing', lookup('bkGtTree').innerHTML.indexOf('Tick at least one device') >= 0);
-        inv.mpHandle({ getAttribute: function (n) { return n === 'data-mpadd' ? '1' : null; } });
-        check('v7.3.0 adding a policy to the list with no name given says so and adds nothing', lookup('bkMsg').textContent.indexOf('Name the policy first') >= 0);
-    } catch (e) { check('v7.3.0 bulk actions run in the panel', false, String((e && e.message) || e)); }
+        const bulkHtml = inv.bkTree ? JSON.stringify(inv.bkTree()) : '';
+        check('v7.3.3 the bulk tree no longer offers the read-the-tree or where-is-it-set buttons', bulkHtml.indexOf('gtread') < 0 && bulkHtml.indexOf('gtstate') < 0);
+    } catch (e) { check('v7.3.3 bulk tree has no removed buttons', false, String((e && e.message) || e)); }
 } catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');

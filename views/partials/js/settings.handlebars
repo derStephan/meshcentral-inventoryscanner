@@ -51,10 +51,10 @@
                 setBool('setLicCollect', s.licenseCollectionEnabled);
                 if (s.licenseCollectIntervalHours !== undefined) $('setLicInterval').value = s.licenseCollectIntervalHours;
                 applyConfigSourceUi($('setLicIntervalSrc'), src.licenseCollectIntervalHours, 'revertLicenseCollectIntervalHours');
-                if (s.syslogCollectIntervalHours !== undefined) { $('setSyInterval').value = s.syslogCollectIntervalHours; }
-                applyConfigSourceUi($('setSyIntervalSrc'), src.syslogCollectIntervalHours, 'revertSyslogCollectIntervalHours');
                 if (s.infoCollectIntervalHours !== undefined) { $('setIcInterval').value = s.infoCollectIntervalHours; }
                 applyConfigSourceUi($('setIcIntervalSrc'), src.infoCollectIntervalHours, 'revertInfoCollectIntervalHours');
+                if (s.policyUpdateIntervalHours !== undefined) { $('setPuInterval').value = s.policyUpdateIntervalHours; }
+                applyConfigSourceUi($('setPuIntervalSrc'), src.policyUpdateIntervalHours, 'revertPolicyUpdateIntervalHours');
                 // the include list is rendered from the SERVER's answer, so the states and the reasons an admin
                 // sees are the ones the runner really applies - no second copy of the vocabulary here
                 post('ic_status', {}).then(function (ic) { icRenderIncludes(ic); }).catch(function () { });
@@ -152,9 +152,9 @@
                 licenseMsKeys: $('setLicMsKeys').checked ? 'true' : 'false',
                 licenseTableEnabled: $('setLicTableEnabled').checked ? 'true' : 'false',
                 licenseTableUrl: $('setLicTableUrl').value.trim(),
-                syslogCollectIntervalHours: $('setSyInterval').value.trim(),
                 syslogMaxCustomFiles: $('setSyMaxFiles').value.trim(),
                 infoCollectIntervalHours: $('setIcInterval').value.trim(),
+                policyUpdateIntervalHours: $('setPuInterval').value.trim(),
                 scanMeshes: (allChecked || !anyChecked) ? '' : scanIds.join(','),
                 notifyMeshIds: notifyIds.join(','),
                 notifySeverities: notifySevs.join(',')

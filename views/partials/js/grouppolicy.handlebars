@@ -53,24 +53,23 @@
         function gpEditorPane(device, gp) {
             var id = esc(device.id);
             var off = device.online ? '' : ' disabled';
-            var h = '<div class="msec wide"><h4>Policy editor - this device</h4>' + gpOfflineNote(device);
-            h += '<div class="hint">The tree of this device: Computer and User Configuration, Administrative Templates, the categories as folders, the policies as lines. Only a policy this device reports can be written.</div>';
-            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpedreadall" data-id="' + id + '" data-help="gp.edreadall"' + off + '>Read ALL categories of this device</button>'
-                + '<button class="rowbtn" data-dlact="gpedtree" data-id="' + id + '" data-help="gp.edtree">Show the tree</button></div>';
-            h += '<div id="gpedTree-' + id + '" class="gped-box" style="margin-top:6px"><div class="hint">Press "Show the tree" to read the stored categories.</div></div>';
-            h += '<div class="mbar" style="margin-top:8px"><span class="hint">Write one policy on this device:</span>'
-                + '<input id="gpedPol-' + id + '" type="text" class="filter-input" style="min-width:240px" placeholder="policy name" data-help="gp.edpol">'
+            var h = '<div class="msec wide"><h4>Policy editor</h4>' + gpOfflineNote(device);
+            h += '<div class="hint">Shows every policy this device defines, by configuration and category. The first button reads the device once; after that the tree is stored and shown from the server, without sending anything to the device.</div>';
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpedrun" data-id="' + id + '" data-help="gp.edrun"' + off + '>Read the policy definitions and show the tree</button></div>';
+            h += '<div id="gpedStatus-' + id + '" class="hint" style="margin-top:4px"></div>';
+            h += '<div id="gpedTree-' + id + '" class="gped-box" style="margin-top:6px"></div>';
+            h += '<div class="msec" style="margin-top:10px"><h4>Write policies to this device</h4>';
+            h += '<div class="hint">Enter a policy name from the tree, then Add to the list. Write the list sends all of them to this device in one run. A value that does not fit the type its definition declares is refused with the reason.</div>';
+            h += '<div class="mbar"><input id="gpedPol-' + id + '" type="text" class="filter-input" style="min-width:240px" placeholder="policy name" data-help="gp.edpol">'
                 + '<input id="gpedVn-' + id + '" type="text" class="filter-input" style="min-width:160px" placeholder="value name (if several)" data-help="gp.edvn">'
                 + '<input id="gpedVal-' + id + '" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="gp.edval">'
-                + '<button class="rowbtn warn" data-dlact="gpedwrite" data-id="' + id + '" data-help="gp.edwrite"' + off + '>Write this policy</button></div>';
-            h += '<div class="mbar" style="margin-top:8px"><span class="hint">Or several policies in one run (up to 20) on this device:</span>'
-                + '<select id="gpedType-' + id + '" class="filter-select" data-help="gp.edtype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable</option><option value="multistring">text list (one per line)</option></select>'
-                + '<button class="rowbtn" data-dlact="gpedadd" data-id="' + id + '" data-help="gp.edadd">Add to the list</button>'
+                + '<select id="gpedType-' + id + '" class="filter-select" data-help="gp.edtype"><option value="dword">number</option><option value="string">text</option><option value="expandstring">text, expandable</option><option value="multistring">text list (one per line)</option></select></div>';
+            h += '<div class="mbar"><button class="rowbtn" data-dlact="gpedadd" data-id="' + id + '" data-help="gp.edadd">Add to the list</button>'
                 + '<button class="rowbtn warn" data-dlact="gpedlist" data-id="' + id + '" data-help="gp.edlist"' + off + '>Write the list to this device</button>'
                 + '<button class="rowbtn" data-dlact="gpedclear" data-id="' + id + '" data-help="gp.edclear">Clear the list</button></div>';
             h += '<div id="gpedList-' + id + '" class="hint" style="margin-top:4px">The list is empty.</div>';
             h += '<div id="gpedMsg-' + id + '" class="hint" style="margin-top:4px"></div></div>';
-            return h;
+            return h + '</div>';
         }
         /**
          * @brief Branch one: the policy values of this device, joined to the policy definition each one comes from,
@@ -294,6 +293,31 @@
         }
 
         /** @brief every button of the two policy branches, against the nine routes of this engine. */
+        /**
+         * @brief Show the policy editor tree of ONE device and its progress. Asks the server for the stored tree and
+         * the progress of a running read, and asks again every few seconds while the read runs. Stored data only.
+         */
+        function gpedPoll(id, tries) {
+            var n = (tries || 0);
+            var status = $('gpedStatus-' + id), box = $('gpedTree-' + id);
+            if (!status || !box) { return; }
+            post('pe_domain', { nodeId: id }).then(function (d) {
+                if (d && d.error) { status.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
+                var rd = d && d.reading;
+                if (rd && rd.total) {
+                    var secs = Math.round((Date.now() - (rd.since || Date.now())) / 1000);
+                    status.innerHTML = '<span class="hint">Reading category ' + esc(String(rd.done + 1)) + ' of ' + esc(String(rd.total)) + ' (' + esc(String(secs)) + ' s so far). Each category takes a few seconds.</span>';
+                    if (n < 600) { setTimeout(function () { gpedPoll(id, n + 1); }, 5000); }
+                    return;
+                }
+                if (d && d.tree) {
+                    status.innerHTML = '<span class="hint">Tree as stored. Read again to refresh it.</span>';
+                    box.innerHTML = gpTreeHtml(d.tree);
+                } else {
+                    status.innerHTML = '<span class="hint">' + esc((d && d.note) || 'Not read yet - press the read button.') + '</span>';
+                }
+            }).catch(function (e) { status.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
+        }
         function gpAct(act, id, b) {
             var scope = dlScopeOf(b);
             var inp = function (cls) { var e = scope.querySelector('.' + cls); return e ? e.value.trim() : ''; };
@@ -359,24 +383,17 @@
                 var dbox = $('gpedList-' + id);
                 if (dbox) { dbox.innerHTML = dl.length ? dl.map(function (e, i) { return '<div>' + (i + 1) + '. ' + esc(e.policy) + (e.valueName ? (' / ' + esc(e.valueName)) : '') + ' = ' + esc(e.type) + ' ' + esc(e.value === '' ? '(remove)' : e.value) + ' <button class="small" data-dlact="gpeddel" data-id="' + id + '" data-idx="' + i + '">Remove</button></div>'; }).join('') : 'The list is empty.'; }
                 return;
-            }            if (act === 'gpedreadall') {
-                if (!window.confirm('Read every policy category of this device?\n\nThis reads only - nothing is changed on the device. It takes a few seconds per category.')) { return; }
+            }            if (act === 'gpedrun') {
+                if (!window.confirm('Read the policy definitions of this device and show the tree?\n\nThis reads only - nothing is changed on the device. It takes several minutes, because each category is asked in turn. Progress is shown while it runs.')) { return; }
                 post('pe_read_all', { nodeIds: id }).then(function (d) {
                     if (d && d.error) { edSay(d.error, false); return; }
                     var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
-                    edSay('Reading all categories in the background.' + (sk ? ' Skipped: ' + sk : ''), true);
+                    if (sk) { edSay('Not read: ' + sk, false); return; }
+                    edSay('Reading started. The tree appears here when every category has answered.', true);
+                    gpedPoll(id);
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
-            }
-            if (act === 'gpedtree') {
-                post('pe_domain', { nodeId: id }).then(function (d) {
-                    if (d && d.error) { edSay(d.error, false); return; }
-                    if (edBox) { edBox.innerHTML = (d && d.tree) ? gpTreeHtml(d.tree) : '<div class="hint">' + esc((d && d.note) || 'Not read yet.') + '</div>'; }
-                    edSay('', true);
-                }).catch(function (e) { edSay(e.message, false); });
-                return;
-            }
-            if (act === 'gpedwrite') {
+            }            if (act === 'gpedwrite') {
                 var edPol = (($('gpedPol-' + id) || {}).value || '').trim();
                 var edVn = (($('gpedVn-' + id) || {}).value || '').trim();
                 var edVal = ($('gpedVal-' + id) || {}).value || '';

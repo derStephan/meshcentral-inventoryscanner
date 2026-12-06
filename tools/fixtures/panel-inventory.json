@@ -53,8 +53,6 @@
   "bkGpType",
   "bkGpValue",
   "bkGtPolicy",
-  "bkGtStateName",
-  "bkGtStatePath",
   "bkGtTree",
   "bkGtValue",
   "bkGtValueName",
@@ -268,8 +266,8 @@
   "setOsLifecycleUrlSrc",
   "setOsUrgentDays",
   "setOsUrgentDaysSrc",
-  "setSyInterval",
-  "setSyIntervalSrc",
+  "setPuInterval",
+  "setPuIntervalSrc",
   "setSyMaxFiles",
   "setSyMaxFilesSrc",
   "setUpdateHours",
@@ -374,16 +372,16 @@
    "len": 81
   },
   {
-   "head": "0 = off (on demand only, the default) - then Devices &gt; Logs &amp; events show",
-   "len": 301
-  },
-  {
    "head": "How many own log file paths ONE device may have (1-50, default 12); the paths th",
    "len": 406
   },
   {
    "head": "0 = off (the default): nothing runs automatically and every collection stays a b",
    "len": 660
+  },
+  {
+   "head": "0 = off (the default). With an interval, every online Windows device whose last ",
+   "len": 442
   },
   {
    "head": "Loading the collections...",
@@ -786,22 +784,6 @@
    "len": 139
   },
   {
-   "head": "Reading all categories of ' + d.started + ' device(s) in the background.' + (sk ",
-   "len": 114
-  },
-  {
-   "head": "' + esc(String(d.listed)) + ' of ' + esc(String(d.devices)) + ' device(s) were l",
-   "len": 151
-  },
-  {
-   "head": "Tree of ' + esc(first.split('/').pop()) + (sel.nodeIds.length > 1 ? ' (the first",
-   "len": 163
-  },
-  {
-   "head": "' + esc(d && d.note || 'Not read yet.') + '",
-   "len": 43
-  },
-  {
    "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",
    "len": 43
   },
@@ -1010,12 +992,12 @@
    "len": 66
   },
   {
-   "head": "The tree of this device: Computer and User Configuration, Administrative Templat",
-   "len": 183
+   "head": "Shows every policy this device defines, by configuration and category. The first",
+   "len": 207
   },
   {
-   "head": "Press \"Show the tree\" to read the stored categories.",
-   "len": 52
+   "head": "Enter a policy name from the tree, then Add to the list. Write the list sends al",
+   "len": 203
   },
   {
    "head": "never read - nothing about this device\\'s policies is stored yet.",
@@ -1080,10 +1062,6 @@
   {
    "head": "this definition names no registry value of its own",
    "len": 50
-  },
-  {
-   "head": "' + esc((d && d.note) || 'Not read yet.') + '",
-   "len": 45
   },
   {
    "head": "this device is offline - everything below is the last stored read.",

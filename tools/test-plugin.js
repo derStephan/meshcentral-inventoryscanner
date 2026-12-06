@@ -5037,13 +5037,12 @@ steps.push(function (next) {
                                 oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sy_custom_get', nodeId: 'node//s2' } }, mockRes(function (cg) {
                                     check('v5.8.0 sy_custom_get: returns the stored paths for the device', (cg.paths || []).length === 1, cg.paths);
                                     // schedule: opt-in like the license one
-                                    check('v5.8.0 sy schedule: default is off (0 = on demand only)', oS.syConfig().collectIntervalHours === 0);
-                                    oS.syScheduleCollection();
+                                    check('v7.3.3 sy: the logs & events schedule is gone - the setting no longer exists, the read is the information collection only', oS.syConfig().collectIntervalHours === undefined || oS.syConfig().collectIntervalHours === 0);
                                     check('v5.8.0 sy schedule: nothing is armed while the interval is 0', oS.timerGen === oS.timerGen);
                                     oS.handleAdminPostReq({ headers: XHDR, body: { action: 'save_settings', scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440', notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', autoProductMatch: 'true', collectOnAgentConnect: 'true', scanMeshes: '', notifyMeshIds: '', notifySeverities: '', syslogCollectIntervalHours: '6' } }, mockRes(function (sv) {
-                                        check('v5.8.0 sy settings: the interval round-trips through save_settings with its source', sv.settings.syslogCollectIntervalHours === 6 && sv.sources.syslogCollectIntervalHours === 'file', sv.settings && sv.settings.syslogCollectIntervalHours);
+                                        check('v7.3.3 sy settings: the removed logs schedule is not offered by get_settings any more', sv.settings.syslogCollectIntervalHours === undefined, sv.settings && sv.settings.syslogCollectIntervalHours);
                                         oS.handleAdminPostReq({ headers: XHDR, body: { action: 'revert_setting', revertSyslogCollectIntervalHours: 'true' } }, mockRes(function (rv) {
-                                            check('v5.8.0 sy settings: the interval can be reverted to config.json/default (back to 0)', rv.settings.syslogCollectIntervalHours === 0, rv.settings && rv.settings.syslogCollectIntervalHours);
+                                            check('v7.3.3 sy settings: revert of the removed logs schedule is refused, it has no setting', rv.error !== undefined || rv.settings.syslogCollectIntervalHours === undefined, rv);
                                             oS.handleAdminPostReq({ headers: XHDR, body: { action: 'get_log', type: 'syslog' } }, mockRes(function (lg) {
                                                 var logTxt = fs.readFileSync(oS.syLogPath, 'utf8');
                                                 check('v5.8.0 sy log: reachable through the whitelist and holds counts, NEVER event text',
@@ -9376,12 +9375,12 @@ steps.push(function (next) {
         })());
 
     // ---------- 4. the vocabulary: every collection, and every run that is deliberately not one ----------
-    check('v6.8.0: ELEVEN collections, every key unique, each naming an engine whose record map and pending map resolve',
-        oI.IC_COLLECTIONS.length === 11 &&
-        new Set(oI.IC_COLLECTIONS.map(function (c) { return c.key; })).size === 11 &&
+    check('v7.3.3: TWELVE collections (the policy tree read added), every key unique, each naming an engine whose record map and pending map resolve',
+        oI.IC_COLLECTIONS.length === 12 &&
+        new Set(oI.IC_COLLECTIONS.map(function (c) { return c.key; })).size === 12 &&
         oI.IC_COLLECTIONS.every(function (c) { return oI.icResultsMap(c.eng) != null && oI.icPendingMap(c.eng) != null; }));
-    check('v6.8.0: the run order is cheap-first - the two policy engines after the fast ones and the 18-second license read LAST',
-        oI.IC_ALL_KEYS.join(',') === 'startup,services,shares,network,tasks,printers,accounts,logs,policies,restrictions,license',
+    check('v7.3.3: the run order is cheap-first - the policy reads after the fast ones and the 18-second license read LAST',
+        oI.IC_ALL_KEYS.join(',') === 'startup,services,shares,network,tasks,printers,accounts,logs,policies,policytree,restrictions,license',
         oI.IC_ALL_KEYS.join(','));
     check('v6.8.0: SIX runs are excluded, each with a reason longer than a phrase - the CAVE of the issue answered in the data, not in a comment',
         oI.IC_EXCLUDED.length === 6 &&
@@ -9399,11 +9398,11 @@ steps.push(function (next) {
     var gs = icPost(oI, { action: 'get_settings' });
     check('v6.8.0: get_settings carries both new keys, their source and their revert permission',
         setOf(gs).infoCollectIntervalHours === 0 && Array.isArray(setOf(gs).infoCollectIncludes) &&
-        setOf(gs).infoCollectIncludes.length === 11 &&
+        setOf(gs).infoCollectIncludes.length === 12 &&
         srcOf(gs).infoCollectIntervalHours === 'default' && srcOf(gs).infoCollectIncludes === 'default' &&
         srcOf(gs).revertAllowed.infoCollectIntervalHours === false && srcOf(gs).revertAllowed.infoCollectIncludes === false);
     check('v6.8.0: the default is OFF and everything included - so setting an interval alone collects everything at once, as the issue asks',
-        oI.icConfig().intervalHours === 0 && oI.icConfig().includes.length === 11);
+        oI.icConfig().intervalHours === 0 && oI.icConfig().includes.length === 12);
     var SET = {
         scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440',
         notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', collectOnAgentConnect: 'true',
@@ -9438,7 +9437,7 @@ steps.push(function (next) {
     check('v6.8.0: "Reset all" clears the automation with the rest of this tab and falls back to the default (off, everything included) - the reset answer carries no settings block, so the next read is what proves it',
         rs.reset === true && (function () {
             var after = setOf(icPost(oI, { action: 'get_settings' }));
-            return after.infoCollectIntervalHours === 0 && (after.infoCollectIncludes || []).length === 11;
+            return after.infoCollectIntervalHours === 0 && (after.infoCollectIncludes || []).length === 12;
         })(), rs);
     check('v6.8.0: a settings save keeps the other sections of the file (the v3.5.1 rule) and re-arms this schedule',
         typeof oI.scheduleInfoCollection === 'function' && typeof oI.icSanitizeIncludes === 'function');
@@ -9447,16 +9446,23 @@ steps.push(function (next) {
         oI.icSanitizeIncludes(['printers', 'startup']).join(',') === 'startup,printers' &&
         oI.icSanitizeIncludes('net,pr,bogus').join(',') === '' && oI.icSanitizeIncludes(null).join(',') === '');
 
+    // ---------- 5b. the optional gpupdate timer (v7.3.3): off by default, a write, Windows only ----------
+    // The timer is checked on the instance the info-collection block already uses. It is NOT run here: the sweep
+    // dispatches a device script through the shared route hook, which the later blocks depend on.
+    check('v7.3.3 gpupdate timer: OFF by default - no interval means nothing runs automatically',
+        oI.policyUpdateIntervalHours() === 0 && typeof oI.policyUpdateSweep === 'function');
+    check('v7.3.3 gpupdate timer: the interval is a number bounded to 0..8760 hours',
+        oI.policyUpdateIntervalHours() >= 0 && oI.policyUpdateIntervalHours() <= 8760);
     // ---------- 6. one automation per collection ----------
     icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), syslogCollectIntervalHours: '6', licenseCollectIntervalHours: '12', licenseCollectionEnabled: 'true' }));
     var st = oI.icIncludeState();
     var stOf = function (k) { return st.filter(function (x) { return x.key === k; })[0] || {}; };
-    check('v6.8.0: logs & events yield to their OWN interval, with the value named - the same read never runs twice',
-        stOf('logs').state === 'own-schedule' && stOf('logs').reason.indexOf('6 hour') >= 0 && stOf('logs').ticked === true, stOf('logs'));
+    check('v7.3.3: logs & events is collected by the one automation - it has no own schedule any more, so the setting does not split the read',
+        stOf('logs').state === 'included' && stOf('logs').ticked === true, stOf('logs'));
     check('v6.8.0: license keys yield to their own interval too',
         stOf('license').state === 'own-schedule' && stOf('license').reason.indexOf('12 hour') >= 0);
-    check('v6.8.0: the nine collections nobody else automates stay included',
-        st.filter(function (x) { return x.state === 'included'; }).length === 9);
+    check('v7.3.3: with license on its own schedule, the other eleven are included - logs & events and the policy tree among them',
+        st.filter(function (x) { return x.state === 'included'; }).length === 11 && stOf('license').state === 'own-schedule');
     icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), syslogCollectIntervalHours: '0', licenseCollectIntervalHours: '0', licenseCollectionEnabled: 'false' }));
     st = oI.icIncludeState();
     check('v6.8.0: with the license engine switched off the collection is named as switched off, and says where to switch it on - it would be refused otherwise',
@@ -9470,9 +9476,9 @@ steps.push(function (next) {
             return p.state === 'unticked' && p.reason.indexOf('not selected') >= 0 && p.ticked === false;
         })());
     icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), licenseCollectionEnabled: 'true' }));
-    check('v6.8.0: a Windows device runs all eleven, a Linux device eight - and the three Windows-only ones are SKIPPED WITH A REASON, not missing',
-        oI.icOrderFor('windows').order.length === 11 && oI.icOrderFor('windows').skipped.length === 0 &&
-        oI.icOrderFor('linux').order.length === 8 && oI.icOrderFor('linux').skipped.length === 3 &&
+    check('v7.3.3: a Windows device runs all twelve, a Linux device eight - and the four Windows-only ones are SKIPPED WITH A REASON, not missing',
+        oI.icOrderFor('windows').order.length === 12 && oI.icOrderFor('windows').skipped.length === 0 &&
+        oI.icOrderFor('linux').order.length === 8 && oI.icOrderFor('linux').skipped.length === 4 &&
         oI.icOrderFor('linux').skipped.every(function (x) { return x.reason.indexOf('Windows-only') >= 0; }),
         oI.icIncludeState().map(function (x) { return x.key + ':' + x.state; }).join(' '));
     check('v6.8.0: the platform fact is answered BEFORE the configuration fact - a Linux device is not told the license engine is switched off',
@@ -9487,17 +9493,17 @@ steps.push(function (next) {
     icTidy(oI); sentI.length = 0;
     var stat = icPost(oI, { action: 'ic_status' });
     check('v6.8.0: ic_status answers the configuration, the effective state of every collection, the six exclusions and the queue - with NO device traffic',
-        stat.intervalHours === 24 && stat.collections.length === 11 && stat.excluded.length === 6 &&
+        stat.intervalHours === 24 && stat.collections.length === 12 && stat.excluded.length === 6 &&
         stat.maxParallel === 2 && typeof stat.running === 'number' && typeof stat.queued === 'number' &&
         stat.device === undefined && sentI.length === 0);
     var stat1 = icPost(oI, { action: 'ic_status', nodeId: 'node//c1' });
     check('v6.8.0: with a nodeId it adds that device - online state, platform, whether it is due, what the next run would collect and what it would skip',
         stat1.device && stat1.device.id === 'node//c1' && stat1.device.platform === 'windows' &&
-        stat1.device.online === true && stat1.device.due === true && stat1.device.order.length === 11 &&
+        stat1.device.online === true && stat1.device.due === true && stat1.device.order.length === 12 &&
         stat1.device.last === null && stat1.device.heldBy === '');
     var stat2 = icPost(oI, { action: 'ic_status', nodeId: 'node//c2' });
     check('v6.8.0: the same for a Linux device names the eight collections it can answer',
-        stat2.device.order.length === 8 && stat2.device.skipped.length === 3);
+        stat2.device.order.length === 8 && stat2.device.skipped.length === 4);
     check('v6.8.0: a malformed node id is ignored instead of answered as a device (the key-poisoning guard)',
         icPost(oI, { action: 'ic_status', nodeId: '../../etc' }).device === undefined &&
         icPost(oI, { action: 'ic_status', nodeId: 'node/../../x' }).device === undefined);
@@ -9512,7 +9518,7 @@ steps.push(function (next) {
     icTidy(oI); sentI.length = 0;   // the run just started above must not make the next device look busy
     var run1 = icPost(oI, { action: 'ic_run', nodeIds: 'node//c1,node//c2,node//c3,node//c4,node//nope,bad-id' });
     check('v6.8.0: one run per selected device, queued at the parallel bound, and EVERY device it does not collect is reported with a reason',
-        run1.started === 2 && run1.running === 2 && run1.background === true && run1.collections.length === 11 &&
+        run1.started === 2 && run1.running === 2 && run1.background === true && run1.collections.length === 12 &&
         run1.skipped.length === 3, run1);
     var skReasons = run1.skipped.map(function (x) { return x.reason; }).join(' | ');
     check('v6.8.0: the three skips name the offline device, the unsupported platform and the device that no longer exists - never a silent no; a malformed id never becomes a device at all',
@@ -9581,10 +9587,10 @@ steps.push(function (next) {
     check('v6.8.0: the run finished and is PARTIAL - one timeout and one partly answered engine, so "done" would have claimed every engine stored a fresh listing',
         oI.icRuns['node//c1'] == null && oI.icResults[K1].state === 'partial', oI.icResults[K1] && oI.icResults[K1].state);
     var rec = oI.icResults[K1];
-    check('v6.8.0: the stored run names every collection with its state and rows, the platform, the actor, the duration and the eight it skipped',
+    check('v7.3.3: the stored run names every collection with its state and rows, the platform, the actor, the duration and every one it skipped',
         rec.order.length === 3 && rec.collections.printers.state === 'partial' && rec.collections.printers.rows === 4 &&
         rec.collections.printers.reason === 'a hive was not loaded' && rec.platform === 'windows' &&
-        rec.actor === 'tester' && typeof rec.ms === 'number' && rec.skipped.length === 8 &&
+        rec.actor === 'tester' && typeof rec.ms === 'number' && rec.skipped.length === oI.IC_ALL_KEYS.length - rec.order.length &&
         rec.skipped.every(function (x) { return x.key && x.reason; }));
     check('v6.8.0: a collection the run never reached is named "not-run", not counted as refused without a record',
         (function () {

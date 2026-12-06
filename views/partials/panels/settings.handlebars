@@ -28,14 +28,6 @@
                 <div><input type="checkbox" id="setCollectOnConnect">
                     <div class="hint">Staggered randomly (5s to 5min) so reconnecting fleets do not cause a load spike.</div></div>
 
-                <label for="setSyInterval">Collect logs &amp; events automatically every (hours)</label>
-                <div><input type="number" id="setSyInterval" min="0" max="8760" class="num">
-                    <select id="setSyIntervalSrc" class="srcsel"></select>
-                    <div class="hint">0 = off (on demand only, the default) - then Devices &gt; Logs &amp; events shows only
-                    what a <em>Collect</em> button read. The run is the identical read-only collection on every online
-                    Windows/Linux device; like the license schedule it needs no extra switch because reading logs
-                    changes nothing on the device.</div></div>
-
                 <label for="setSyMaxFiles">Log files per device (maximum)</label>
                 <div><input type="number" id="setSyMaxFiles" min="1" max="50" class="num">
                     <select id="setSyMaxFilesSrc" class="srcsel"></select>
@@ -56,6 +48,13 @@
                     read alone), two devices are collected at a time, and a device is collected only when its
                     last run is older than this interval - so a restart neither doubles a collection nor skips
                     one that is overdue. Reading changes nothing on any device.</div></div>
+                <label for="setPuInterval" data-help="set.pu">Refresh Windows group policy automatically (gpupdate /force), every (hours)</label>
+                <div><input type="number" id="setPuInterval" min="0" max="8760" class="num">
+                    <select id="setPuIntervalSrc" class="srcsel"></select>
+                    <div class="hint">0 = off (the default). With an interval, every online Windows device whose last refresh is older
+                    than this gets <em>gpupdate /force</em> once. This WRITES: the device re-applies the policy the domain and the machine
+                    define, and a domain policy overwrites a local value. It takes about 75 seconds per device, it never runs on Linux,
+                    it never runs together with a policy write, and a device that is busy or offline is skipped and tried at the next pass.</div></div>
 
                 <label for="icIncludeBox">Which collections that run performs</label>
                 <div><div id="icIncludeBox" class="hint">Loading the collections...</div>
