@@ -7064,6 +7064,34 @@ steps.push(function (next) {
         gSec.indexOf("'System Access'") >= 0 && gSec.indexOf("'Privilege Rights'") >= 0 && gSec.indexOf('$invOut.sections[$invSec][$invK]') >= 0);
     check('v7.3.13 secedit: the run kind has the slow watchdog, and the stored answer is capped per section and per value',
         typeof obj.gpTimeoutMs === 'function' ? obj.gpTimeoutMs('secedit') === obj.GP_SLOW_TIMEOUT_MS : (obj.GP_SLOW_TIMEOUT_MS > obj.GP_TIMEOUT_MS && gSec.indexOf('secedit') >= 0));
+    // v7.3.14 - security WRITE: every refusal is asserted, and every value a request can pick is validated on the server
+    var sv = function (o) { return obj.sanitizeSecOp(o); };
+    check('v7.3.14 security write: a plain numeric password setting is accepted and reads back as the same number',
+        !!sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' }) && sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' }).value === '12');
+    check('v7.3.14 security write: a setting outside the fixed key list is refused (no arbitrary secedit key can be written)',
+        sv({ op: 'sec_set', section: 'System Access', key: 'Evil', value: '1' }) === null && sv({ op: 'sec_set', section: 'Registry Values', key: 'MinimumPasswordLength', value: '1' }) === null);
+    check('v7.3.14 security write: a password length above the Windows maximum (14) is refused',
+        sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '15' }) === null);
+    check('v7.3.14 security write: a value with a newline or control character cannot reach the INF file',
+        sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12\n[Privilege Rights]' }) === null && sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12\u0001' }) === null);
+    check('v7.3.14 security write: the built-in Administrator name accepts a plain name and refuses an INF-breaking one',
+        !!sv({ op: 'sec_set', section: 'System Access', key: 'NewAdministratorName', value: 'Chef' }) && sv({ op: 'sec_set', section: 'System Access', key: 'NewAdministratorName', value: 'a=b' }) === null);
+    check('v7.3.14 AGENT PROTECTION: a logon right without SYSTEM is refused (it would lock the agent out)',
+        (sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeInteractiveLogonRight', value: '*S-1-5-32-544' }) || {}).error !== undefined);
+    check('v7.3.14 AGENT PROTECTION: a logon right that keeps SYSTEM is accepted',
+        !!sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeInteractiveLogonRight', value: '*S-1-5-18,*S-1-5-32-544' }) && (sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeInteractiveLogonRight', value: '*S-1-5-18,*S-1-5-32-544' }).error === undefined));
+    check('v7.3.14 AGENT PROTECTION: SYSTEM in a DENY right is refused (a deny on SYSTEM blocks the agent)',
+        (sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeDenyNetworkLogonRight', value: '*S-1-5-18' }) || {}).error !== undefined);
+    check('v7.3.14 AGENT PROTECTION: the debug right must keep Administrators',
+        (sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeDebugPrivilege', value: '*S-1-5-18' }) || {}).error !== undefined);
+    check('v7.3.14 AGENT PROTECTION: a shutdown right must keep Administrators',
+        (sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeRemoteShutdownPrivilege', value: '*S-1-5-32-545' }) || {}).error !== undefined);
+    check('v7.3.14 security write: a right takes SIDs only - a name or a non-SID is refused (identities are SIDs in this plugin)',
+        sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeShutdownPrivilege', value: 'Administrators' }) === null && sv({ op: 'sec_set', section: 'Privilege Rights', key: 'SeShutdownPrivilege', value: '*S-1-5-32-544,Everyone' }) === null);
+    check('v7.3.14 security write: the script writes ONE key only, through secedit /configure from the protected folder, and removes its files',
+        (function () { var w = obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })); return w.indexOf('/configure') >= 0 && w.indexOf('$invTDir') >= 0 && w.indexOf('Remove-Item -LiteralPath $invDel') >= 0 && w.indexOf('/import') < 0 && w.indexOf('/export') >= 0; })());
+    check('v7.3.14 security write: no administrator rights means nothing is written, and the script says so',
+        obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })).indexOf('this agent has no administrator rights - nothing was written') >= 0);
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
         gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&

@@ -196,9 +196,15 @@
                 var keys = Object.keys(entries);
                 h += '<div class="hint" style="margin-top:6px"><b>' + esc(sec) + '</b> (' + keys.length + ')</div>';
                 h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
-                    + '<th style="cursor:default">Setting</th><th style="cursor:default">Value</th></tr></thead><tbody>';
+                    + '<th style="cursor:default">Setting</th><th style="cursor:default">Value now</th><th style="cursor:default">Set to</th></tr></thead><tbody>';
                 keys.forEach(function (k) {
-                    h += '<tr><td>' + esc(k) + '</td><td>' + gpValueCell(entries[k]) + '</td></tr>';
+                    var ro = !(sec === 'System Access' || sec === 'Privilege Rights');
+                    h += '<tr><td>' + esc(k) + '</td><td>' + gpValueCell(entries[k]) + '</td>';
+                    if (!ro) {
+                        h += '<td><input type="text" class="filter-input" style="width:150px" data-secval="' + id + '" data-sec="' + esc(sec) + '" data-key="' + esc(k) + '" value="' + esc(String(entries[k] || '')) + '">'
+                            + ' <button class="rowbtn act" data-dlact="gpsecset" data-id="' + id + '" data-sec="' + esc(sec) + '" data-key="' + esc(k) + '" data-help="gp.secset"' + off + '>Apply</button></td>';
+                    } else { h += '<td class="hint">read only</td>'; }
+                    h += '</tr>';
                 });
                 h += '</tbody></table></div>';
             });
@@ -566,9 +572,10 @@
             if (act === 'gpedpolicy') { var dwp = (window.__gpedWin = window.__gpedWin || {}); dwp[id] = dwp[id] || {}; dwp[id].policy = b.getAttribute('data-name'); dwp[id].state = 'not'; dwp[id].value = ''; gpedRedraw(id); return; }
             if (act === 'gpedtoggle') {
                 var dwt = (window.__gpedWin = window.__gpedWin || {}); dwt[id] = dwt[id] || {};
-                var rdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedstate="dev:' + id + '"]:checked');
+                var dbox = $('gpedTree-' + id);
+                var rdv = dbox ? dbox.querySelector('input[data-gpedstate="dev:' + id + '"]:checked') : null;
                 if (rdv) { dwt[id].state = rdv.value; }
-                var vdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"]:checked, #gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"][type="text"]');
+                var vdv = dbox ? dbox.querySelector('input[data-gpedvalue="dev:' + id + '"]:checked, input[data-gpedvalue="dev:' + id + '"][type="text"]') : null;
                 if (vdv) { dwt[id].value = vdv.value; }
                 dwt[id].open = dwt[id].open || {};
                 dwt[id].open[b.getAttribute('data-key')] = b.getAttribute('data-gpedopen') !== '1';
@@ -583,6 +590,23 @@
                     var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
                     if (sk) { edSay('Not read: ' + sk, false); return; }
                     edSay('Reading started. The tree appears here when every category has answered.', true);
+                    gpedPoll(id);
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpsecset') {
+                var sv = scope.querySelector('input[data-secval="' + id + '"][data-key="' + String(b.getAttribute('data-key') || '').replace(/"/g, '') + '"]');
+                var secVal = sv ? String(sv.value || '').trim() : '';
+                var secSec = String(b.getAttribute('data-sec') || '');
+                var secKey = String(b.getAttribute('data-key') || '');
+                if (secVal === '') { edSay('Nothing written: enter a value first.', false); return; }
+                var secName = (window.__gpedDevName || {})[id] || id.split('/').pop();
+                if (!window.confirm('Change ' + secKey + ' to ' + secVal + ' on this device?' + String.fromCharCode(10) + String.fromCharCode(10) + 'This is a security setting of the device. The device refuses a change that would lock the agent out.')) { return; }
+                var typedSec = String(window.prompt('Type the device name (' + secName + ') to confirm this change.', '') || '').trim();
+                if (typedSec.toLowerCase() !== String(secName).trim().toLowerCase()) { edSay('Not written: the device name was not typed exactly.', false); return; }
+                post('gp_sec_set', { nodeId: id, section: secSec, key: secKey, value: secVal, confirm: typedSec }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    edSay('Written: ' + secKey + ' = ' + secVal + '. The result (value before and after) appears when the device has answered.', true);
                     gpedPoll(id);
                 }).catch(function (e) { edSay(e.message, false); });
                 return;

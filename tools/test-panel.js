@@ -2033,6 +2033,9 @@ try {
     const secHtml = inv.gpSecPane(WIN, { data: { secTime: '2026-12-07T10:00:00Z', secExit: 0, secAdmin: false, secError: '', sections: { 'System Access': { MinimumPasswordLength: '8', LockoutBadCount: '5' }, 'Privilege Rights': { SeShutdownPrivilege: '*S-1-5-32-544' } } } });
     check('v7.3.13 security settings: both sections are listed setting by setting, and a missing administrator right is named instead of hidden',
         secHtml.indexOf('System Access') >= 0 && secHtml.indexOf('MinimumPasswordLength') >= 0 && secHtml.indexOf('Privilege Rights') >= 0 && secHtml.indexOf('SeShutdownPrivilege') >= 0 && secHtml.indexOf('no administrator rights') >= 0);
+    check('v7.3.14 security settings: every setting of the two write sections has an Apply button bound to the write (gpsecset), and a read-only section says so',
+        secHtml.indexOf('data-dlact="gpsecset"') >= 0 && secHtml.indexOf('data-secval=') >= 0 &&
+        inv.gpSecPane(WIN, { data: { secTime: '2026-12-07T10:00:00Z', secExit: 0, secAdmin: true, sections: { 'Some Other Section': { Foo: '1' } } } }).indexOf('read only') >= 0);
     check('the outcome of the last change is reported per operation, including both refusals the device really gave',
         paneEl.innerHTML.indexOf('without administrator rights') >= 0 && paneEl.innerHTML.indexOf('this value is not there') >= 0
         && paneEl.innerHTML.indexOf('refused') >= 0);

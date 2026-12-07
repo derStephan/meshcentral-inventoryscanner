@@ -2875,3 +2875,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the category tree (whether parentCategory/@ref arrives as the plugin reads it on the real PolicyDefinitions) and whether secedit /export delivers content under the SYSTEM account of the agent. Both need one run on the test device.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.12 -> 7.3.13).
+
+(this release) v7.3.14: policy editor - security settings can be changed (device and bulk), agent protected from lock-out; fix tree refresh and nested folders in the browser
+
+- Security write: a security setting (password policy, account lockout, user rights) can now be changed on a device with secedit /configure, one setting per run (gp_sec_set, gpBuildSecurityWriteScript, run kind secwrite). The setting is checked by sanitizeSecOp before any script is built: a fixed key list, numeric limits (password length 14, and so on), no control characters, and SIDs only for the user rights. The agent's own protection is enforced there: no logon right without SYSTEM, no deny right on SYSTEM, the debug right keeps Administrators, the shutdown and backup rights keep Administrators. The device answers the value before and after, so a change can be undone.
+- Apply in the device dialog: each setting of the two write sections has a value field and an Apply button (gpsecset). The device name is typed to confirm, because the change alters what the device enforces. A device without administrator rights is refused by the device itself, with the reason.
+- Bulk: the security settings are not excluded from the bulk editor; the rule is the same for one device and many devices, one device per run through the same guards.
+- Fix: the policy editor's toggle handler selected the radio button with document.querySelector and the device id in the selector. The id contains '//' and '@', so the selector was invalid and the click died with a DOMException. The handler now searches inside the device's own box.
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1713 PASS + 11 SKIP over 124 steps (new: 12 checks of the write, among them every agent-protection refusal and the admin-rights gate), tools/test-views.js 254 PASS, tools/test-panel.js 319 PASS (new: every writable setting has its Apply button bound to the write; a read-only section says so). The agent-protection checks were run directly against sanitizeSecOp (four cases: refused, refused, refused, accepted as intended).
+- Not verified on a live device: secedit /configure from the agent's SYSTEM account, and the value it reads back. The first test must be one device and one password setting that is set back afterwards.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.13 -> 7.3.14).
