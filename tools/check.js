@@ -336,6 +336,24 @@ for (const v of viewFiles) {
 }
 
 console.log(failed === 0 ? '\ncheck: OK' : '\ncheck: ' + failed + ' FAILURE(S)');
+// ---- v7.3.12: every function declared in the composed panel script is declared once ----
+// A function declared twice silently replaces the first one; the second definition of gpWinAct made the bulk
+// Apply forget the chosen setting, and no test noticed (issue #27).
+(function () {
+    var partsDir = path.join(__dirname, '..', 'views', 'partials', 'js');
+    var seen = Object.create(null), dups = [];
+    fs.readdirSync(partsDir).filter(function (f) { return /\.handlebars$/.test(f); }).forEach(function (f) {
+        var src = fs.readFileSync(path.join(partsDir, f), 'utf8');
+        var re = /^\s*function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(/gm, m;
+        while ((m = re.exec(src)) !== null) {
+            var name = m[1];
+            if (seen[name]) { dups.push(name + ' (in ' + seen[name] + ' and ' + f + ')'); } else { seen[name] = f; }
+        }
+    });
+    if (dups.length === 0) { console.log('PASS every function of the panel script is declared once (' + Object.keys(seen).length + ' names)'); }
+    else { console.log('FAIL every function of the panel script is declared once -> ' + dups.join(', ')); failed++; }
+})();
+
 // ---- v7.3.11: every obj.name(...) call in lib/ has a definition obj.name = ... (in lib/ or in the entry file) ----
 // A function removed in a cleanup stayed called from its caller, and the server died on the click (issue #27).
 // Comments and string literals are blanked first, so a word inside a comment or a message is not a call.

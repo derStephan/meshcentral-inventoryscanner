@@ -371,11 +371,16 @@
             if (!chosen) { h += '<div class="hint">No setting in this category.</div>'; }
             else {
                 h += '<b>' + esc(chosen.display || chosen.name) + '</b><div class="hint">' + esc(chosen.name) + ' - ' + esc(chosen.pclass || '') + '</div>';
+                h += '<div class="hint" style="margin-top:4px">Now on this device: <b>' + (chosen.current ? esc(String(chosen.current.value)) : 'not set') + '</b> (as of the last read)</div>';
                 if (!chosen.writable) {
                     h += '<div class="hint" style="margin-top:6px">This setting cannot be written here: its key is outside the two group-policy roots, or it is a user setting.</div>';
                 } else {
                     var el = (chosen.values || [])[0] || null;
-                    var st = sel.state || 'not';
+                    var st = sel.state || '';
+                    if (!sel.state && chosen.current && el && el.kind === 'boolean') {
+                        var enVal = ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value;
+                        st = String(chosen.current.value) === String(enVal) ? 'on' : 'off';
+                    }
                     var states = [['not', 'Not configured'], ['on', 'Enabled'], ['off', 'Disabled']];
                     if (el && el.kind === 'boolean') {
                         h += '<div style="margin-top:8px">';
@@ -444,7 +449,7 @@
             }
             var st = all[id];
             var keep = gpeditScrollSave(box);
-            box.innerHTML = gpeditHtml(tree, { folder: st.folder, policy: st.policy || '', state: st.state || 'not', value: st.value || '', open: st.open || {} }, 'dev:' + id);
+            box.innerHTML = gpeditHtml(tree, { folder: st.folder, policy: st.policy || '', state: st.state || '', value: st.value || '', open: st.open || {} }, 'dev:' + id);
             gpeditScrollRestore(box, keep);
         }
 
@@ -465,20 +470,25 @@
             var val = '';
             if (isBool) {
                 var checked = box ? box.querySelector('input[data-gpedstate="dev:' + id + '"]:checked') : null;
-                var s2 = checked ? checked.value : (st.state || 'not');
-                if (s2 === 'not') { say('Nothing written: "Not configured" removes the value. Pick Enabled or Disabled, or remove it on purpose.', false); return; }
-                val = s2 === 'on' ? ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value : ((el.values || []).filter(function (v) { return /disabled/i.test(v.label || ''); })[0] || { value: '0' }).value;
+                var s2 = checked ? checked.value : (st.state || '');
+                if (s2 === '') { say('Nothing written: choose Enabled, Disabled or Not configured first.', false); return; }
+                // "Not configured" removes the value on the device: the setting goes back to the Windows default
+                if (s2 === 'not') { val = ''; }
+                else { val = s2 === 'on' ? ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value : ((el.values || []).filter(function (v) { return /disabled/i.test(v.label || ''); })[0] || { value: '0' }).value; }
             } else {
                 var inp = box ? box.querySelector('input[data-gpedvalue="dev:' + id + '"]:checked, input[data-gpedvalue="dev:' + id + '"][type="text"]') : null;
                 val = inp ? String(inp.value || '').trim() : '';
                 if (val === '') { say('Nothing written: enter the value (the definition declares the values shown).', false); return; }
             }
             var dname = (window.__gpedDevName || {})[id] || id.split('/').pop();
-            if (String(window.prompt('Type the device name (' + dname + ') to confirm this write.', '') || '').trim().toLowerCase() !== String(dname).toLowerCase()) { say('Not written: the device name was not typed exactly.', false); return; }
+            var code = (function () { var al = 'abcdefghijkmnopqrstuvwxyz', s = ''; for (var q = 0; q < 5; q++) { s += al.charAt(Math.floor(Math.random() * al.length)); } return s; })();
+            var typed = String(window.prompt('To confirm this write, type these five letters in capitals: ' + code.toUpperCase(), '') || '').trim();
+            if (typed.toLowerCase() !== code) { say('Not written: the letters were not typed exactly.', false); return; }
+            var what = (val === '') ? 'removed - the setting is back to the Windows default' : ('set to ' + val);
             post('pe_bulk_write', { riskAck: 'true', policy: pol.name, valueName: valueName, value: val, nodeIds: id }).then(function (d) {
                 if (d && d.error) { say(d.error, false); return; }
-                say('Written to this device. The group-policy log names the value it replaced.', true);
-                dlLoadDlg(id, true);
+                say('Written to this device (' + what + '). The group-policy log names the value it replaced.', true);
+                gpedPoll(id);
             }).catch(function (e) { say(e.message, false); });
         }
         function gpAct(act, id, b) {

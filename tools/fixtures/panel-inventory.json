@@ -1075,6 +1075,10 @@
    "len": 59
   },
   {
+   "head": "Now on this device: ' + (chosen.current ? esc(String(chosen.current.value)) : 'n",
+   "len": 114
+  },
+  {
    "head": "This setting cannot be written here: its key is outside the two group-policy roo",
    "len": 108
   },

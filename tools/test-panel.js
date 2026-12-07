@@ -3077,6 +3077,9 @@ try {
         const freeWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'X', count: 1, time: '', policies: [{ name: 'SetLimit', display: 'Limit', pclass: 'Machine', key: 'k', writable: true, types: [], values: [{ id: 'b', kind: 'decimal', valueName: 'Limit', values: [] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|X', policy: 'SetLimit', state: 'not', open: {} }, 'bk');
         check('v7.3.10 a number without fixed values says so and offers one number field - not a silent empty field',
             freeWin.indexOf('names no fixed values') >= 0 && freeWin.indexOf('type="text"') >= 0);
+        const nowWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'AutoPlay', count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay festlegen', pclass: 'Both', key: 'k', writable: true, current: { valueName: 'NoAutoRun', value: '2', kind: 'dword' }, types: [{ valueName: 'NoAutoRun', type: 'dword' }], values: [{ id: 'v', kind: 'enum', valueName: 'NoAutoRun', values: [{ label: 'Keine', value: '1' }, { label: 'Auto', value: '2' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|AutoPlay', policy: 'NoAutorun', state: 'not', open: {} }, 'dev:node//x');
+        check('v7.3.12 the setting shows the value the device has now (as of the last read)',
+            nowWin.indexOf('Now on this device') >= 0 && nowWin.indexOf('<b>2</b>') >= 0);
     } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

@@ -2854,3 +2854,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live server: the click itself. The path from peReadAllStart to the started read is run by a test; the browser click and the device answer are not.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.10 -> 7.3.11).
+
+(this release) v7.3.12: policy editor - "Not configured" removes the value, the current value is shown, tree refreshes after a write
+
+- Behavior: "Not configured" was refused with "Nothing written", so an admin could never give a setting back to the Windows default. In the single-device editor (gpedApply) and in the bulk policy window (gpApplyBulk) "Not configured" now sends an empty value, which pvValidateWrite and the group-policy engine turn into a remove of that one value on the device(s). The previous value is still reported in the group-policy log.
+- Safety: no state is preselected any more (gpWin.state and the device window start empty), so an Apply without a choice writes nothing instead of removing. The bulk and the single-device window share this rule.
+- Current value: peDomainTree (lib/gpoeditor.js) joins each policy of the stored tree to the value the device reported at its last read (pvStoredValue), and the editor shows it as "Now on this device ... (as of the last read)". Before, the tree showed only the definition, so an admin could not see what was set.
+- Refresh: after a write the single-device editor re-reads the stored tree with gpedPoll instead of redrawing the whole Manage dialog (dlLoadDlg), which removed the tree and forced a new "Read the policy definitions".
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP, tools/test-views.js 254 PASS (new: the remove path and the empty start in both windows, and the refresh without dlLoadDlg), tools/test-panel.js 311 PASS (new: the current value is shown). Both new view checks were proven by putting the old refusal back into a copy: each then fails by name.
+- Not verified on a live server: the device value after a remove. The check is that the remove is sent and that the device's group-policy log names the replaced value.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.11 -> 7.3.12).
