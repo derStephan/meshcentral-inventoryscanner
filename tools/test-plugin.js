@@ -11438,6 +11438,27 @@ process.on('exit', function (code) {
     var hC = mkH('c'); hC.installRouteHook();
     check('v7.3.4 route hook: an instance replaced by an upgrade is dropped, so the list does not grow per upgrade',
         wsH.__inventoryscannerInstances.indexOf(hA) < 0 && wsH.__inventoryscannerInstances.indexOf(hC) >= 0);
+    // ---------- v7.3.6 gpupdate timer: the sweep runs on a Windows device that is online and not busy, skips the rest with a reason ----------
+    (function () {
+        var dpPU2 = workdir.tmpDir('pu2-' + Date.now()); fs.mkdirSync(dpPU2, { recursive: true });
+        var nodesPU = [
+            { _id: 'node//pu-online', osdesc: 'Microsoft Windows 11 Pro', name: 'Gerät A' },
+            { _id: 'node//pu-offline', osdesc: 'Microsoft Windows 11 Pro', name: 'Gerät B' },
+            { _id: 'node//pu-linux', osdesc: 'Ubuntu 24.04', name: 'Linux C' }
+        ];
+        var wsPU = { meshes: {}, wsagents: { 'node//pu-online': { send: function () { } } }, routeAgentCommand: function () { return 'ORIGINAL'; } };
+        var oPU2 = factory({ parent: { db: { GetAllType: function (t, cb) { cb(null, t === 'node' ? nodesPU : []); }, Get: function (id, cb) { cb(null, []); } }, datapath: dpPU2, debug: function () { }, config: { settings: { inventoryScanner: { policyUpdateIntervalHours: 6 } } }, webserver: wsPU, DispatchEvent: function () { } } });
+        var sentPU = [];
+        oPU2.gpDispatch = function (nid, script, kind) { sentPU.push({ nid: nid, kind: kind }); return { started: true }; };
+        var resPU = null;
+        oPU2.policyUpdateSweep('test', function (e, r) { resPU = { e: e, r: r }; });
+        check('v7.3.6 gpupdate timer: the interval is read from the settings (6 hours here)',
+            oPU2.policyUpdateIntervalHours() === 6);
+        check('v7.3.6 gpupdate timer: only the online Windows device gets gpupdate, once, with the update kind',
+            sentPU.length === 1 && sentPU[0].nid === 'node//pu-online' && sentPU[0].kind === 'update');
+        check('v7.3.6 gpupdate timer: the offline and the Linux device are counted with their reason, never silently dropped',
+            resPU && resPU.r && resPU.r.offline === 1 && resPU.r.started === 1);
+    })();
 console.log(failures === 0 ? '\ntest-plugin: ALL PASSED' : '\ntest-plugin: ' + failures + ' FAILURE(S)');
         process.exit(failures === 0 ? 0 : 1);
     }

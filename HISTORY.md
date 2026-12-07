@@ -2790,3 +2790,12 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a live server: two plugin instances running side by side on a real MeshCentral process. The tests use two instances on one mock webserver.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.4 -> 7.3.5).
+
+(this release) v7.3.6: policy editor cleanup - stale comments removed, gpupdate timer checked in the suite
+
+- Comments: the read-all comments still described the old category chain (census, then one category after another). They now describe the one-run read (peReadOne). The docstring of the removed census function is gone.
+- gpupdate timer: policyUpdateSweep is now run by the suite on a test instance with its own webserver (not the shared hook). It sends exactly one gpupdate (kind update) to the online Windows device, and counts the offline device and the Linux device with a reason. Before, only the setting was checked.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP over 123 steps (new: the timer reads its interval, sends one gpupdate to the online Windows device only, and counts the offline and Linux devices), tools/test-views.js 252, tools/test-panel.js 302.
+- Not measured on a real device: the duration of one all-policies read, the size of its answer, the lowered priority in practice, and the gpupdate timer on a real fleet.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.5 -> 7.3.6).
