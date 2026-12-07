@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3058,5 +3058,16 @@ try {
         check('v7.3.7 running the policy editor with nothing ticked says so in the page instead of doing nothing',
             (lookup('bkMsg').textContent || '').indexOf('Select devices') >= 0, lookup('bkMsg').textContent);
     } catch (e) { check('v7.3.7 bulk run button renders and reports', false, String((e && e.message) || e)); }
+    // v7.3.9: the window is a tree - Computer Configuration, Administrative Templates and the categories as branches
+    try {
+        const treeWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'WirelessDisplay', count: 1, time: '', policies: [{ name: 'PreventPinLogon', display: 'PIN', pclass: 'Machine', key: 'k', writable: true, types: [], values: [{ id: 'a', kind: 'boolean', valueName: 'RequirePin', values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|WirelessDisplay', policy: 'PreventPinLogon', state: 'not', open: {} }, 'bk');
+        check('v7.3.9 the window is a tree: Computer Configuration, then Administrative Templates, then the category',
+            treeWin.indexOf('Computer Configuration') >= 0 && treeWin.indexOf('Administrative Templates') >= 0 && treeWin.indexOf('WirelessDisplay') >= 0 && treeWin.indexOf('data-gpedact="toggle"') >= 0);
+        const treeClosed = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'WirelessDisplay', count: 1, time: '', policies: [] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|WirelessDisplay', policy: '', state: 'not', open: { 'computer': false } }, 'bk');
+        check('v7.3.9 a closed branch hides its children - the tree does not show every folder all the time',
+            treeClosed.indexOf('WirelessDisplay') < 0 && treeClosed.indexOf('Computer Configuration') >= 0);
+        check('v7.3.9 the scrollable parts carry a marker, so the scroll position survives a redraw',
+            treeWin.indexOf('data-gpedscroll="left"') >= 0 && treeWin.indexOf('data-gpedscroll="mid"') >= 0);
+    } catch (e) { check('v7.3.9 the window renders as a tree', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

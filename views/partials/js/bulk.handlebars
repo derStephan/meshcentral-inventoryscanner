@@ -409,7 +409,7 @@
                         h += '<tr><td>' + esc(p.display || p.name) + '<div class="hint">' + esc(p.name) + '</div></td>'
                             + '<td>' + (p.writable ? '<b style="color:#1d7a3a">yes</b>' : '<span class="hint">no - not a machine policy of the two writable roots</span>') + '</td>'
                             + '<td class="hint">' + (vals || '-') + (types ? '<div>type: ' + types + '</div>' : '') + '</td>'
-                            + '<td>' + (p.writable ? '<button class="small" data-gtpick="' + pick + '" data-help="bk.gtpick">Use in the form</button>' : '') + '</td></tr>';
+                            + '</tr>';
                     });
                     h += '</tbody></table></details>';
                 });
@@ -417,6 +417,25 @@
             });
             return h;
         }
+
+        /** @brief One click in the bulk policy window: open or close a branch, choose a category or a setting, or apply. */
+        function gpWinAct(el) {
+            var a = el.getAttribute('data-gpedact');
+            if (a === 'folder') { gpWin.folder = el.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); return; }
+            if (a === 'policy') { gpWin.policy = el.getAttribute('data-name'); gpWin.state = 'not'; gpWin.value = ''; gpWinDraw(); return; }
+            if (a === 'toggle') {
+                var rd = document.querySelector('#bkGtWindow input[data-gpedstate="bk"]:checked');
+                if (rd) { gpWin.state = rd.value; }
+                var vi = document.querySelector('#bkGtWindow input[data-gpedvalue="bk"]');
+                if (vi) { gpWin.value = vi.value; }
+                gpWin.open = gpWin.open || {};
+                gpWin.open[el.getAttribute('data-key')] = el.getAttribute('data-gpedopen') !== '1';
+                gpWinDraw();
+                return;
+            }
+            if (a === 'apply') { gpApplyBulk(); }
+        }
+
 
         /** @brief Write the chosen setting to every selected device that reports it - one policy, one value, one confirmation. */
         function gpApplyBulk() {
@@ -451,11 +470,35 @@
         /** @brief The state of the policy window of the bulk editor: the open folder, the chosen policy, its state or value. */
         var gpWin = { tree: null, folder: '', policy: '', state: 'not', value: '' };
 
+        /** @brief Draw the bulk policy window from the state kept in gpWin. The scroll positions survive the redraw. */
         function gpWinDraw() {
             var box = $('bkGtWindow');
             if (!box) { return; }
-            box.innerHTML = gpeditHtml(gpWin.tree, { folder: gpWin.folder, policy: gpWin.policy, state: gpWin.state, value: gpWin.value }, 'bk');
+            var keep = gpeditScrollSave(box);
+            var note = gpWin.note ? '<div class="hint" style="margin-bottom:4px">' + gpWin.note + '</div>' : '';
+            box.innerHTML = note + gpeditHtml(gpWin.tree, { folder: gpWin.folder, policy: gpWin.policy, state: gpWin.state, value: gpWin.value, open: gpWin.open }, 'bk');
+            gpeditScrollRestore(box, keep);
         }
+
+        /** @brief One click in the bulk policy window: open or close a branch, choose a category or a setting, or apply. */
+        function gpWinAct(el) {
+            var a = el.getAttribute('data-gpedact');
+            if (a === 'folder') { gpWin.folder = el.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); return; }
+            if (a === 'policy') { gpWin.policy = el.getAttribute('data-name'); gpWin.state = 'not'; gpWin.value = ''; gpWinDraw(); return; }
+            if (a === 'toggle') {
+                // keep what the admin already chose on the right, before the window is drawn again
+                var rd = document.querySelector('input[data-gpedstate="bk"]:checked');
+                if (rd) { gpWin.state = rd.value; }
+                var vi = document.querySelector('input[data-gpedvalue="bk"]');
+                if (vi) { gpWin.value = vi.value; }
+                gpWin.open = gpWin.open || {};
+                gpWin.open[el.getAttribute('data-key')] = el.getAttribute('data-gpedopen') !== '1';
+                gpWinDraw();
+                return;
+            }
+            if (a === 'apply') { gpApplyBulk(); }
+        }
+
 
         /** @brief Read the stored tree of the first ticked device and open the window. Reads only; writes nothing. */
         function gpShowTree() {
@@ -673,12 +716,8 @@
 
         // one delegated handler for the tree and the buttons of the open option
         $('bkPane').addEventListener('click', function (e) {
-            var gpf = e.target && e.target.closest ? e.target.closest('[data-gpedfolder]') : null;
-            if (gpf && gpf.getAttribute('data-gpedfolder') === 'bk') { gpWin.folder = gpf.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); return; }
-            var gpp = e.target && e.target.closest ? e.target.closest('[data-gpedpol]') : null;
-            if (gpp && gpp.getAttribute('data-gpedpol') === 'bk') { gpWin.policy = gpp.getAttribute('data-name'); gpWin.state = 'not'; gpWin.value = ''; gpWinDraw(); return; }
-            var gpa = e.target && e.target.closest ? e.target.closest('[data-gpedapply]') : null;
-            if (gpa && gpa.getAttribute('data-gpedapply') === 'bk') { gpApplyBulk(); return; }
+            var gpx = e.target && e.target.closest ? e.target.closest('[data-gpedact]') : null;
+            if (gpx && gpx.getAttribute('data-gped') === 'bk') { gpWinAct(gpx); return; }
             var gsh = e.target && e.target.closest ? e.target.closest('[data-gtshow]') : null;
             if (gsh) { gpShowTree(); return; }
             var b = e.target;

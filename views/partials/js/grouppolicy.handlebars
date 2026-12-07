@@ -283,68 +283,119 @@
         }
 
         /** @brief every button of the two policy branches, against the nine routes of this engine. */
+        /** @brief Save the scroll position of the scrollable parts of a window before its content is redrawn. */
+        function gpeditScrollSave(box) {
+            var out = {};
+            if (!box) { return out; }
+            var els = box.querySelectorAll('[data-gpedscroll]');
+            for (var i = 0; i < els.length; i++) { out[els[i].getAttribute('data-gpedscroll')] = els[i].scrollTop; }
+            return out;
+        }
+
+        /** @brief Put the scroll positions back after a redraw, so the tree does not jump to its top on every click. */
+        function gpeditScrollRestore(box, saved) {
+            if (!box || !saved) { return; }
+            var els = box.querySelectorAll('[data-gpedscroll]');
+            for (var i = 0; i < els.length; i++) {
+                var k = els[i].getAttribute('data-gpedscroll');
+                if (saved[k] != null) { els[i].scrollTop = saved[k]; }
+            }
+        }
+
         /**
-         * @brief The policy editor as a group-policy window: folders on the left (the categories of the tree, opened
-         * by a click), the policies of the open folder in the middle, and the chosen policy on the right with its
-         * states (Not configured / Enabled / Disabled, or the values its definition declares). Nothing is typed.
-         * `sel` is the state of the window: { folder, policy } - kept by the caller, changed by the clicks below.
+         * @brief The policy editor as a group-policy window: the tree on the left (Computer and User Configuration,
+         * Administrative Templates, the categories), the settings of the open category in the middle, and the state
+         * of the chosen setting on the right. Every click is an action the caller handles; nothing is typed to choose.
+         * `sel` is the window state: { folder, policy, state, value, open }. `prefix` is 'bk' or 'dev:<node>'.
          */
         function gpeditHtml(tree, sel, prefix) {
+            sel = sel || {};
+            var open = sel.open || {};
+            var P = esc(prefix);
+            var isDev = String(prefix || '').indexOf('dev:') === 0;
+            var devId = isDev ? esc(String(prefix).substring(4)) : '';
+            var act = function (action, extra) {
+                return ' data-gpedact="' + action + '" data-gped="' + P + '"'
+                    + (isDev ? ' data-dlact="gped' + action + '" data-id="' + devId + '"' : '') + (extra || '');
+            };
             if (!tree) { return '<div class="hint">Not read yet - read this device first.</div>'; }
-            var folders = [];
-            ['computer', 'user'].forEach(function (sc) {
-                var part = tree[sc] || { label: sc, folders: [] };
-                (part.folders || []).forEach(function (f) { folders.push({ scope: sc, label: part.label, folder: f }); });
+            var scopes = [
+                { key: 'computer', label: 'Computer Configuration', part: tree.computer || {} },
+                { key: 'user', label: 'User Configuration', part: tree.user || {} }
+            ];
+            var all = [];
+            scopes.forEach(function (s) {
+                (s.part.folders || []).forEach(function (f) { all.push({ scope: s.key, folder: f }); });
             });
-            if (!folders.length) { return '<div class="hint">This device reports no policy yet.</div>'; }
-            var cur = folders.filter(function (x) { return x.scope + '|' + x.folder.name === sel.folder; })[0] || folders[0];
+            if (!all.length) { return '<div class="hint">This device reports no policy yet.</div>'; }
+            var curKey = String(sel.folder || '');
+            var cur = all.filter(function (x) { return x.scope + '|' + x.folder.name === curKey; })[0] || all[0];
+            var curKeyNow = cur.scope + '|' + cur.folder.name;
             var pols = cur.folder.policies || [];
             var chosen = pols.filter(function (p) { return p.name === sel.policy; })[0] || pols[0] || null;
-            var P = esc(prefix);
-            var h = '<div style="display:flex;gap:8px;align-items:flex-start;border:1px solid #d0d7e2;background:#fff">';
-            h += '<div style="width:230px;max-height:420px;overflow:auto;border-right:1px solid #d0d7e2;padding:4px">';
-            folders.forEach(function (x) {
-                var key = x.scope + '|' + x.folder.name;
-                var on = key === (cur.scope + '|' + cur.folder.name);
-                h += '<div data-gpedfolder="' + P + '" data-key="' + esc(key) + '" style="cursor:pointer;padding:3px 6px;' + (on ? 'background:#cfe0f7;' : '') + '">'
-                    + esc(x.label === 'User Configuration' ? 'User: ' : 'Computer: ') + esc(x.folder.name) + ' <span class="hint">(' + esc(String(x.folder.count || 0)) + ')</span></div>';
+
+            var isOpen = function (key) { return open[key] !== false; };
+            var branch = function (key, label, depth, bold) {
+                var o = isOpen(key);
+                return '<div' + act('toggle', ' data-key="' + esc(key) + '" data-gpedopen="' + (o ? '1' : '0') + '"')
+                    + ' style="cursor:pointer;padding:2px 4px 2px ' + (4 + depth * 16) + 'px;white-space:nowrap">'
+                    + '<span style="display:inline-block;width:14px">' + (o ? '&#9662;' : '&#9656;') + '</span>'
+                    + (bold ? '<b>' + esc(label) + '</b>' : esc(label)) + '</div>';
+            };
+            var left = '';
+            scopes.forEach(function (s) {
+                left += branch(s.key, s.label, 0, true);
+                if (!isOpen(s.key)) { return; }
+                left += branch(s.key + '|AT', 'Administrative Templates', 1, false);
+                if (!isOpen(s.key + '|AT')) { return; }
+                (s.part.folders || []).forEach(function (f) {
+                    var key = s.key + '|' + f.name;
+                    var on = key === curKeyNow;
+                    left += '<div' + act('folder', ' data-key="' + esc(key) + '"')
+                        + ' style="cursor:pointer;padding:2px 4px 2px 36px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
+                        + esc(f.name) + ' <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
+                });
             });
-            h += '</div>';
-            h += '<div style="flex:1;max-height:420px;overflow:auto;border-right:1px solid #d0d7e2">';
-            h += '<table style="font-size:12px;width:100%"><thead><tr><th style="text-align:left">Setting</th><th style="text-align:left">State</th></tr></thead><tbody>';
+
+            var h = '<div style="display:flex;gap:8px;align-items:flex-start;border:1px solid #d0d7e2;background:#fff">';
+            h += '<div data-gpedscroll="left" style="width:300px;max-height:420px;overflow:auto;border-right:1px solid #d0d7e2;padding:4px">' + left + '</div>';
+            h += '<div data-gpedscroll="mid" style="flex:1;max-height:420px;overflow:auto;border-right:1px solid #d0d7e2">';
+            h += '<table style="font-size:12px;width:100%"><thead><tr><th style="text-align:left">Setting</th><th style="text-align:left">Writable here</th></tr></thead><tbody>';
             pols.forEach(function (p) {
                 var on = chosen && p.name === chosen.name;
-                h += '<tr data-gpedpol="' + P + '" data-name="' + esc(p.name) + '" style="cursor:pointer;' + (on ? 'background:#cfe0f7;' : '') + '"><td>' + esc(p.display || p.name) + '</td>'
-                    + '<td class="hint">' + (p.writable ? 'writable' : 'read only here') + '</td></tr>';
+                h += '<tr' + act('policy', ' data-name="' + esc(p.name) + '"') + ' style="cursor:pointer;' + (on ? 'background:#cfe0f7;' : '') + '">'
+                    + '<td>' + esc(p.display || p.name) + '</td><td class="hint">' + (p.writable ? 'yes' : 'no') + '</td></tr>';
             });
             h += '</tbody></table></div>';
             h += '<div style="width:300px;padding:6px;font-size:12px">';
-            if (!chosen) { h += '<div class="hint">No setting in this folder.</div>'; }
+            if (!chosen) { h += '<div class="hint">No setting in this category.</div>'; }
             else {
                 h += '<b>' + esc(chosen.display || chosen.name) + '</b><div class="hint">' + esc(chosen.name) + ' - ' + esc(chosen.pclass || '') + '</div>';
-                if (!chosen.writable) { h += '<div class="hint" style="margin-top:6px">This setting cannot be written here: its key is outside the two group-policy roots, or it is a user setting.</div>'; }
-                else {
+                if (!chosen.writable) {
+                    h += '<div class="hint" style="margin-top:6px">This setting cannot be written here: its key is outside the two group-policy roots, or it is a user setting.</div>';
+                } else {
                     var el = (chosen.values || [])[0] || null;
                     var st = sel.state || 'not';
                     var states = [['not', 'Not configured'], ['on', 'Enabled'], ['off', 'Disabled']];
-                    var boolean = el && el.kind === 'boolean';
-                    h += '<div style="margin-top:8px">';
-                    if (boolean) {
+                    if (el && el.kind === 'boolean') {
+                        h += '<div style="margin-top:8px">';
                         states.forEach(function (s) {
                             h += '<label style="display:block"><input type="radio" name="gped-' + P + '" data-gpedstate="' + P + '" value="' + s[0] + '"' + (st === s[0] ? ' checked' : '') + '> ' + esc(s[1]) + '</label>';
                         });
+                        h += '</div>';
+                        h += '<div style="margin-top:8px"><button class="small"' + act('apply') + '>Apply this state</button></div>';
                     } else {
-                        h += '<div class="hint">This setting takes a value. Its definition declares:</div>';
+                        h += '<div class="hint" style="margin-top:8px">This setting takes a value. Its definition declares:</div>';
                         ((el && el.values) || []).forEach(function (v) { h += '<div>' + esc(v.label || '') + ' = ' + esc(v.value) + '</div>'; });
                         h += '<label style="display:block;margin-top:4px">Value: <input type="text" data-gpedvalue="' + P + '" class="filter-input" style="width:140px" value="' + esc(sel.value || '') + '"></label>';
+                        h += '<div style="margin-top:8px"><button class="small"' + act('apply') + '>Apply this value</button></div>';
                     }
-                    h += '</div>';
-                    h += '<div style="margin-top:8px"><button class="small" data-gpedapply="' + P + '" data-help="gp.edapply">' + (boolean ? 'Apply this state' : 'Apply this value') + '</button></div>';
                 }
             }
             h += '</div></div>';
             return h;
         }
+
         /**
          * @brief Show the policy editor tree of ONE device and its progress. Asks the server for the stored tree and
          * the progress of a running read, and asks again every few seconds while the read runs. Stored data only.
@@ -372,16 +423,22 @@
                 }
             }).catch(function (e) { status.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
         }
-        /** @brief Draw the policy window of ONE device from the stored tree. */
+        /** @brief Draw the policy window of ONE device from the stored tree. The scroll positions survive the redraw. */
         function gpedRedraw(id) {
             var box = $('gpedTree-' + id);
             if (!box) { return; }
-            var st = ((window.__gpedWin || {})[id]) || {};
+            var all = (window.__gpedWin = window.__gpedWin || {});
+            all[id] = all[id] || {};
             var tree = ((window.__gpedTree || {})[id]) || null;
-            var folder = st.folder || '';
-            if (!folder && tree) { ['computer', 'user'].forEach(function (sc) { ((tree[sc] || {}).folders || []).forEach(function (f) { if (!folder) { folder = sc + '|' + f.name; } }); }); }
-            box.innerHTML = gpeditHtml(tree, { folder: folder, policy: st.policy || '', state: st.state || 'not', value: st.value || '' }, 'dev:' + id);
+            if (!all[id].folder && tree) {
+                ['computer', 'user'].forEach(function (sc) { ((tree[sc] || {}).folders || []).forEach(function (f) { if (!all[id].folder) { all[id].folder = sc + '|' + f.name; } }); });
+            }
+            var st = all[id];
+            var keep = gpeditScrollSave(box);
+            box.innerHTML = gpeditHtml(tree, { folder: st.folder, policy: st.policy || '', state: st.state || 'not', value: st.value || '', open: st.open || {} }, 'dev:' + id);
+            gpeditScrollRestore(box, keep);
         }
+
 
         /** @brief Write the chosen setting to THIS device, after a confirmation. The device re-checks the roots itself. */
         function gpedApply(id) {
@@ -436,10 +493,20 @@
             // the policy editor of ONE device (v7.3.2): the same tree and the same write as the bulk editor, for this device only
             var edBox = $('gpedTree-' + id), edMsg = $('gpedMsg-' + id);
             var edSay = function (m, ok) { if (edMsg) { edMsg.innerHTML = '<span style="color:' + (ok ? '#1d7a3a' : '#a33') + '">' + esc(m) + '</span>'; } };
-            // the list of several policies on ONE device (v7.3.2): the same validation and the same run as the bulk list, one device
-            // the device policy window (v7.3.8): folder, setting and apply are clicks on the window - nothing is typed
-            if (act === 'gpedfolder') { var dwin = (window.__gpedWin = window.__gpedWin || {}); dwin[id] = dwin[id] || {}; dwin[id].folder = b.getAttribute('data-key'); dwin[id].policy = ''; gpedRedraw(id); return; }
-            if (act === 'gpedpolicy') { var dw2 = (window.__gpedWin = window.__gpedWin || {}); dw2[id] = dw2[id] || {}; dw2[id].policy = b.getAttribute('data-name'); dw2[id].state = 'not'; dw2[id].value = ''; gpedRedraw(id); return; }
+            // the device policy window (v7.3.8): its clicks are handled by gpAct through the data-gpedact attribute
+            if (act === 'gpedfolder') { var dwf = (window.__gpedWin = window.__gpedWin || {}); dwf[id] = dwf[id] || {}; dwf[id].folder = b.getAttribute('data-key'); dwf[id].policy = ''; gpedRedraw(id); return; }
+            if (act === 'gpedpolicy') { var dwp = (window.__gpedWin = window.__gpedWin || {}); dwp[id] = dwp[id] || {}; dwp[id].policy = b.getAttribute('data-name'); dwp[id].state = 'not'; dwp[id].value = ''; gpedRedraw(id); return; }
+            if (act === 'gpedtoggle') {
+                var dwt = (window.__gpedWin = window.__gpedWin || {}); dwt[id] = dwt[id] || {};
+                var rdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedstate="dev:' + id + '"]:checked');
+                if (rdv) { dwt[id].state = rdv.value; }
+                var vdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"]');
+                if (vdv) { dwt[id].value = vdv.value; }
+                dwt[id].open = dwt[id].open || {};
+                dwt[id].open[b.getAttribute('data-key')] = b.getAttribute('data-gpedopen') !== '1';
+                gpedRedraw(id);
+                return;
+            }
             if (act === 'gpedapply') { gpedApply(id); return; }
             if (act === 'gpedrun') {
                 if (!window.confirm('Read the policy definitions of this device and show the tree?\n\nThis reads only - nothing is changed on the device. It takes several minutes, because each category is asked in turn. Progress is shown while it runs.')) { return; }
@@ -451,9 +518,7 @@
                     gpedPoll(id);
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
-                return;
             }
-            if (act === 'gpedapply') { gpedApply(id); return; }
             if (act === 'gpgpo') {
                 if (!window.confirm('Read the applied group policy objects?' + String.fromCharCode(10) + String.fromCharCode(10) + 'This runs gpresult on the device and takes 45 to 84 seconds on a domain member (measured). Nothing is changed.')) { return; }
                 go('gp_gpo', {}, 'Reading the applied GPOs - this takes up to a minute and a half...');

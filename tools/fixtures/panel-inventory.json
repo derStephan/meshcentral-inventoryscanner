@@ -1067,8 +1067,8 @@
    "len": 34
   },
   {
-   "head": "No setting in this folder.",
-   "len": 26
+   "head": "No setting in this category.",
+   "len": 28
   },
   {
    "head": "' + esc(chosen.name) + ' - ' + esc(chosen.pclass || '') + '",

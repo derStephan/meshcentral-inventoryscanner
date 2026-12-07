@@ -2823,3 +2823,15 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a device: the write itself, the previous value it reports, and the number of devices a bulk apply reaches.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.7 -> 7.3.8).
+
+(this release) v7.3.9: policy editor window as a real tree - branches open and close, the position of the tree survives a click, the device side reacts to clicks
+
+- Tree: the window now shows Computer Configuration and User Configuration as branches, each with Administrative Templates, and the categories below it. A branch opens and closes with a click; a closed branch hides its children (gpeditHtml, toggle clicks). Before, every category was one flat line.
+- Position: every click redraws the window. The scroll positions of the tree and of the settings list are saved before the redraw and set again afterwards (gpeditScrollSave, gpeditScrollRestore), so the tree no longer jumps to its top when a folder is chosen.
+- Device window: its clicks (folder, setting, branch, apply) reach their handlers. The previous version sent them under names the device dialog did not route. The device window also keeps the state of a branch and of a chosen state across redraws.
+- Bulk window: clicks go through gpWinAct, which keeps the chosen state and value before a branch is opened or closed.
+- Removed: the "Use in the form" button and its help text, which pointed to the text fields removed in 7.3.8.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP over 123 steps, tools/test-views.js 252, tools/test-panel.js 306 (new: the window is a tree with Computer Configuration, Administrative Templates and categories; a closed branch hides its children; the scrollable parts carry the marker that keeps the position).
+- Not verified in a browser: that the browser keeps the scroll position after a redraw. The tests check that the marker is present, not that the browser restores the position. Also not verified: the click sequence, and the write itself on a device.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.8 -> 7.3.9).
