@@ -2835,3 +2835,12 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified in a browser: that the browser keeps the scroll position after a redraw. The tests check that the marker is present, not that the browser restores the position. Also not verified: the click sequence, and the write itself on a device.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.8 -> 7.3.9).
+
+(this release) v7.3.10: policy editor - a setting with values offers its declared values as a choice, not a text field; the security-settings gap is documented
+
+- Values: a setting that takes a value shows the values its definition declares as a choice (radio buttons), with the current one marked. Before, every such setting showed a free text field, although the definition lists the values (for example AutoPlay: 1 and 2). A setting whose definition names no fixed values says so and offers one number field. The bulk and the device window read the chosen value from the choice.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP over 123 steps, tools/test-views.js 252, tools/test-panel.js 308 (new: a value setting offers its declared values as a choice and no text field; a number without fixed values offers one number field and says so).
+- Known gap, not changed here: the editor reads Administrative Templates (ADMX) only. Security settings (password policy, account lockout, user rights, security options) are stored in GptTmpl.inf and the local security database, not in the policy registry keys this editor reads. They are therefore not shown. Reading them needs an export with secedit on the device, which needs administrator rights; a plan is in the next step, not in this release.
+- Not verified in a browser: the choice itself, and the write of a chosen value on a device.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.9 -> 7.3.10).

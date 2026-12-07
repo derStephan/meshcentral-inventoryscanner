@@ -385,9 +385,18 @@
                         h += '</div>';
                         h += '<div style="margin-top:8px"><button class="small"' + act('apply') + '>Apply this state</button></div>';
                     } else {
-                        h += '<div class="hint" style="margin-top:8px">This setting takes a value. Its definition declares:</div>';
-                        ((el && el.values) || []).forEach(function (v) { h += '<div>' + esc(v.label || '') + ' = ' + esc(v.value) + '</div>'; });
-                        h += '<label style="display:block;margin-top:4px">Value: <input type="text" data-gpedvalue="' + P + '" class="filter-input" style="width:140px" value="' + esc(sel.value || '') + '"></label>';
+                        var offered = ((el && el.values) || []).filter(function (v) { return String(v.value == null ? '' : v.value) !== ''; });
+                        if (offered.length) {
+                            h += '<div class="hint" style="margin-top:8px">Choose the value the definition declares:</div>';
+                            h += '<div style="margin-top:4px">';
+                            offered.forEach(function (v) {
+                                h += '<label style="display:block"><input type="radio" name="gped-' + P + '" data-gpedvalue="' + P + '" value="' + esc(String(v.value)) + '"' + (String(sel.value || '') === String(v.value) ? ' checked' : '') + '> ' + esc(v.label || v.value) + ' (' + esc(String(v.value)) + ')</label>';
+                            });
+                            h += '</div>';
+                        } else {
+                            h += '<div class="hint" style="margin-top:8px">The definition names no fixed values. Type the number to write.</div>';
+                            h += '<label style="display:block;margin-top:4px">Number: <input type="text" inputmode="numeric" data-gpedvalue="' + P + '" class="filter-input" style="width:120px" value="' + esc(sel.value || '') + '"></label>';
+                        }
                         h += '<div style="margin-top:8px"><button class="small"' + act('apply') + '>Apply this value</button></div>';
                     }
                 }
@@ -460,7 +469,7 @@
                 if (s2 === 'not') { say('Nothing written: "Not configured" removes the value. Pick Enabled or Disabled, or remove it on purpose.', false); return; }
                 val = s2 === 'on' ? ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value : ((el.values || []).filter(function (v) { return /disabled/i.test(v.label || ''); })[0] || { value: '0' }).value;
             } else {
-                var inp = box ? box.querySelector('input[data-gpedvalue="dev:' + id + '"]') : null;
+                var inp = box ? box.querySelector('input[data-gpedvalue="dev:' + id + '"]:checked, input[data-gpedvalue="dev:' + id + '"][type="text"]') : null;
                 val = inp ? String(inp.value || '').trim() : '';
                 if (val === '') { say('Nothing written: enter the value (the definition declares the values shown).', false); return; }
             }
@@ -500,7 +509,7 @@
                 var dwt = (window.__gpedWin = window.__gpedWin || {}); dwt[id] = dwt[id] || {};
                 var rdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedstate="dev:' + id + '"]:checked');
                 if (rdv) { dwt[id].state = rdv.value; }
-                var vdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"]');
+                var vdv = document.querySelector('#gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"]:checked, #gpedTree-' + id + ' input[data-gpedvalue="dev:' + id + '"][type="text"]');
                 if (vdv) { dwt[id].value = vdv.value; }
                 dwt[id].open = dwt[id].open || {};
                 dwt[id].open[b.getAttribute('data-key')] = b.getAttribute('data-gpedopen') !== '1';

@@ -1079,8 +1079,12 @@
    "len": 108
   },
   {
-   "head": "This setting takes a value. Its definition declares:",
-   "len": 52
+   "head": "Choose the value the definition declares:",
+   "len": 41
+  },
+  {
+   "head": "The definition names no fixed values. Type the number to write.",
+   "len": 63
   },
   {
    "head": "this device is offline - everything below is the last stored read.",

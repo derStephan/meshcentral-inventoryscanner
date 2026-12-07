@@ -3069,5 +3069,14 @@ try {
         check('v7.3.9 the scrollable parts carry a marker, so the scroll position survives a redraw',
             treeWin.indexOf('data-gpedscroll="left"') >= 0 && treeWin.indexOf('data-gpedscroll="mid"') >= 0);
     } catch (e) { check('v7.3.9 the window renders as a tree', false, String((e && e.message) || e)); }
+    // v7.3.10: a setting that takes a value offers the values its definition declares as a choice, not a text field
+    try {
+        const valWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'AutoPlay', count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay festlegen', pclass: 'Both', key: 'k', writable: true, types: [{ valueName: 'NoAutoRun', type: 'dword' }], values: [{ id: 'v', kind: 'enum', valueName: 'NoAutoRun', values: [{ label: 'Keine AutoAusfuehren-Befehle ausfuehren', value: '1' }, { label: 'AutoAusfuehren-Befehle automatisch ausfuehren', value: '2' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|AutoPlay', policy: 'NoAutorun', state: 'not', value: '2', open: {} }, 'bk');
+        check('v7.3.10 a value setting offers its declared values as a choice (radio), with the chosen one marked, and no text field',
+            valWin.indexOf('type="radio"') >= 0 && valWin.indexOf('value="2" checked') >= 0 && valWin.indexOf('value="1"') >= 0 && valWin.indexOf('type="text"') < 0);
+        const freeWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'X', count: 1, time: '', policies: [{ name: 'SetLimit', display: 'Limit', pclass: 'Machine', key: 'k', writable: true, types: [], values: [{ id: 'b', kind: 'decimal', valueName: 'Limit', values: [] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|X', policy: 'SetLimit', state: 'not', open: {} }, 'bk');
+        check('v7.3.10 a number without fixed values says so and offers one number field - not a silent empty field',
+            freeWin.indexOf('names no fixed values') >= 0 && freeWin.indexOf('type="text"') >= 0);
+    } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

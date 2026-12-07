@@ -426,7 +426,7 @@
             if (a === 'toggle') {
                 var rd = document.querySelector('#bkGtWindow input[data-gpedstate="bk"]:checked');
                 if (rd) { gpWin.state = rd.value; }
-                var vi = document.querySelector('#bkGtWindow input[data-gpedvalue="bk"]');
+                var vi = document.querySelector('#bkGtWindow input[data-gpedvalue="bk"]:checked, #bkGtWindow input[data-gpedvalue="bk"][type="text"]');
                 if (vi) { gpWin.value = vi.value; }
                 gpWin.open = gpWin.open || {};
                 gpWin.open[el.getAttribute('data-key')] = el.getAttribute('data-gpedopen') !== '1';
@@ -455,7 +455,7 @@
                 if (st === 'not') { showMsg('bkMsg', 'Nothing was written: "Not configured" removes the value from the selected devices, so pick Enabled or Disabled, or use Remove explicitly.', false); return; }
                 val = st === 'on' ? ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value : ((el.values || []).filter(function (v) { return /disabled/i.test(v.label || ''); })[0] || { value: '0' }).value;
             } else {
-                var inp = document.querySelector('input[data-gpedvalue="bk"]');
+                var inp = document.querySelector('#bkGtWindow input[data-gpedvalue="bk"]:checked, #bkGtWindow input[data-gpedvalue="bk"][type="text"]');
                 val = inp ? String(inp.value || '').trim() : '';
                 if (val === '') { showMsg('bkMsg', 'Nothing was written: enter the value first (the definition declares the values shown in the window).', false); return; }
             }
@@ -489,7 +489,7 @@
                 // keep what the admin already chose on the right, before the window is drawn again
                 var rd = document.querySelector('input[data-gpedstate="bk"]:checked');
                 if (rd) { gpWin.state = rd.value; }
-                var vi = document.querySelector('input[data-gpedvalue="bk"]');
+                var vi = document.querySelector('#bkGtWindow input[data-gpedvalue="bk"]:checked, #bkGtWindow input[data-gpedvalue="bk"][type="text"]');
                 if (vi) { gpWin.value = vi.value; }
                 gpWin.open = gpWin.open || {};
                 gpWin.open[el.getAttribute('data-key')] = el.getAttribute('data-gpedopen') !== '1';
