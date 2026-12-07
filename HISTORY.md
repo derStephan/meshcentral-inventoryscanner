@@ -2762,3 +2762,18 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 Not verified against a real device or in a browser: the read of all categories on a device (its duration and the tree it produces), the gpupdate timer on a real fleet, and the removed interval field on a server with a saved value.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.2 -> 7.3.3).
+
+(this release) v7.3.4: read all policies of a device in one run - parsed once on the device, split at once on the server, one file per device
+
+- Read: the policy definitions are parsed ONCE per device. The old read ran one device script per category (384 runs), and every run parsed all 224 policy definition files again. The new run (gpBuildAllPoliciesScript, kind allpolicies) parses the folder once and answers every policy with its category. It runs at the lowered process priority of its kind (allpolicies is in LOW_PRIORITY_KINDS) and with the slow watchdog.
+- Server, not kept in memory: the answer is split at once (gpHandleResponse, kind allpolicies). Definitions go into the shared catalogue ONCE (peStoreCategoryCatalogue), the device keeps references per category in its tree file. The shared record keeps only a summary per device (peSummaryForAll: time, policy count, category count, whether the answer was cut).
+- Storage: group-policies.json was rewritten as a whole on every save, so one device's answer rewrote the state of the whole fleet. Each device now has its own file (group-policies/<node>.json), and a save writes only the device that changed (gpSaveResults(key)). The old file is read once when no per-device file exists, and is never written again. A test measured that a save of one device leaves the other device's file untouched and a restart reads all of them.
+- Removed: the census-then-categories chain (peOnCensus, peReadNextCategory, the 500 ms gap constant). Nothing calls them any more; a test asserts they are gone.
+- Bound: GP_MAX_ADMX_ALL = 4000 policies per answer (the system holds 3560). A cut answer is marked (allPoliciesTruncated) and logged, never silent.
+- Watchdog: the all-policies run has the slow watchdog (GP_SLOW_TIMEOUT_MS), because parsing 224 files can take longer than a single category read did.
+- Fixed in this release: a device that was being read stayed busy when the answer could not be split (the finish note now releases it in every case).
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1691 PASS + 11 SKIP over 121 steps (new: one run split into two categories with the right policies, the shared record holds a summary only, every definition is in the catalogue once, the device is released after the answer, the run is low priority with the slow watchdog; a save writes only the device it belongs to; the old chain is gone; the state file check uses the per-device file), tools/test-views.js 252, tools/test-panel.js 302.
+- Not measured on a real device: the duration of the single run on a Windows machine, the size of the answer, and the lowered priority in practice. The claim that one parse is faster than 384 is from the code path, not a measurement.
+- Known open point: the shared route hook (ws.routeAgentCommand) is installed per webserver, so two plugin instances in one process share it. The tests were protected by placing the all-policies check last; the root cause is not fixed here.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.3 -> 7.3.4).

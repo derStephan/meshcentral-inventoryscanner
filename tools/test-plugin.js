@@ -7163,7 +7163,7 @@ steps.push(function (next) {
                 var rec = oG.gpResults['g1'] || {};
                 check('v6.4.0 gp answer: consumed, stored per node, the session released and the state file written',
                     consumed === true && (rec.values || []).length === 2 && rec.total === 214 && rec.listTime !== '' &&
-                    oG.gpPending['node//g1'] == null && fs.existsSync(oG.gpResultsPath), rec.total);
+                    oG.gpPending['node//g1'] == null && fs.existsSync(oG.gpResultFile(oG.safeNodeDir('node//g1'))), rec.total);
                 check('v6.4.0 gp answer: the joined policy definition, the registry kind and the localized account survive the base64 transport',
                     rec.values[0].policy === 'AppCompatTurnOffProgramInventory' && rec.values[0].admx === 'AppCompat.admx' &&
                     rec.values[0].pclass === 'Machine' && rec.values[0].kind === 'DWord' && rec.values[1].policy === '' &&
@@ -11303,9 +11303,8 @@ steps.push(function (next) {
         oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var clDone = [];
-    oPE.peOnCensus(PEN, { admxCategories: [{ name: 'Search' }, { name: 'DataCollection' }] });
-    check('v7.2.1 the category census starts the category reads in order - the first category is asked, and the rest wait for it',
-        oPE.peReadPending[PEN] == null || oPE.peReadPending[PEN].categories.join(',') === 'Search,DataCollection' || oPE.peReadPending[PEN].stage !== 'categories');
+    check('v7.3.4 the read of all policies is ONE run - the census-then-categories chain is gone from the code',
+        typeof oPE.peOnCensus !== 'function' && typeof oPE.peReadNextCategory !== 'function' && typeof oPE.gpBuildAllPoliciesScript === 'function');
     // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
     oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };
@@ -11392,7 +11391,38 @@ process.on('exit', function (code) {
 (function run(i) {
     if (i >= steps.length) {
         stepsDone = steps.length;
-        console.log(failures === 0 ? '\ntest-plugin: ALL PASSED' : '\ntest-plugin: ' + failures + ' FAILURE(S)');
+            // ---------- 5c. one run for every policy (v7.3.4): parsed once, split at once, the record keeps only a summary ----------
+    // The answer is fed straight into gpHandleResponse with a pending entry of kind allpolicies - no device, no dispatch,
+    // so the shared route hook is not touched (see the gpupdate timer note above).
+    var dpAP = workdir.tmpDir('ap-' + Date.now()); fs.mkdirSync(dpAP, { recursive: true });
+    // a webserver WITHOUT routeAgentCommand: the route hook of the shared server is not installed by this instance
+    var oAP = factory({ parent: { db: { GetAllType: function (t, cb) { cb(null, []); }, Get: function (id, cb) { cb(null, []); } }, datapath: dpAP, debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+    var apNode = 'node//ap1';
+    var apAnswer = { lang: 'de-DE', files: 2, policies: 3, truncated: false, error: '', hits: [
+        { name: 'AllowTelemetry', display: 'Telemetrie', admx: 'DataCollection.admx', pclass: 'Machine', key: 'Software\\Policies\\Microsoft\\Windows\\DataCollection', valueNames: ['AllowTelemetry'], listOn: '', listOff: '', options: [{ id: 'x', kind: 'decimal', valueName: 'AllowTelemetry', implied: false, values: [{ label: 'Aus', value: '0' }] }], category: 'DataCollection' },
+        { name: 'DisableOneDrive', display: 'OneDrive', admx: 'SkyDrive.admx', pclass: 'Machine', key: 'Software\\Policies\\Microsoft\\Windows\\OneDrive', valueNames: ['DisableFileSyncNGSC'], listOn: '', listOff: '', options: [], category: 'OneDrive' },
+        { name: 'AllowCortana', display: 'Cortana', admx: 'Search.admx', pclass: 'Machine', key: 'Software\\Policies\\Microsoft\\Windows\\Windows Search', valueNames: ['AllowCortana'], listOn: '', listOff: '', options: [], category: 'DataCollection' }
+    ] };
+    oAP.gpPending[apNode] = { nodeid: apNode, sid: 'invscanner-gp-x', since: Date.now(), kind: 'allpolicies', platform: 'windows' };
+    oAP.peReadPending = oAP.peReadPending || {};
+    var apFinished = null;
+    oAP.peReadPending[apNode] = { finish: function (note) { apFinished = note; }, stage: 'all', since: Date.now() };
+    oAP.gpHandleResponse(apNode, { result: oAP.GP_MARKER + Buffer.from(JSON.stringify(apAnswer), 'utf8').toString('base64') + String.fromCharCode(13, 10) });
+    var apTree = oAP.peLoadTreeFile(apNode);
+    check('v7.3.4 one run: the answer is split by category into the device tree - two categories, each policy under its own',
+        apTree != null && Object.keys(apTree.categories).sort().join(',') === 'DataCollection,OneDrive' &&
+        apTree.categories.DataCollection.policies.length === 2 && apTree.categories.OneDrive.policies.length === 1);
+    var apShared = (oAP.gpResults || {})[oAP.safeNodeDir(apNode)] || {};
+    check('v7.3.4 one run: the shared record keeps a SUMMARY only - no policy definitions, no hits',
+        apShared.allPoliciesCount === 3 && apShared.allPoliciesCategories === 2 && apShared.admxHits === undefined && apShared.categoryHits === undefined);
+    var apCat = oAP.peCatalogLoad();
+    check('v7.3.4 one run: every definition is in the shared catalogue ONCE, with its key',
+        Object.keys(apCat.policies).length === 3 && Object.keys(apCat.policies).every(function (k) { return apCat.policies[k].name; }));
+    check('v7.3.4 one run: the device is released when the answer is in - it can be read again',
+        apFinished !== null && oAP.peReadPending[apNode] === undefined && oAP.gpPending[apNode] === undefined);
+    check('v7.3.4 one run: the all-policies run runs at the lowered process priority of its kind',
+        oAP.lowPriorityKind('allpolicies') === true && oAP.gpTimeoutMs('allpolicies') === oAP.GP_SLOW_TIMEOUT_MS);
+console.log(failures === 0 ? '\ntest-plugin: ALL PASSED' : '\ntest-plugin: ' + failures + ' FAILURE(S)');
         process.exit(failures === 0 ? 0 : 1);
     }
     var once = false;
