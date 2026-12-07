@@ -1031,6 +1031,14 @@
    "len": 161
   },
   {
+   "head": "read ' + esc(fmtLocal(d.secTime)) + ' &middot; exit ' + esc(String(d.secExit)) +",
+   "len": 207
+  },
+  {
+   "head": "' + esc(sec) + ' (' + keys.length + ')",
+   "len": 38
+  },
+  {
    "head": "read ' + esc(fmtLocal(d.gpoTime)) + ' &middot; report of ' + esc(d.gpoReadTime |",
    "len": 316
   },

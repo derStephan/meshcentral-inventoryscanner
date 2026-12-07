@@ -558,7 +558,8 @@
                     key: 'policy', label: 'Group policy', items: [
                         { key: 'gplocal', label: 'Policy values', help: 'br.gplocal', ok: isWin, why: 'Group policy is a Windows facility: a Linux device has no registry policies, no ADMX definitions and no gpupdate.' },
                         { key: 'gpeditor', label: 'Policy editor (the whole tree)', help: 'br.gpeditor', ok: isWin, why: 'The policy editor is a Windows facility: a Linux device has no Administrative Templates to edit.' },
-                        { key: 'gpgpo', label: 'Applied GPOs', help: 'br.gpgpo', ok: isWin, why: 'Which group policy objects a device applies is a Windows (and domain) concept - there is no equivalent report on Linux.' }
+                        { key: 'gpgpo', label: 'Applied GPOs', help: 'br.gpgpo', ok: isWin, why: 'Which group policy objects a device applies is a Windows (and domain) concept - there is no equivalent report on Linux.' },
+                        { key: 'gpsec', label: 'Security settings', help: 'br.gpsec', ok: isWin, why: 'Security settings (password policy, account lockout, user rights) are a Windows facility: a Linux device has no secedit and no such export.' }
                     ]
                 },
                 {
@@ -755,6 +756,7 @@
                 case 'gplocal': return gpLocalPane(dev, dlg.gp || {});
                 case 'gpeditor': return gpEditorPane(dev, dlg.gp || {});
                 case 'gpgpo': return gpGpoPane(dev, dlg.gp || {});
+                case 'gpsec': return gpSecPane(dev, dlg.gp || {});
                 case 'srp': return srSrpPane(dev, dlg.sr || {});
                 case 'srtest': return srTestPane(dev, dlg.sr || {});
                 case 'applocker': return srAlPane(dev, dlg.sr || {});

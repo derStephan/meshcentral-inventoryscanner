@@ -50,7 +50,7 @@ const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
-    'gpLocalPane', 'gpGpoPane', 'gpEditorPane', 'gpHitsHtml', 'gpKindText',
+    'gpLocalPane', 'gpGpoPane', 'gpSecPane', 'gpEditorPane', 'gpHitsHtml', 'gpKindText',
     'srSrpPane', 'srAlPane', 'srTestBox', 'srLevelWord', 'srModeWord', 'srSidText', 'srRightsNote', 'srFilterRows',
     'bkTree', 'bkExplain', 'dpData', 'dpRender', 'dpSelection', 'DL_DEVLOGS', 'drCheckText', 'drLastText', 'netIpNum',
     'netIfaceOptions', 'tskHex', 'syRenderEvents',
@@ -1829,7 +1829,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 33 branches in 14 groups (v7.3.2: the policy editor branch joins the group policy group)', keys.length === 33 && tree.length === 14, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 34 branches in 14 groups (v7.3.13: the security settings branch joins the group policy group; v7.3.2: the policy editor branch joins it too)', keys.length === 34 && tree.length === 14, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -2028,6 +2028,11 @@ try {
         inv.gpLocalPane(WIN, { data: null }).indexOf('about two seconds') >= 0
         && inv.gpLocalPane(WIN, { data: null }).indexOf('changes nothing') >= 0
         && inv.gpLocalPane(WIN, { data: null }).indexOf('Read the policies now') >= 0);
+    check('v7.3.13 security settings: a device never read shows the read button and says that nothing is written',
+        inv.gpSecPane(WIN, { data: null }).indexOf('data-dlact="gpsec"') >= 0 && inv.gpSecPane(WIN, { data: null }).indexOf('Nothing is written') >= 0 && inv.gpSecPane(WIN, { data: null }).indexOf('not read yet') >= 0);
+    const secHtml = inv.gpSecPane(WIN, { data: { secTime: '2026-12-07T10:00:00Z', secExit: 0, secAdmin: false, secError: '', sections: { 'System Access': { MinimumPasswordLength: '8', LockoutBadCount: '5' }, 'Privilege Rights': { SeShutdownPrivilege: '*S-1-5-32-544' } } } });
+    check('v7.3.13 security settings: both sections are listed setting by setting, and a missing administrator right is named instead of hidden',
+        secHtml.indexOf('System Access') >= 0 && secHtml.indexOf('MinimumPasswordLength') >= 0 && secHtml.indexOf('Privilege Rights') >= 0 && secHtml.indexOf('SeShutdownPrivilege') >= 0 && secHtml.indexOf('no administrator rights') >= 0);
     check('the outcome of the last change is reported per operation, including both refusals the device really gave',
         paneEl.innerHTML.indexOf('without administrator rights') >= 0 && paneEl.innerHTML.indexOf('this value is not there') >= 0
         && paneEl.innerHTML.indexOf('refused') >= 0);
@@ -3080,6 +3085,18 @@ try {
         const nowWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'AutoPlay', count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay festlegen', pclass: 'Both', key: 'k', writable: true, current: { valueName: 'NoAutoRun', value: '2', kind: 'dword' }, types: [{ valueName: 'NoAutoRun', type: 'dword' }], values: [{ id: 'v', kind: 'enum', valueName: 'NoAutoRun', values: [{ label: 'Keine', value: '1' }, { label: 'Auto', value: '2' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|AutoPlay', policy: 'NoAutorun', state: 'not', open: {} }, 'dev:node//x');
         check('v7.3.12 the setting shows the value the device has now (as of the last read)',
             nowWin.indexOf('Now on this device') >= 0 && nowWin.indexOf('<b>2</b>') >= 0);
+        const nestWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [
+            { name: 'WindowsComponents', display: 'Windows-Komponenten', path: [], depth: 0, count: 0, time: '', policies: [] },
+            { name: 'AutoPlay', display: 'AutoPlay-Richtlinien', path: [{ name: 'WindowsComponents', display: 'Windows-Komponenten' }], depth: 1, count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay festlegen', pclass: 'Both', key: 'k', writable: true, types: [], values: [] }] }
+        ] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|AutoPlay', policy: 'NoAutorun', state: 'not', open: {} }, 'dev:node//x');
+        check('v7.3.13 the tree nests: a child category is indented under its parent and shows its display name',
+            nestWin.indexOf('Windows-Komponenten') >= 0 && nestWin.indexOf('AutoPlay-Richtlinien') >= 0 && nestWin.indexOf('padding:2px 4px 2px 52px') >= 0);
+        const nestClosed = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [
+            { name: 'WindowsComponents', display: 'Windows-Komponenten', path: [], depth: 0, count: 0, time: '', policies: [] },
+            { name: 'AutoPlay', display: 'AutoPlay-Richtlinien', path: [{ name: 'WindowsComponents', display: 'Windows-Komponenten' }], depth: 1, count: 1, time: '', policies: [] }
+        ] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|WindowsComponents', policy: '', state: '', open: { 'computer|WindowsComponents': false } }, 'dev:node//x');
+        check('v7.3.13 a closed parent hides its children, as gpedit.msc does',
+            nestClosed.indexOf('AutoPlay-Richtlinien') < 0 && nestClosed.indexOf('Windows-Komponenten') >= 0);
     } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

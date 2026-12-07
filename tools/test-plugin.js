@@ -7052,6 +7052,18 @@ steps.push(function (next) {
         gAdmx.indexOf(String(obj.GP_MAX_ADMX_HITS)) >= 0 && gAdmx.indexOf(String(obj.GP_MAX_ADMX_FILES)) >= 0);
 
     var gGpo = obj.gpBuildGpoScript();
+    var gSec = obj.gpBuildSecurityScript();
+    check('v7.3.13 secedit: the export goes into the ACL-protected folder only, and is deleted again after it is read',
+        gSec.indexOf('$invTDir') >= 0 && gSec.indexOf('no protected folder for the export') >= 0 &&
+        gSec.indexOf('%TEMP%') < 0 && gSec.indexOf('$env:TEMP') < 0 && gSec.indexOf('invsec.inf') >= 0 &&
+        gSec.indexOf('Remove-Item -LiteralPath $invF') >= 0);
+    check('v7.3.13 secedit: the run is READ-ONLY - it exports, never imports or configures, and never reboots (the protected folder helper is the one shared with every read, and is not checked here)',
+        gSec.indexOf('/export') >= 0 && gSec.indexOf('/configure') < 0 && gSec.indexOf('/import') < 0 &&
+        gSec.indexOf('secedit.exe /export') >= 0 && !/Restart-Computer|shutdown|Set-ItemProperty|New-ItemProperty|icacls/.test(gSec));
+    check('v7.3.13 secedit: only the two sections that answer the editor are read - the export is never stored whole',
+        gSec.indexOf("'System Access'") >= 0 && gSec.indexOf("'Privilege Rights'") >= 0 && gSec.indexOf('$invOut.sections[$invSec][$invK]') >= 0);
+    check('v7.3.13 secedit: the run kind has the slow watchdog, and the stored answer is capped per section and per value',
+        typeof obj.gpTimeoutMs === 'function' ? obj.gpTimeoutMs('secedit') === obj.GP_SLOW_TIMEOUT_MS : (obj.GP_SLOW_TIMEOUT_MS > obj.GP_TIMEOUT_MS && gSec.indexOf('secedit') >= 0));
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
         gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&

@@ -171,6 +171,40 @@
         }
 
         /**
+         * @brief Branch three: the security settings of this device (v7.3.13) - the password policy, the account lockout
+         * and the user rights, read by `secedit /export` on the device. Read-only; nothing is written. The user rights
+         * list SIDs, because identities are SIDs in this plugin - a name is not resolved here.
+         */
+        function gpSecPane(device, gp) {
+            var d = gp && gp.data;
+            var id = esc(device.id);
+            var off = device.online ? '' : ' disabled';
+            var h = '<div class="msec wide"><h4>Security settings (password, lockout, user rights)</h4>' + gpOfflineNote(device);
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpsec" data-id="' + id + '" data-help="gp.sec"' + off + '>Read the security settings now</button>'
+                + '<span class="hint">exports the settings with <code>secedit</code> on the device and reads two sections. Nothing is written. The file is deleted again.</span></div>';
+            if (!d || !d.secTime) {
+                return h + '<div class="hint">not read yet.</div></div>';
+            }
+            h += '<div class="hint">read ' + esc(fmtLocal(d.secTime)) + ' &middot; exit ' + esc(String(d.secExit)) + ' &middot; '
+                + (d.secAdmin ? 'run with administrator rights' : '<b style="color:#a33">no administrator rights - the export may be incomplete</b>') + '</div>';
+            if (d.secError) { h += '<div class="hint" style="color:#a33">' + esc(d.secError) + '</div>'; }
+            var secs = d.sections || {};
+            var names = Object.keys(secs);
+            if (!names.length) { return h + '<div class="hint">no section was read.</div></div>'; }
+            names.forEach(function (sec) {
+                var entries = secs[sec] || {};
+                var keys = Object.keys(entries);
+                h += '<div class="hint" style="margin-top:6px"><b>' + esc(sec) + '</b> (' + keys.length + ')</div>';
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Setting</th><th style="cursor:default">Value</th></tr></thead><tbody>';
+                keys.forEach(function (k) {
+                    h += '<tr><td>' + esc(k) + '</td><td>' + gpValueCell(entries[k]) + '</td></tr>';
+                });
+                h += '</tbody></table></div>';
+            });
+            return h + '</div>';
+        }
+        /**
          * @brief Branch two: the group policy objects this device applies, from `gpresult /x`. A slow read of its
          * own (45-84 s measured on a domain member), so it is a button and never automatic - and it needs rights
          * the agent may not have, which the answer then says instead of showing an empty list.
@@ -351,9 +385,24 @@
                 (s.part.folders || []).forEach(function (f) {
                     var key = s.key + '|' + f.name;
                     var on = key === curKeyNow;
+                    // the nesting of gpedit.msc (v7.3.13): a folder is shown only when every ancestor is open
+                    var path = f.path || [];
+                    var hidden = false;
+                    for (var q = 0; q < path.length; q++) {
+                        var anc = s.key + '|' + path[q].name;
+                        if (open[anc] === false) { hidden = true; break; }
+                    }
+                    if (hidden) { return; }
+                    var hasKids = (s.part.folders || []).some(function (g) { return (g.path || []).some(function (x) { return x.name === f.name; }); });
+                    var indent = 36 + (path.length * 16);
+                    if (hasKids) {
+                        left += '<div' + act('toggle', ' data-key="' + esc(s.key + '|' + f.name) + '" data-gpedopen="' + (isOpen(s.key + '|' + f.name) ? '1' : '0') + '"')
+                            + ' style="cursor:pointer;padding:2px 4px 2px ' + indent + 'px;white-space:nowrap">'
+                            + (isOpen(s.key + '|' + f.name) ? '&#9662; ' : '&#9656; ') + esc(f.display || f.name) + '</div>';
+                    }
                     left += '<div' + act('folder', ' data-key="' + esc(key) + '"')
-                        + ' style="cursor:pointer;padding:2px 4px 2px 36px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
-                        + esc(f.name) + ' <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
+                        + ' style="cursor:pointer;padding:2px 4px 2px ' + indent + 'px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
+                        + esc(f.display || f.name) + ' <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
                 });
             });
 
@@ -536,6 +585,11 @@
                     edSay('Reading started. The tree appears here when every category has answered.', true);
                     gpedPoll(id);
                 }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpsec') {
+                if (!window.confirm('Read the security settings of this device?' + String.fromCharCode(10) + String.fromCharCode(10) + 'This exports the password policy, the account lockout and the user rights with secedit and reads them. Nothing is written. It takes a few seconds.')) { return; }
+                go('gp_secedit', {}, 'Reading the security settings - a few seconds...');
                 return;
             }
             if (act === 'gpgpo') {
