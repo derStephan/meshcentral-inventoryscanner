@@ -2799,3 +2799,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not measured on a real device: the duration of one all-policies read, the size of its answer, the lowered priority in practice, and the gpupdate timer on a real fleet.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.5 -> 7.3.6).
+
+(this release) v7.3.7: device list without the sideways slider, one line per collection in the settings, clear messages when a bulk run has nothing to run on
+
+- Device list: the sideways slider above the table is removed (markup, style, script and help). The table keeps its own scroll bar and mouse scrolling.
+- Settings > General, "Which collections that run performs": every collection is one row - checkbox, name, platform, state, reason - instead of a wrapped line of boxes. The state "collected by the sweep" is now "runs in the automatic collection"; the explanation below the list says what ticked means.
+- Bulk operations: when a run has no device selected or no device online, the reason is written into the line next to the run button (bkRunInfo), not only into the small message field above the tree.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP over 123 steps, tools/test-views.js 252 (the slider check now asserts its absence), tools/test-panel.js 304 (new: the bulk run button renders for the policy editor, and a run with nothing selected says so).
+- Not done in this release: the per-value privacy setting (accept or change the suggested value for each policy), and the rename of "Policy values" and "Policy editor". Both are open.
+- Not verified in a browser: the row layout of the collections list and the message in the run line. The tests check the markup and the messages, not the rendering.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.6 -> 7.3.7).

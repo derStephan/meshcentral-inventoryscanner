@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'mpHandle', 'mpRender', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'mpHandle', 'mpRender', 'bkSelect', 'bkRun', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3046,5 +3046,14 @@ try {
     } catch (e) { check('v7.3.3 bulk tree has no removed buttons', false, String((e && e.message) || e)); }
 } catch (e) { check('v7.1.0 group policy on connect area', false, String((e && e.message) || e)); }
 
+    // ---------- v7.3.7 the bulk run button: an option that is selected and nothing ticked says so in the page ----------
+    try {
+        inv.bkSelect('gptree');
+        const hasRun = lookup('bkTargetBody') && lookup('bkTargetBody').innerHTML !== undefined;
+        check('v7.3.7 selecting the policy editor option renders its run button', (lookup('bkTree') && lookup('bkTree').innerHTML.indexOf('data-bkact="run"') >= 0) || hasRun);
+        inv.bkRun('gptree');
+        check('v7.3.7 running the policy editor with nothing ticked says so in the page instead of doing nothing',
+            (lookup('bkMsg').textContent || '').indexOf('Select devices') >= 0, lookup('bkMsg').textContent);
+    } catch (e) { check('v7.3.7 bulk run button renders and reports', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

@@ -20,7 +20,7 @@
                 'no-answer': 'the engine never answered', error: 'error', refused: 'refused',
                 'not-run': 'not reached', waiting: 'waiting for the device', running: 'running',
                 skipped: 'skipped', done: 'done', failed: 'failed', 'nothing-to-do': 'nothing to do',
-                included: 'collected by the sweep', unticked: 'not selected',
+                included: 'runs in the automatic collection', unticked: 'not selected',
                 'own-schedule': 'already automated on its own', 'switched-off': 'its engine is switched off'
             }[s] || s || '?';
         }
@@ -177,16 +177,19 @@
             if (!host) { return; }
             var h = '';
             ((ans && ans.collections) || []).forEach(function (s) {
-                h += '<label class="dlselall" data-help="set.icinc"><input type="checkbox" class="ic-inc" value="' + esc(s.key) + '"'
-                    + (s.ticked ? ' checked' : '') + '> ' + esc(s.label)
-                    + ' <span class="hint">' + ((s.win && s.nix) ? '' : ((s.win ? '(Windows only) ' : '(Linux only) ')) + icStateWord(s.state)) + '</span>'
-                    + (s.reason ? '<div class="hint" style="margin:-2px 0 4px 22px">' + esc(s.reason) + '</div>' : '')
-                    + '</label>';
+                var platform = (s.win && s.nix) ? 'Windows and Linux' : (s.win ? 'Windows only' : 'Linux only');
+                h += '<div class="ic-row" style="display:flex;gap:8px;align-items:baseline;margin:2px 0">'
+                    + '<label style="min-width:260px"><input type="checkbox" class="ic-inc" value="' + esc(s.key) + '"'
+                    + (s.ticked ? ' checked' : '') + '> ' + esc(s.label) + '</label>'
+                    + '<span class="hint" style="min-width:150px">' + esc(platform) + '</span>'
+                    + '<span style="min-width:200px">' + icStateHtml(s.state) + '</span>'
+                    + (s.reason ? '<span class="hint">' + esc(s.reason) + '</span>' : '')
+                    + '</div>';
             });
-            h += '<div class="hint" style="margin-top:6px">Runs that are never part of a collection, each with its reason, are listed under Devices &gt; Bulk operations &gt; Information collection and in the device\'s Manage dialog.</div>';
+            h += '<div class="hint" style="margin-top:8px">Ticked means: this collection runs in the automatic collection. '
+                + 'A collection that runs on its own schedule is not run twice. Runs that are never automatic are listed with their reasons under Devices &gt; Bulk operations &gt; Information collection.</div>';
             host.innerHTML = h;
         }
-
         /**
          * @brief What the settings save sends for the include list - and, importantly, when it sends NOTHING.
          * `doSaveSettings` is shared by several panels, and a panel that never filled this list must not wipe it:

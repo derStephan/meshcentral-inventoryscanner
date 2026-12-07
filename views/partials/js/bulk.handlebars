@@ -478,11 +478,12 @@
             var item = bkItem(key);
             if (!item) { return; }
             var sel = dpSelection('bkTargetBody');
-            if (sel.nodeIds.length === 0) { showMsg('bkMsg', 'Select devices or whole locations first.', false); return; }
+            if (sel.nodeIds.length === 0) { showMsg('bkMsg', 'Select devices or whole locations first.', false); if ($('bkRunInfo')) { $('bkRunInfo').textContent = 'Nothing started: no device is selected yet. Tick devices or a location first.'; } return; }
             var ids = item.online ? sel.onlineIds : sel.nodeIds;
             var skipped = sel.nodeIds.length - ids.length;
             if (item.online && ids.length === 0) {
                 showMsg('bkMsg', 'None of the selected devices is online - this option needs the device to answer.', false);
+                if (bkRunInfo) { bkRunInfo.textContent = 'Nothing started: no selected device is online.'; }
                 return;
             }
             var csv = ids.join(',');

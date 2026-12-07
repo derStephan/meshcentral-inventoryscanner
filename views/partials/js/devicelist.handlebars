@@ -437,7 +437,6 @@
             }
             if (html === '') { html = '<tr><td colspan="18" style="color:#888">No devices found.</td></tr>'; }
             $('dlDeviceBody').innerHTML = html;
-            if (dlApp.syncHScroll) { dlApp.syncHScroll(); }
             var ri = $('dlRunInfo'); if (ri) { ri.textContent = dlApp.devices.length + ' device(s)' + (dlApp.filter ? ', filtered' : '') + '.'; }
             var heads = document.querySelectorAll('#tab-devicelist th[data-dlkey]');
             for (var h = 0; h < heads.length; h++) {
@@ -1258,20 +1257,6 @@
 
         // the dialog is closed by its button, by a click beside it, by Escape and by leaving the view; it
         // holds no state of its own - the fetched answers stay cached, so reopening a device is instant
-        (function () {
-            var host = $('dlScrollHost'), bar = $('dlHScroll');
-            if (!host || !bar) { return; }
-            var sync = function () {
-                var max = Math.max(0, host.scrollWidth - host.clientWidth);
-                bar.max = String(max);
-                bar.value = String(Math.min(host.scrollLeft, max));
-                bar.disabled = (max === 0);
-            };
-            bar.addEventListener('input', function () { host.scrollLeft = Number(bar.value); });
-            host.addEventListener('scroll', function () { bar.value = String(host.scrollLeft); });
-            window.addEventListener('resize', sync);
-            dlApp.syncHScroll = sync;
-        })();
         $('invModalClose').addEventListener('click', dlCloseManage);
         $('invModalRefresh').addEventListener('click', function () { if (dlApp.modalId) { dlLoadDlg(dlApp.modalId, true); } });
         $('invModal').addEventListener('click', function (e) { if (e.target === this) { dlCloseManage(); } });
