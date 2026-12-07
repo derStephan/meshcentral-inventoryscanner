@@ -336,4 +336,36 @@ for (const v of viewFiles) {
 }
 
 console.log(failed === 0 ? '\ncheck: OK' : '\ncheck: ' + failed + ' FAILURE(S)');
+// ---- v7.3.11: every obj.name(...) call in lib/ has a definition obj.name = ... (in lib/ or in the entry file) ----
+// A function removed in a cleanup stayed called from its caller, and the server died on the click (issue #27).
+// Comments and string literals are blanked first, so a word inside a comment or a message is not a call.
+(function () {
+    var libDir = path.join(__dirname, '..', 'lib');
+    var entryFile = path.join(__dirname, '..', 'inventoryscanner.js');
+    var defined = Object.create(null), called = Object.create(null);
+    var blank = function (src) {
+        return src
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/\/\/[^\n]*/g, '')
+            .replace(/'(?:\\.|[^'\\\n])*'/g, "''")
+            .replace(/"(?:\\.|[^"\\\n])*"/g, '""');
+    };
+    var scan = function (src) {
+        var dre = /obj\.([A-Za-z_][A-Za-z0-9_]*)\s*=\s*function/g, m;
+        while ((m = dre.exec(src)) !== null) { defined[m[1]] = true; }
+    };
+    fs.readdirSync(libDir).filter(function (f) { return /\.js$/.test(f); }).forEach(function (f) {
+        var raw = fs.readFileSync(path.join(libDir, f), 'utf8');
+        scan(raw);
+        var clean = blank(raw), m, cre = /obj\.([A-Za-z_][A-Za-z0-9_]*)\s*\(/g;
+        while ((m = cre.exec(clean)) !== null) { if (!called[m[1]]) { called[m[1]] = f; } }
+    });
+    scan(fs.readFileSync(entryFile, 'utf8'));
+    // provided by the MeshCentral host, not by this plugin: its debug log function\n    var hostProvided = { debug: true };\n    var missing = Object.keys(called).filter(function (n) { return !defined[n] && !hostProvided[n]; });
+    var hostProvided = { debug: true };
+    var missing = Object.keys(called).filter(function (n) { return !defined[n] && !hostProvided[n]; });
+    if (missing.length === 0) { console.log('PASS every obj.name( call in lib/ has a definition (' + Object.keys(called).length + ' names)'); }
+    else { console.log('FAIL every obj.name( call in lib/ has a definition -> ' + missing.map(function (n) { return n + ' (called in ' + called[n] + ')'; }).join(', ')); failed++; }
+})();
+
 process.exit(failed === 0 ? 0 : 1);

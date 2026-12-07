@@ -2844,3 +2844,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified in a browser: the choice itself, and the write of a chosen value on a device.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.9 -> 7.3.10).
+
+(this release) v7.3.11: fix - reading all policies of a device no longer crashes the server; a check catches calls to functions that do not exist
+
+- Crash: the read of a device's policies called obj.peReadOne, which had been removed in an earlier cleanup. Every click on "Read the policy definitions" stopped the server with "obj.peReadOne is not a function" (gpoeditor.js, peReadPump). peReadOne is defined again: it starts the one-run read of all policies, and the device is released when the answer has been split.
+- Check: tools/check.js now verifies that every obj.name( call in lib/ has a definition, in lib/ or in the entry file (802 names at this release). The host-provided debug log function is named as such and not reported. A call that has no definition now fails the suite. The check is a name match after comments and strings are removed; it does not check argument counts or return values.
+- Why the suites were green before: the plugin suite calls single functions directly and replaces gpDispatch, so the chain from the click to the read was not run as a whole, and the panel suite checks markup, not that a called function exists.
+- Tests: tools/check.js 433 PASS (new: the call check), tools/test-plugin.js 1696 PASS + 11 SKIP over 123 steps, tools/test-views.js 252, tools/test-panel.js 310.
+- Not verified on a live server: the click itself. The path from peReadAllStart to the started read is run by a test; the browser click and the device answer are not.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.10 -> 7.3.11).
