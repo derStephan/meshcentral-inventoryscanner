@@ -11422,6 +11422,22 @@ process.on('exit', function (code) {
         apFinished !== null && oAP.peReadPending[apNode] === undefined && oAP.gpPending[apNode] === undefined);
     check('v7.3.4 one run: the all-policies run runs at the lowered process priority of its kind',
         oAP.lowPriorityKind('allpolicies') === true && oAP.gpTimeoutMs('allpolicies') === oAP.GP_SLOW_TIMEOUT_MS);
+    // ---------- v7.3.4 route hook: two instances on one webserver - an agent answer reaches the second one ----------
+    // a plain check of the hook: its own webserver object, its own instances, nothing shared with the steps above
+    var wsH = { meshes: {}, wsagents: {}, routeAgentCommand: function () { return 'ORIGINAL'; } };
+    var mkH = function (tag) { var dpH = workdir.tmpDir('hk-' + tag + Date.now()); fs.mkdirSync(dpH, { recursive: true }); return factory({ parent: { db: { GetAllType: function (t, cb) { cb(null, []); }, Get: function (id, cb) { cb(null, []); } }, datapath: dpH, debug: function () { }, config: { settings: {} }, webserver: wsH, DispatchEvent: function () { } } }); };
+    var hA = mkH('a'), hB = mkH('b');
+    hA.installRouteHook(); hB.installRouteHook();
+    var seenH = [];
+    hA.onAgentResponse = function () { seenH.push('a'); return false; };
+    hB.onAgentResponse = function () { seenH.push('b'); return true; };
+    wsH.routeAgentCommand({ action: 'msg' }, '', 'node//h1', '');
+    check('v7.3.4 route hook: an answer that the first instance refuses reaches the second instance on the same webserver',
+        seenH.join(',') === 'a,b', seenH.join(','));
+    hA.__superseded = true;
+    var hC = mkH('c'); hC.installRouteHook();
+    check('v7.3.4 route hook: an instance replaced by an upgrade is dropped, so the list does not grow per upgrade',
+        wsH.__inventoryscannerInstances.indexOf(hA) < 0 && wsH.__inventoryscannerInstances.indexOf(hC) >= 0);
 console.log(failures === 0 ? '\ntest-plugin: ALL PASSED' : '\ntest-plugin: ' + failures + ' FAILURE(S)');
         process.exit(failures === 0 ? 0 : 1);
     }

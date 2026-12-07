@@ -2777,3 +2777,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Known open point: the shared route hook (ws.routeAgentCommand) is installed per webserver, so two plugin instances in one process share it. The tests were protected by placing the all-policies check last; the root cause is not fixed here.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.3 -> 7.3.4).
+
+(this release) v7.3.5: agent answers reach every plugin instance on the webserver - the shared route hook is per instance
+
+- Route hook (installRouteHook, lib/collector.js): the first plugin instance set one flag on the webserver, and every later instance on the same webserver believed the hook was its own. Its agent answers then went only to the instance that installed it, so an answer for a second instance was never consumed. The hook now keeps a list of the live instances on the webserver (ws.__inventoryscannerInstances). Each answer is offered to every live instance in turn until one takes it.
+- Upgrade: an instance replaced by an upgrade (__superseded) is dropped from the list when a new instance registers, so the list does not grow with each upgrade.
+- Measured: two instances on one webserver; a refusal by the first instance passes the answer to the second. After the first is replaced, the list holds the two live instances.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1693 PASS + 11 SKIP over 122 steps (new: an answer refused by the first instance reaches the second on the same webserver; an instance replaced by an upgrade is dropped), tools/test-views.js 252, tools/test-panel.js 302.
+- Test structure: the new check is a separate step at the end of the step chain. A first attempt inserted it inside the chain and it stalled the runner; that attempt is not part of this release.
+- Known limit: the answer for an agent that is not known to any live instance still goes to the original webserver handler, as before.
+
+Not verified against a live server: two plugin instances running side by side on a real MeshCentral process. The tests use two instances on one mock webserver.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.4 -> 7.3.5).
