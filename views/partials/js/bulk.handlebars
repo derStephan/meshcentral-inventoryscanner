@@ -213,14 +213,10 @@
                     + '<input id="bkPw2" type="password" class="filter-input" style="min-width:140px" placeholder="repeat" autocomplete="new-password"></div>'
                     + '<div class="hint">One password for the chosen administrator account on every selected ONLINE device, one run per device. The password is compared on the server, travels base64 in the one-shot script and is never stored, logged or shown again. Offline and unsupported devices are reported as skipped, never queued.</div>';
             } else if (key === 'gptree') {
-                extra = '<div class="mbar"><span class="hint">Policy to write, on every selected device that reports it:</span>'
-                    + '<input id="bkGtPolicy" type="text" class="filter-input" style="min-width:260px" placeholder="policy name, e.g. AllowTelemetry" data-help="bk.gtpolicy">'
-                    + '<input id="bkGtValueName" type="text" class="filter-input" style="min-width:170px" placeholder="value name (if the policy has several)" data-help="bk.gtvalname">'
-                    + '<input id="bkGtValue" type="text" class="filter-input" style="min-width:120px" placeholder="value (empty = remove)" data-help="bk.gtvalue">'
-                    + '<div class="mbar"><span class="hint">Several policies in one run (up to 20), every value type:</span><select id="bkMpType" class="filter-select" data-help="bk.mptype"><option value="dword">number (REG_DWORD)</option><option value="string">text (REG_SZ)</option><option value="expandstring">text, expandable</option><option value="multistring">text list (one per line)</option></select><button class="small" data-mpadd="1" data-help="bk.mpadd">Add to the list</button><button class="small" data-mpwrite="1" data-help="bk.mpwrite">Write the list to the selected devices</button><button class="small" data-mpclear="1" data-help="bk.mpclear">Clear the list</button></div>'
-                    + '<div id="bkMpList" class="hint" style="margin-top:4px">The list is empty.</div>'
-                    + '<div id="bkGtTree" class="hint">Read the tree of one device to see what it reports and which policies you can write.</div>'
-                    + '<div class="hint" style="margin-top:6px">Each device that reports the policy gets the write; a device that does not is listed as skipped with the reason. The device list is still the selection - tick the devices here.</div>';
+                extra = '<div class="mbar"><button class="small" data-gtshow="1" data-help="bk.gtshow">Read the policy tree of the first selected device</button>'
+                    + '<span class="hint">then pick a setting in the window below</span></div>'
+                    + '<div id="bkGtWindow" class="hint">The policy window appears here after you read the tree.</div>'
+                    + '<div class="hint" style="margin-top:6px">A setting is written to every selected device that reports it. Devices that do not are listed as skipped with the reason.</div>';
             } else if (key === 'gpset') {
                 extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
                     + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
@@ -422,58 +418,66 @@
             return h;
         }
 
-        /** @brief Copy a policy of the tree into the form: name, value name and the type the definition declares. */
-        function gpPickPolicy(json) {
-            var p = null;
-            try { p = JSON.parse(json); } catch (e) { return; }
-            if (!p || !p.policy) { return; }
-            var set = function (id, v) { var el = $(id); if (el) { el.value = v; } };
-            set('bkGtPolicy', p.policy);
-            set('bkGtValueName', p.valueName || '');
-            var typ = $('bkMpType');
-            if (typ && p.type) { typ.value = (p.type === 'expandstring' || p.type === 'multistring' || p.type === 'dword') ? p.type : 'string'; }
-            showMsg('bkMsg', 'Copied to the form: ' + p.policy + (p.valueName ? ' / ' + p.valueName : '') + ' (' + (p.type || 'type unknown') + ').', true);
+        /** @brief Write the chosen setting to every selected device that reports it - one policy, one value, one confirmation. */
+        function gpApplyBulk() {
+            var sel = dpSelection('bkTargetBody');
+            var ids = sel.nodeIds || [];
+            if (!ids.length) { showMsg('bkMsg', 'Nothing was written: tick the devices to write to first.', false); return; }
+            var pol = null;
+            ['computer', 'user'].forEach(function (sc) { ((gpWin.tree && gpWin.tree[sc]) || { folders: [] }).folders.forEach(function (f) { (f.policies || []).forEach(function (p) { if ((sc + '|' + f.name) === gpWin.folder && p.name === gpWin.policy) { pol = p; } }); }); });
+            if (!pol) { showMsg('bkMsg', 'Nothing was written: choose a setting in the policy window first.', false); return; }
+            var el = (pol.values || [])[0] || null;
+            var isBool = el && el.kind === 'boolean';
+            var valueName = (pol.types && pol.types[0] && pol.types[0].valueName) || '';
+            var val = '';
+            if (isBool) {
+                var checked = document.querySelector('input[data-gpedstate="bk"]:checked');
+                var st = checked ? checked.value : gpWin.state;
+                if (st === 'not') { showMsg('bkMsg', 'Nothing was written: "Not configured" removes the value from the selected devices, so pick Enabled or Disabled, or use Remove explicitly.', false); return; }
+                val = st === 'on' ? ((el.values || []).filter(function (v) { return /enabled/i.test(v.label || ''); })[0] || { value: '1' }).value : ((el.values || []).filter(function (v) { return /disabled/i.test(v.label || ''); })[0] || { value: '0' }).value;
+            } else {
+                var inp = document.querySelector('input[data-gpedvalue="bk"]');
+                val = inp ? String(inp.value || '').trim() : '';
+                if (val === '') { showMsg('bkMsg', 'Nothing was written: enter the value first (the definition declares the values shown in the window).', false); return; }
+            }
+            if (!window.confirm('Write "' + (pol.display || pol.name) + '" = ' + val + ' on every selected device that reports this setting? Devices that do not report it are skipped. The group-policy log names the value it replaced.')) { return; }
+            post('pe_bulk_write', { riskAck: 'true', policy: pol.name, valueName: valueName, value: val, nodeIds: ids.join(',') }).then(function (d) {
+                if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
+                var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                showMsg('bkMsg', 'Written to ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                bkAfterRun({ started: d.started, skipped: d.skipped }, []);
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
         }
-        /** @brief The list of policies being built for one run (in the page only, until it is written). */
-        var mpList = [];
+        /** @brief The state of the policy window of the bulk editor: the open folder, the chosen policy, its state or value. */
+        var gpWin = { tree: null, folder: '', policy: '', state: 'not', value: '' };
 
-        function mpRender() {
-            var box = $('bkMpList');
+        function gpWinDraw() {
+            var box = $('bkGtWindow');
             if (!box) { return; }
-            if (!mpList.length) { box.textContent = 'The list is empty.'; return; }
-            box.innerHTML = mpList.map(function (e, i) {
-                return '<div>' + (i + 1) + '. ' + esc(e.policy) + (e.valueName ? (' / ' + esc(e.valueName)) : '') + ' = ' + esc(e.type) + ' ' + esc(e.value === '' ? '(remove)' : e.value) + ' <button class="small" data-mpdel="' + i + '">Remove</button></div>';
-            }).join('');
+            box.innerHTML = gpeditHtml(gpWin.tree, { folder: gpWin.folder, policy: gpWin.policy, state: gpWin.state, value: gpWin.value }, 'bk');
         }
 
-        function mpHandle(btn) {
-            if (btn.getAttribute('data-mpadd')) {
-                var pol = (($('bkGtPolicy') || {}).value || '').trim();
-                var vn = (($('bkGtValueName') || {}).value || '').trim();
-                var val = (($('bkGtValue') || {}).value || '');
-                var typ = (($('bkMpType') || {}).value || 'dword');
-                if (!pol) { showMsg('bkMsg', 'Name the policy first.', false); return; }
-                if (mpList.length >= 20) { showMsg('bkMsg', 'At most 20 policies per run.', false); return; }
-                mpList.push({ policy: pol, valueName: vn, type: typ, value: val });
-                mpRender();
-                return;
-            }
-            if (btn.getAttribute('data-mpclear')) { mpList = []; mpRender(); return; }
-            if (btn.getAttribute('data-mpwrite')) {
-                if (!mpList.length) { showMsg('bkMsg', 'The list is empty.', false); return; }
-                var sel = dpSelection('bkTargetBody');
-                var ids = sel.nodeIds || [];
-                if (!ids.length) { showMsg('bkMsg', 'Tick the devices to write to first.', false); return; }
-                if (!window.confirm('Write ' + mpList.length + ' policy value(s) to ' + ids.length + ' selected device(s)? Each device gets only the entries it reports; the others are listed as skipped. Every change names the value it replaced in the group-policy log.')) { return; }
-                post('pe_multi_write', { riskAck: 'true', entries: JSON.stringify(mpList), nodeIds: ids.join(',') }).then(function (d) {
-                    if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
-                    var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
-                    showMsg('bkMsg', 'Write started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
-                    bkAfterRun({ started: d.started, skipped: d.skipped }, []);
-                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
-                return;
-            }
+        /** @brief Read the stored tree of the first ticked device and open the window. Reads only; writes nothing. */
+        function gpShowTree() {
+            var sel = dpSelection('bkTargetBody');
+            var first = (sel.onlineIds && sel.onlineIds[0]) || (sel.nodeIds && sel.nodeIds[0]);
+            var box = $('bkGtWindow');
+            if (!first) { if (box) { box.innerHTML = '<span style="color:#a33">Tick at least one device first - the window shows the first ticked device.</span>'; } return; }
+            if (box) { box.innerHTML = '<span class="hint">Reading the policy tree of ' + esc(first.split('/').pop()) + '...</span>'; }
+            post('pe_domain', { nodeId: first }).then(function (d) {
+                if (d && d.error) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; } return; }
+                if (!d || !d.tree) { if (box) { box.innerHTML = '<span class="hint">' + esc((d && d.note) || 'This device has not been read yet. Read its policy definitions first (Devices > Manage > Group policy > Policy editor).') + '</span>'; } return; }
+                gpWin.tree = d.tree;
+                gpWin.node = first;
+                var first2 = null;
+                ['computer', 'user'].forEach(function (sc) { ((d.tree[sc] || {}).folders || []).forEach(function (f) { if (!first2) { first2 = { folder: sc + '|' + f.name, policy: ((f.policies || [])[0] || {}).name || '' }; } }); });
+                if (first2 && !gpWin.folder) { gpWin.folder = first2.folder; gpWin.policy = first2.policy; }
+                var more = sel.nodeIds.length > 1 ? ' (shown for the first of ' + sel.nodeIds.length + ' ticked devices)' : '';
+                if (box) { box.innerHTML = '<div class="hint">Policy tree of ' + esc(first.split('/').pop()) + more + '.</div><div id="bkGtWindowInner"></div>'; }
+                gpWinDraw();
+            }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
+        /** @brief Copy a policy of the tree into the form: name, value name and the type the definition declares. */
         function bkRun(key) {
             var item = bkItem(key);
             if (!item) { return; }
@@ -523,17 +527,7 @@
                 return;
             }
             if (key === 'gptree') {
-                var gpPol = (($('bkGtPolicy') || {}).value || '').trim();
-                var gpVn = (($('bkGtValueName') || {}).value || '').trim();
-                var gpVal = (($('bkGtValue') || {}).value || '');
-                if (!gpPol) { showMsg('bkMsg', 'Name the policy to write.', false); return; }
-                if (!window.confirm('Write "' + gpPol + '" = ' + (gpVal === '' ? '(remove)' : gpVal) + ' on every selected device that reports this policy? Devices that do not report it are skipped. Each change names the value it replaced in the group-policy log.')) { return; }
-                post('pe_bulk_write', { riskAck: 'true', policy: gpPol, valueName: gpVn, value: gpVal, nodeIds: csv }).then(function (d) {
-                    if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
-                    var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
-                    showMsg('bkMsg', 'Policy write started on ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
-                    bkAfterRun({ started: d.started, skipped: d.skipped }, skipped);
-                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+                showMsg('bkMsg', 'Pick a setting in the policy window above, then press its Apply button. Nothing is written by Run here.', false);
                 return;
             }
             if (key === 'srtest') {
@@ -679,12 +673,14 @@
 
         // one delegated handler for the tree and the buttons of the open option
         $('bkPane').addEventListener('click', function (e) {
-            var gpk = e.target && e.target.closest ? e.target.closest('[data-gtpick]') : null;
-            if (gpk) { gpPickPolicy(gpk.getAttribute('data-gtpick')); return; }
-            var mpb = e.target && e.target.closest ? e.target.closest('[data-mpadd],[data-mpwrite],[data-mpclear]') : null;
-            if (mpb) { mpHandle(mpb); return; }
-            var mpd = e.target && e.target.closest ? e.target.closest('[data-mpdel]') : null;
-            if (mpd) { mpList.splice(Number(mpd.getAttribute('data-mpdel')), 1); mpRender(); return; }
+            var gpf = e.target && e.target.closest ? e.target.closest('[data-gpedfolder]') : null;
+            if (gpf && gpf.getAttribute('data-gpedfolder') === 'bk') { gpWin.folder = gpf.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); return; }
+            var gpp = e.target && e.target.closest ? e.target.closest('[data-gpedpol]') : null;
+            if (gpp && gpp.getAttribute('data-gpedpol') === 'bk') { gpWin.policy = gpp.getAttribute('data-name'); gpWin.state = 'not'; gpWin.value = ''; gpWinDraw(); return; }
+            var gpa = e.target && e.target.closest ? e.target.closest('[data-gpedapply]') : null;
+            if (gpa && gpa.getAttribute('data-gpedapply') === 'bk') { gpApplyBulk(); return; }
+            var gsh = e.target && e.target.closest ? e.target.closest('[data-gtshow]') : null;
+            if (gsh) { gpShowTree(); return; }
             var b = e.target;
             while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bkact'))) { b = b.parentNode; }
             if (!b || b === this) { return; }

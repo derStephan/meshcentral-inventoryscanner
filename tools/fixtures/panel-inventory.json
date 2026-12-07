@@ -52,14 +52,10 @@
   "bkGpPath",
   "bkGpType",
   "bkGpValue",
-  "bkGtPolicy",
-  "bkGtTree",
-  "bkGtValue",
-  "bkGtValueName",
+  "bkGtWindow",
+  "bkGtWindowInner",
   "bkIcList",
   "bkIcState",
-  "bkMpList",
-  "bkMpType",
   "bkMsg",
   "bkOsRef",
   "bkPane",
@@ -739,12 +735,12 @@
    "len": 295
   },
   {
-   "head": "Read the tree of one device to see what it reports and which policies you can wr",
-   "len": 84
+   "head": "The policy window appears here after you read the tree.",
+   "len": 55
   },
   {
-   "head": "Each device that reports the policy gets the write; a device that does not is li",
-   "len": 176
+   "head": "A setting is written to every selected device that reports it. Devices that do n",
+   "len": 121
   },
   {
    "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
@@ -781,6 +777,10 @@
   {
    "head": "Like the domain policy editor: the policies of this device, by configuration and",
    "len": 139
+  },
+  {
+   "head": "Policy tree of ' + esc(first.split('/').pop()) + more + '.",
+   "len": 58
   },
   {
    "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",
@@ -991,12 +991,8 @@
    "len": 66
   },
   {
-   "head": "Shows every policy this device defines, by configuration and category. The first",
-   "len": 207
-  },
-  {
-   "head": "Enter a policy name from the tree, then Add to the list. Write the list sends al",
-   "len": 203
+   "head": "The policy definitions of this device, in the group-policy window: folders on th",
+   "len": 253
   },
   {
    "head": "never read - nothing about this device\\'s policies is stored yet.",
@@ -1061,6 +1057,30 @@
   {
    "head": "this definition names no registry value of its own",
    "len": 50
+  },
+  {
+   "head": "Not read yet - read this device first.",
+   "len": 38
+  },
+  {
+   "head": "This device reports no policy yet.",
+   "len": 34
+  },
+  {
+   "head": "No setting in this folder.",
+   "len": 26
+  },
+  {
+   "head": "' + esc(chosen.name) + ' - ' + esc(chosen.pclass || '') + '",
+   "len": 59
+  },
+  {
+   "head": "This setting cannot be written here: its key is outside the two group-policy roo",
+   "len": 108
+  },
+  {
+   "head": "This setting takes a value. Its definition declares:",
+   "len": 52
   },
   {
    "head": "this device is offline - everything below is the last stored read.",

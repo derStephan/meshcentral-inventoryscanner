@@ -2810,3 +2810,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified in a browser: the row layout of the collections list and the message in the run line. The tests check the markup and the messages, not the rendering.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.6 -> 7.3.7).
+
+(this release) v7.3.8: policy editor as a group-policy window - folders, settings and states, no text field for a policy name; the read of the applied GPOs is reconnected
+
+- Window: the policy editor shows the policies as in the local group-policy editor. Folders on the left (the categories of the stored tree), the settings of the open folder in the middle, the chosen setting on the right with its states: Not configured, Enabled, Disabled. A setting that takes a value shows the values its definition declares and a value field. The window is one renderer (gpeditHtml) used by the device and the bulk editor.
+- Bulk operations: the text fields for the policy name, the value name, the value and the list of several policies are removed. "Read the policy tree of the first selected device" opens the window. A setting is written by its Apply button, to every selected device that reports it, after a confirmation. Run on the selected devices no longer writes for this option; it points to the window.
+- Device (Manage dialog, group Group policy): the same window for this device. Apply writes this setting to this device after the device name is typed. The text fields and the list are removed.
+- Reconnected: "Read the applied GPOs now" had no action in the device dialog (gpgpo was missing in the action switch after an earlier change). It starts gp_gpo again, with its confirmation.
+- Repaired during this work: an earlier edit had cut the write branch of the device policy editor and dropped the gpupdate branch's place in the switch. Both are restored; the fragment parses on its own.
+- Tests: tools/check.js 432 PASS, tools/test-plugin.js 1696 PASS + 11 SKIP, tools/test-views.js 252, tools/test-panel.js 305 (new: the device editor has one read action and no text field for a policy name; the window lists folders and settings and offers Not configured, Enabled and Disabled, with no text input; an offline device has its read button disabled; the list functions are gone). The frozen panel inventory was regenerated.
+- Not verified in a browser: the click sequence (read the tree, open a folder, choose a setting, choose a state, apply, type the device name). The tests check the markup and the functions, not a sequence of clicks. This release is published as an intermediate step so it can be tested on a real device.
+- Not verified on a device: the write itself, the previous value it reports, and the number of devices a bulk apply reaches.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.7 -> 7.3.8).

@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'mpHandle', 'mpRender', 'bkSelect', 'bkRun', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3031,15 +3031,18 @@ try {
     // v7.3.3: the policy editor of ONE device is one read-and-show action, a write area and a list - nothing else
     try {
         const edHtml = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
-        check('v7.3.3 the device policy editor offers ONE read action, the write area and the list, for this device only',
-            edHtml.indexOf('data-dlact="gpedrun" data-id="node//dev1"') >= 0 && edHtml.indexOf('data-dlact="gpedwrite"') < 0 &&
-            edHtml.indexOf('data-dlact="gpedlist" data-id="node//dev1"') >= 0 && edHtml.indexOf('gpedPol-node//dev1') >= 0 &&
-            edHtml.indexOf('gpedreadall') < 0 && edHtml.indexOf('gpedtree') < 0);
+        check('v7.3.8 the device policy editor is a window: one read action, no text field for a policy name, no list',
+            edHtml.indexOf('data-dlact="gpedrun" data-id="node//dev1"') >= 0 && edHtml.indexOf('gpedPol-') < 0 &&
+            edHtml.indexOf('gpedlist') < 0 && edHtml.indexOf('gpedadd') < 0 && edHtml.indexOf('gpedVn-') < 0);
         const edOffline = inv.gpEditorPane({ id: 'node//dev1', online: false }, { data: null });
-        check('v7.3.3 an offline device gets its read and write buttons disabled',
-            edOffline.indexOf('data-dlact="gpedrun" data-id="node//dev1" data-help="gp.edrun" disabled') >= 0 &&
-            edOffline.indexOf('data-dlact="gpedlist" data-id="node//dev1" data-help="gp.edlist" disabled') >= 0);
-    } catch (e) { check('v7.3.3 device policy editor branch renders', false, String((e && e.message) || e)); }
+        check('v7.3.8 an offline device gets its read button disabled',
+            edOffline.indexOf('data-dlact="gpedrun" data-id="node//dev1" data-help="gp.edrun" disabled') >= 0);
+        const win = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'Drahtlose Anzeige', count: 1, time: '', policies: [
+            { name: 'PreventPinLogon', display: 'PIN-Kopplung erforderlich', pclass: 'Machine', key: 'Software\\Policies\\X', writable: true, types: [{ valueName: 'RequirePin', type: 'dword' }], values: [{ id: 'a', kind: 'boolean', valueName: 'RequirePin', values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }
+        ] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|Drahtlose Anzeige', policy: 'PreventPinLogon', state: 'not' }, 'dev:node//dev1');
+        check('v7.3.8 the window lists the folder and the setting, and offers Not configured / Enabled / Disabled as states, like the group-policy editor',
+            win.indexOf('PIN-Kopplung erforderlich') >= 0 && win.indexOf('Drahtlose Anzeige') >= 0 && win.indexOf('Not configured') >= 0 &&
+            win.indexOf('Enabled') >= 0 && win.indexOf('Disabled') >= 0 && win.indexOf('type="text"') < 0);    } catch (e) { check('v7.3.3 device policy editor branch renders', false, String((e && e.message) || e)); }
     try {
         const bulkHtml = inv.bkTree ? JSON.stringify(inv.bkTree()) : '';
         check('v7.3.3 the bulk tree no longer offers the read-the-tree or where-is-it-set buttons', bulkHtml.indexOf('gtread') < 0 && bulkHtml.indexOf('gtstate') < 0);
