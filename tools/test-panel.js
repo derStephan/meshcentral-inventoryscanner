@@ -3108,6 +3108,10 @@ try {
         const folderRows = (oneRow.match(/data-gpedact="folder"/g) || []).length;
         check('v7.3.16 the tree draws each folder ONCE - a parent with children is one row with an arrow, not two (Startmenue and Taskleiste showed twice)',
             folderRows === 2 && (oneRow.match(/Windows-Komponenten/g) || []).length === 1 && oneRow.indexOf('data-gpedact="toggle"') >= 0);
+        // v7.3.17: the description and the switch type of a policy reach the window (a switch has no number field)
+        const explWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'Desktop', display: 'Desktop', path: [], depth: 0, count: 1, time: '', policies: [{ name: 'NoDesktop', display: 'Alle Desktopsymbole ausblenden', explain: 'Entfernt Symbole vom Desktop.', pclass: 'Both', key: 'k', writable: true, types: [], values: [{ id: '', kind: 'boolean', valueName: 'NoDesktop', implied: true, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|Desktop', policy: 'NoDesktop', state: '', open: {} }, 'dev:node//x');
+        check('v7.3.17 a policy shows its description in the window, and a switch shows Enabled / Disabled as choices - never a number field',
+            explWin.indexOf('Entfernt Symbole vom Desktop.') >= 0 && explWin.indexOf('data-gpedstate=') >= 0 && explWin.indexOf('type="text"') < 0);
     } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

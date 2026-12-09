@@ -2905,3 +2905,15 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the tree on the real PC after the category tree is read again.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.15 -> 7.3.16).
+
+(this release) v7.3.17: policy editor - description and on/off type shown, the stored tree (with its read time) opens by itself
+
+- Description: the description of a policy (explainText) was never read, so the window had none. It is now read from the device's own language file and shown under the setting's name.
+- Type: a policy without <elements> (for example "Alle Desktopsymbole ausblenden und deaktivieren") was shown with a number field. It is now an on/off switch (Enabled / Disabled), with the convention 1 = enabled and 0 = disabled marked as implied, the same rule the boolean elements already follow. The convention is an assumption of the plugin, not stated in the definition.
+- Tree on open: the stored tree was only loaded after the "Read the policy definitions" button. It now loads when the branch opens, so a read done by the automatic collection appears without a click.
+- Read time: the status line shows how old the stored tree is ("read 35 min ago", "read just now", "read 3 h ago"). The server sends the time of the last read with the tree.
+- Catalogue: the description is kept in the shared policy catalogue (capped at 1200 characters), so each definition is stored once.
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1713 PASS + 11 SKIP, tools/test-views.js 255 PASS, tools/test-panel.js 321 PASS (new: a description reaches the window, a switch offers Enabled / Disabled and no text field). The description check was proven by removing its display from a copy: it fails by name. The description and the switch were checked against a real definition on the test PC (Desktop.admx, NoDesktop).
+- Not verified on a live device: the window after the next read on the PC; the stored read time after an automatic run.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.16 -> 7.3.17).
