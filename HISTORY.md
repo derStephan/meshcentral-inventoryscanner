@@ -2963,3 +2963,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the device-log read itself (a run on the PC), the signed-out mount and unload of a real NTUSER.DAT (measured here only: reg load fails without administrator rights), the user write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.24 -> 7.3.26).
+
+(this release) v7.3.27: policy editor - no empty rows in the applied GPO list, user policy form under Accounts (route gp_user_apply)
+
+- Applied GPOs: the list drew a row for every stored entry, including empty ones (a line with no name and an "applied" state). The list now draws only the entries that have a name.
+- Accounts: "Policy for one user" is a form under Accounts > Local users & profiles. It writes ONE policy value (name, key under the two group-policy roots, number or text) for a listed user, or for the default profile (new users). The device name is typed to confirm. The answer appears under "Last changes on this device" once the device has answered. Help text lu.userpol.
+- Read the policy definitions, open issue: after a read is started, the status can show the stored tree again with its old age. The reason is NOT yet proven. Suspected: the read of all policies holds the device until its answer arrives or the ten-minute watchdog ends it; a read that does not answer keeps the tree as it was. A measurement on the device (the read-all log line "all policies read: ..." in group-policies.log) is needed to confirm. Not claimed as fixed.
+- Tests: tools/check.js 440 PASS (the help key lu.userpol added), tools/test-plugin.js 1721 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Not verified on a live device: the empty-row fix on the PC, the user form, and the read-all behaviour.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.26 -> 7.3.27).

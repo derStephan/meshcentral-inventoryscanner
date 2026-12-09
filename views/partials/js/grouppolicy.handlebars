@@ -233,7 +233,7 @@
                 + (d.gpoDomain ? ' &middot; domain ' + esc(d.gpoDomain) : '') + gpRightsNote(d) + '</div>';
             if (d.gpoError) { h += '<div class="hint" style="color:#a33">' + esc(d.gpoError) + '</div>'; }
             if (d.gpoOutput) { h += '<div class="hint" title="gpresult answers in the language of the device, so its text is shown verbatim and never interpreted">' + esc(d.gpoOutput) + '</div>'; }
-            var g = d.gpos || [];
+            var g = (d.gpos || []).filter(function (x) { return x && String(x.name || '').trim() !== ''; });
             if (!g.length) {
                 h += '<div class="hint">no group policy object was reported.</div>';
             } else {
