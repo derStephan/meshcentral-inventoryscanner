@@ -401,14 +401,12 @@
                     if (hidden) { return; }
                     var hasKids = (s.part.folders || []).some(function (g) { return (g.path || []).some(function (x) { return x.name === f.name; }); });
                     var indent = 36 + (path.length * 16);
-                    if (hasKids) {
-                        left += '<div' + act('toggle', ' data-key="' + esc(s.key + '|' + f.name) + '" data-gpedopen="' + (isOpen(s.key + '|' + f.name) ? '1' : '0') + '"')
-                            + ' style="cursor:pointer;padding:2px 4px 2px ' + indent + 'px;white-space:nowrap">'
-                            + (isOpen(s.key + '|' + f.name) ? '&#9662; ' : '&#9656; ') + esc(f.display || f.name) + '</div>';
-                    }
-                    left += '<div' + act('folder', ' data-key="' + esc(key) + '"')
-                        + ' style="cursor:pointer;padding:2px 4px 2px ' + indent + 'px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
-                        + esc(f.display || f.name) + ' <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
+                    // ONE row per folder (v7.3.16): the arrow opens and closes it, the name selects it. A folder with
+                    // children gets an arrow instead of a second row, so nothing is drawn twice.
+                    var arrow = hasKids ? ('<span' + act('toggle', ' data-key="' + esc(s.key + '|' + f.name) + '" data-gpedopen="' + (isOpen(s.key + '|' + f.name) ? '1' : '0') + '"') + ' style="display:inline-block;width:14px">' + (isOpen(s.key + '|' + f.name) ? '&#9662;' : '&#9656;') + '</span>') : '<span style="display:inline-block;width:14px"></span>';
+                    left += '<div style="padding:2px 4px 2px ' + indent + 'px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
+                        + arrow + '<span' + act('folder', ' data-key="' + esc(key) + '"') + ' style="cursor:pointer">'
+                        + esc(f.display || f.name) + '</span> <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
                 });
             });
 

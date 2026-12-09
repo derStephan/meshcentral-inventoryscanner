@@ -2896,3 +2896,12 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the console message "Sicherheitsfehler: Inhalt ... darf file:/// nicht laden" in the report of the operator. The panel has no file: link (searched); the cause is not yet located and needs the exact click.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.14 -> 7.3.15).
+
+(this release) v7.3.16: policy editor - each folder is drawn once in the tree, children indented under their parent
+
+- Tree: a folder that has children was drawn twice (once as an opener row, once as the folder itself), so "Startmenue und Taskleiste" appeared at two places. The tree now draws one row per folder: an arrow opens and closes it, the name selects it. The children follow directly below and are indented one level deeper, only while their parent is open (the existing nesting rule of v7.3.13 is kept).
+- Check: tools/test-panel.js now verifies that a parent with children is drawn once, with its arrow, and that its folder selection is one row. Proven by drawing the parent a second time in a copy: the check fails by name.
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1713 PASS + 11 SKIP, tools/test-views.js 255 PASS, tools/test-panel.js 320 PASS.
+- Not verified on a live device: the tree on the real PC after the category tree is read again.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.15 -> 7.3.16).

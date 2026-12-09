@@ -3100,6 +3100,14 @@ try {
         ] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|WindowsComponents', policy: '', state: '', open: { 'computer|WindowsComponents': false } }, 'dev:node//x');
         check('v7.3.13 a closed parent hides its children, as gpedit.msc does',
             nestClosed.indexOf('AutoPlay-Richtlinien') < 0 && nestClosed.indexOf('Windows-Komponenten') >= 0);
+        // v7.3.16: one row per folder - a parent that has children is drawn ONCE (with its arrow), never twice
+        const oneRow = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [
+            { name: 'WindowsComponents', display: 'Windows-Komponenten', path: [], depth: 0, count: 0, time: '', policies: [] },
+            { name: 'AutoPlay', display: 'AutoPlay-Richtlinien', path: [{ name: 'WindowsComponents', display: 'Windows-Komponenten' }], depth: 1, count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay festlegen', pclass: 'Both', key: 'k', writable: true, types: [], values: [] }] }
+        ] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|AutoPlay', policy: '', state: '', open: {} }, 'dev:node//x');
+        const folderRows = (oneRow.match(/data-gpedact="folder"/g) || []).length;
+        check('v7.3.16 the tree draws each folder ONCE - a parent with children is one row with an arrow, not two (Startmenue and Taskleiste showed twice)',
+            folderRows === 2 && (oneRow.match(/Windows-Komponenten/g) || []).length === 1 && oneRow.indexOf('data-gpedact="toggle"') >= 0);
     } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);
