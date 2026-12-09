@@ -56,6 +56,10 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   and force a refresh with `gpupdate`. Per device **and** in bulk - one definition to many devices - for the
   home-office machines you have no domain controller for. The suggestions come from the device's own ADMX files,
   not from a list maintained here.
+  A *User Configuration* value in the policy editor is written into the user part of the local group policy
+  (`Registry.pol`), the file the Windows Group Policy Editor writes: it applies to every user at the next logon
+  or refresh, with no account chosen. Setting a value is checked on the device; removing it gives the setting back
+  to the Windows default.
 * **Software restrictions** - list what a Windows device is allowed to execute at all: the legacy Software
   Restriction Policies (every rule with its level, pattern or hash) and AppLocker (every rule, the enforcement
   mode of each collection, the service that enforces them and what the enforcement logged). Ask a device or the
@@ -175,7 +179,7 @@ labour:
 | **Software** | Software list (every program across the fleet, per-program actions), Software updates (the winget configuration), Deployment, License keys. |
 | **Vulnerabilities** | Assessment (the findings table with ratings), the printable report, the CPE mapping table, the NVD database. |
 | **Exports** | The three CSV downloads as direct links. |
-| **Settings** | General (scan, collection, notifications, the logs schedule) and the asset-management connector. |
+| **Settings** | General (scan, collection, notifications, the logs schedule, and **Server logs**: the plugin's own server logs, one button per log) and the asset-management connector. The **device log** (what the agent printed on one device) is under that device's Manage dialog, Diagnostics. |
 
 Hover any button - including the navigation - and its explanation appears in the box at the lower right. Reports and
 CSV files open with one click in a new tab.
