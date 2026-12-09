@@ -3003,3 +3003,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1722 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS. The priority check now asserts that no generated list contains PriorityClass, not the word Idle, so it cannot match a comment.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.29 -> 7.3.30).
+
+(this release) v7.3.31: policy editor - every setting lands in its own category, not in the one that was read
+
+- Cause: a category read stored every policy of the answer under the category it had asked for. A policy that belongs elsewhere (for example "Restrict the UI language", which Windows shows under Regional and Language Options) was filed under Desktop, so the tree showed settings in the wrong folder and the counts were wrong.
+- Fix: each policy of an answer is stored under the category its own ADMX definition names. Nothing is overwritten. The category read still asks for one category at a time.
+- The stored tree of a device is only correct after its next read: the old entries were written under the wrong categories and are replaced by a new read.
+- Test: a category answer with one policy of its own category and one of another category stores each under its own category. The test fails with the old behaviour (checked by a copy).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.30 -> 7.3.31).

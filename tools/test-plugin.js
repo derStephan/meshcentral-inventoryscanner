@@ -11399,7 +11399,28 @@ steps.push(function (next) {
         check('v7.3.28 read chain: a census of two categories runs the census and then two category reads, and then frees the device',
             sentC.join(',') === 'admx,category,category' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
     })();
-    // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
+    // v7.3.31: a category answer keeps every policy under ITS OWN category, never under the one that was asked for
+    (function () {
+        var idK = 'node//catown1';
+        oPE.meshServer = oPE.meshServer || { webserver: { wsagents: {} } };
+        oPE.meshServer.webserver = oPE.meshServer.webserver || { wsagents: {} };
+        oPE.meshServer.webserver.wsagents[idK] = { send: function () {} };
+        oPE.peReadActive[idK] = 'running';
+        oPE.peReadOne(idK);
+        var b64K = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
+        oPE.gpPending[idK] = { nodeid: idK, kind: 'admx', since: Date.now() };
+        oPE.gpHandleResponse(idK, { result: b64K({ categories: [{ name: 'Desktop', policies: 1 }] }) });
+        oPE.gpPending[idK] = { nodeid: idK, kind: 'category', since: Date.now() };
+        oPE.gpHandleResponse(idK, { result: b64K({ hits: [
+            { name: 'UiLang', display: 'Sprache', category: 'Desktop', key: 'k', pclass: 'Machine', valueNames: ['X'], options: [] },
+            { name: 'LangRestrict', display: 'Sprache einschr', category: 'RegionalAndLanguageOptions', key: 'k', pclass: 'Machine', valueNames: ['Y'], options: [] }
+        ] }) });
+        var treeK = oPE.peLoadTreeFile(idK) || { categories: {} };
+        var desk = (treeK.categories.Desktop || { policies: [] }).policies.map(function (p) { return p.name; });
+        var reg = (treeK.categories.RegionalAndLanguageOptions || { policies: [] }).policies.map(function (p) { return p.name; });
+        check('v7.3.31 category answer: a policy lands under ITS OWN category - "Restrict the UI language" is not under Desktop',
+            desk.indexOf('LangRestrict') < 0 && desk.indexOf('UiLang') >= 0 && reg.indexOf('LangRestrict') >= 0, JSON.stringify({ desk: desk, reg: reg }));
+    })();    // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
     oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };
     var stBulk = oPE.peBulkState([PEN, PEW, PEL], 'software\\policies\\microsoft\\windows\\datacollection', 'allowtelemetry');
