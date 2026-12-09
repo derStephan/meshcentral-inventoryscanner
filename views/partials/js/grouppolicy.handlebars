@@ -486,9 +486,17 @@
             post('pe_domain', { nodeId: id }).then(function (d) {
                 if (d && d.error) { status.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
                 var rd = d && d.reading;
+                if (rd && rd.census) {
+                    var csecs = Math.round((Date.now() - (rd.started || rd.since || Date.now())) / 1000);
+                    status.innerHTML = '<span class="hint">Reading the list of categories (' + esc(String(csecs)) + ' s so far). The categories follow one after another.</span>';
+                    if (n < 600) { setTimeout(function () { gpedPoll(id, n + 1); }, 5000); }
+                    return;
+                }
                 if (rd && rd.total) {
-                    var secs = Math.round((Date.now() - (rd.since || Date.now())) / 1000);
-                    status.innerHTML = '<span class="hint">Reading category ' + esc(String(rd.done + 1)) + ' of ' + esc(String(rd.total)) + ' (' + esc(String(secs)) + ' s so far). Each category takes a few seconds.</span>';
+                    var secs = Math.round((Date.now() - (rd.started || rd.since || Date.now())) / 1000);
+                    var mm = Math.floor(secs / 60), ss = secs % 60;
+                    var span = (mm > 0 ? (mm + ' min ') : '') + ss + ' s';
+                    status.innerHTML = '<span class="hint">Reading category ' + esc(String(rd.done + 1)) + ' of ' + esc(String(rd.total)) + ' - running for ' + esc(span) + ' in total. Each category takes a few seconds.</span>';
                     if (n < 600) { setTimeout(function () { gpedPoll(id, n + 1); }, 5000); }
                     return;
                 }
@@ -612,6 +620,7 @@
                     if (sk) { edSay('Not started: ' + sk + '. The stored tree stays as it is.', false); return; }
                     edSay('Reading started - the tree is refreshed after every category has answered (a few minutes). Nothing is changed on the device.', true);
                     gpedPoll(id);
+                    if (typeof dlPollTask === 'function') { dlPollTask(id); }
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
             }

@@ -3024,3 +3024,17 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS. The old per-account tests are replaced by tests for the Registry.pol writer and for the removal of the account route.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.31 -> 7.3.33).
+
+(this release) v7.3.34: policy editor - the read shows the whole run, not the current category
+
+- Behaviour: the status line under "Read the policy definitions" is visible from the first second, also while the
+  category list is read, and it shows the time since the WHOLE read started, not since the current category began.
+  The server keeps the start of the run in the progress record (peReadProgressSet, started) and gpedPoll reads it.
+- Behaviour: the dialog header shows the running task after a read is started from inside the dialog (dlPollTask is
+  called after the start). Its online state comes from the same field as the overview.
+- Docs: AGENTS.md had its UTF-8 text damaged by an earlier double encoding (about 120 characters); they are repaired,
+  and the file uses LF line endings like the rest of the repository. A new rule says that the user can test a change
+  only after a release, and that the current line of work increments only the third number.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.33 -> 7.3.34).

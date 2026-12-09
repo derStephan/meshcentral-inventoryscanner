@@ -631,11 +631,13 @@
         function dlPaintHead() {
             var m = $('invModalSub');
             if (!m) { return; }
-            var d = (dlApp.dlg && dlApp.dlg.row) || {};
+            var d = (dlApp.dlg && dlApp.dlg.d) || {};
+            var row = (dlApp.dlg && dlApp.dlg.row) || {};
+            var dev = d.device || row;
             var bits = [];
-            if (d.group) { bits.push(esc(d.group)); }
-            if (d.os) { bits.push(esc(d.os)); }
-            bits.push(d.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
+            if (d.group || dev.group) { bits.push(esc(d.group || dev.group)); }
+            if (d.os || dev.os) { bits.push(esc(d.os || dev.os)); }
+            bits.push(dev.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
             // the header shows ONLY the task that holds this device right now (v7.3.29, dev_task); no "accounts read" or "events" age
             if (dlApp.task) { bits.push(dlApp.task); }
             m.innerHTML = bits.join(' · ');
