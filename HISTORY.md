@@ -2984,3 +2984,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Known limit: a category that never answers holds the device until the watchdog (ten minutes) releases it.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.27 -> 7.3.28).
+
+(this release) v7.3.29: policy read - the progress and the read time follow the whole read, the category runs get their own 90 s watchdog, the dialog header shows only the running task
+
+- Cause (from the device and the server log): a full read of 385 categories answered completely (3637 policies, 09:01) after about 15 minutes. But the editor showed "read 3 h ago" because the time it showed was the one of the category census, and the progress was never cleared when the read ended, so a finished read could look like one still running. Category runs also used the ten-minute watchdog of a slow run.
+- Fix: a category run has its own kind ('category', 90 seconds). A category that does not answer is skipped with a log line, and the next one follows. The progress (which category, of how many) is kept in peReadProgress and logged per category, and it is removed when the read ends. The read time is stamped at the END of a complete read (readAllTime in the device's tree file). The busy message uses the start time of the whole read.
+- Dialog header: "accounts read" and "events" are removed. The header shows only the running task.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1722 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS. The chain test expects the category kind now.
+- Not measured on a live device after this change: the skip path of a category that never answers (the watchdog is a timer, the test does not wait for it).
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.28 -> 7.3.29).

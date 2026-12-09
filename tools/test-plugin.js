@@ -11397,7 +11397,7 @@ steps.push(function (next) {
         oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
         oPE.gpDispatch = savedD;
         check('v7.3.28 read chain: a census of two categories runs the census and then two category reads, and then frees the device',
-            sentC.join(',') === 'admx,admx,admx' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+            sentC.join(',') === 'admx,category,category' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
     })();
     // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };

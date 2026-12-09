@@ -636,9 +636,7 @@
             if (d.group) { bits.push(esc(d.group)); }
             if (d.os) { bits.push(esc(d.os)); }
             bits.push(d.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
-            if (d.usersLast) { bits.push('accounts read ' + esc(fmtLocal(d.usersLast))); }
-            if (d.syTime) { bits.push('events ' + esc(fmtLocal(d.syTime))); }
-            // the header shows the task that holds this device right now (v7.3.25), from dev_task - any engine, not only the policy
+            // the header shows ONLY the task that holds this device right now (v7.3.29, dev_task); no "accounts read" or "events" age
             if (dlApp.task) { bits.push(dlApp.task); }
             m.innerHTML = bits.join(' · ');
         }
