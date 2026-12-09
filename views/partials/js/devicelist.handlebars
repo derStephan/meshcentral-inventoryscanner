@@ -255,6 +255,21 @@
         }
 
         /** @brief Poll while any engine has a run in flight for a listed device - only while this page is open. */
+        /** @brief Ask the server which task holds this device (dev_task) and paint the header line (v7.3.25). */
+        function dlPollTask(id) {
+            if (!id || dlApp.modalId !== id) { return; }
+            post('dev_task', { nodeId: id }).then(function (t) {
+                if (dlApp.modalId !== id) { return; }
+                if (t && t.busy) {
+                    var when = (t.minutes == null) ? '' : (', started ' + (t.minutes < 1 ? 'less than a minute' : (t.minutes === 1 ? '1 minute' : t.minutes + ' minutes')) + ' ago');
+                    dlApp.task = 'running: ' + esc(t.what || 'a task') + esc(when);
+                    setTimeout(function () { dlPollTask(id); }, 5000);
+                } else {
+                    dlApp.task = '';
+                }
+                dlPaintHead();
+            }).catch(function () { dlApp.task = ''; dlPaintHead(); });
+        }
         function dlPollIfBusy() {
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
             var busy = dlApp.devices.some(function (d) {
@@ -595,7 +610,6 @@
             var d = dlApp.byId[id] || { id: id };
             dlApp.modalId = id;
             dlApp.dlg = { id: id, row: d, d: null, lu: null, sy: null, net: null, tsk: null, sta: null, svc: null };
-            dlApp.gpReadLine = '';
             // keep the branch the admin was looking at when the same device is reopened in this page session
             if (!dlApp.branch) { dlApp.branch = 'overview'; }
             $('invModalTitle').textContent = d.given || d.host || id;
@@ -608,7 +622,9 @@
                     + '<div class="hint">Loading what this server has stored about this device...</div></section></div></div>';
             }
             dlRenderTree();
+            dlApp.task = '';
             dlLoadDlg(id, false);
+            dlPollTask(id);
         }
 
         /** @brief The dialog sub-title: group, OS, online state and the age of the stored answers. */
@@ -622,9 +638,8 @@
             bits.push(d.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
             if (d.usersLast) { bits.push('accounts read ' + esc(fmtLocal(d.usersLast))); }
             if (d.syTime) { bits.push('events ' + esc(fmtLocal(d.syTime))); }
-            // v7.3.22: the head shows the CURRENT policy read (running, or when the stored tree was read), not the
-            // age of the accounts and the events - gpedPoll writes this line when it knows the state
-            if (dlApp.gpReadLine) { bits.push(dlApp.gpReadLine); }
+            // the header shows the task that holds this device right now (v7.3.25), from dev_task - any engine, not only the policy
+            if (dlApp.task) { bits.push(dlApp.task); }
             m.innerHTML = bits.join(' · ');
         }
 
@@ -1067,7 +1082,12 @@
             h += '</div>';
             h += '<div id="plogOut-' + esc(id) + '" class="hint" style="margin-top:6px">Choose a server log to read its last lines.</div>';
             h += '<h4 style="margin-top:10px">Device log</h4>';
-            h += '<div class="hint">The device log is written by the agent on the device. It is not fetched yet: reading it needs one run on the device, and a size limit before it is sent.</div>';
+            h += '<div class="hint">What the agent printed on this device during its runs, one file per area (protected, rotated at 5 MB). The server reads the last lines on request: one run on the device, capped at 200 lines and 60 KB.</div>';
+            h += '<div class="mbar" style="margin-top:6px"><span class="hint">Device log of:</span>';
+            var dlogs = [['grouppolicy', 'Group policy'], ['winget', 'Winget'], ['osupdate', 'OS updates'], ['deploy', 'Software deploy'], ['devreset', 'PC reset'], ['wutroubleshoot', 'Windows Update'], ['network', 'Network'], ['tasksched', 'Scheduled tasks'], ['startup', 'Startup programs'], ['services', 'Services'], ['shares', 'Shared folders'], ['printers', 'Printers'], ['softrestrict', 'Restrictions']];
+            dlogs.forEach(function (lg) { h += ' <button class="small" data-dlact="clientlog" data-id="' + esc(id) + '" data-area="' + lg[0] + '"' + dlDis() + '>' + esc(lg[1]) + '</button>'; });
+            h += '</div>';
+            h += '<div id="clogOut-' + esc(id) + '" class="hint" style="margin-top:6px">Choose an area to read its device log.</div>';
             return h + '</div>';
         }
         function dlBrDevLogs(dev) {
@@ -1171,6 +1191,28 @@
             else if (act === 'drkeep') { drReset(id, 'keepfiles'); }
             else if (act === 'drclean') { drReset(id, 'clean'); }
             // ---- read-only listings of the other engines, per device ----
+            else if (act === 'clientlog') {
+                var clOut = $('clogOut-' + id);
+                var clArea = b.getAttribute('data-area') || '';
+                if (clOut) { clOut.innerHTML = '<span class="hint">Reading the device log - one run on the device, a few seconds...</span>'; }
+                post('client_log', { nodeId: id, area: clArea }).then(function (r) {
+                    if (r.error) { if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(r.error) + '</span>'; } return; }
+                    var tries = 0;
+                    var waitAnswer = function () {
+                        post('client_log_get', { nodeId: id }).then(function (g) {
+                            if (!clOut) { return; }
+                            var stored = g && g.data;
+                            if (g && g.pending) { tries++; if (tries < 30) { setTimeout(waitAnswer, 2000); } else { clOut.innerHTML = '<span style="color:#a33">no answer from the device after about a minute</span>'; } return; }
+                            if (!stored || stored.area !== clArea) { clOut.innerHTML = '<span class="hint">no answer yet</span>'; return; }
+                            if (!stored.found) { clOut.innerHTML = '<span class="hint">' + esc(stored.error || 'no device log of this area') + '</span>'; return; }
+                            var lines = stored.lines || [];
+                            clOut.innerHTML = '<div class="hint">' + esc(clArea) + ' - ' + esc(String(lines.length)) + ' line(s)' + (stored.truncated ? ', the file is larger: the last lines only' : '') + '</div>'
+                                + '<pre style="white-space:pre-wrap;max-height:260px;overflow:auto;font-size:11px">' + esc(lines.join(String.fromCharCode(10)) || 'the log is empty') + '</pre>';
+                        });
+                    };
+                    setTimeout(waitAnswer, 2000);
+                }).catch(function (e) { if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
+            }
             else if (act === 'plogshow') {
                 var plOut = $('plogOut-' + id);
                 var plType = b.getAttribute('data-type') || '';

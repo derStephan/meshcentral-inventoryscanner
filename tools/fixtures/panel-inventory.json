@@ -727,8 +727,12 @@
    "len": 43
   },
   {
-   "head": "The device log is written by the agent on the device. It is not fetched yet: rea",
-   "len": 152
+   "head": "What the agent printed on this device during its runs, one file per area (protec",
+   "len": 200
+  },
+  {
+   "head": "Choose an area to read its device log.",
+   "len": 38
   },
   {
    "head": "These are the plugin\\'s own logs on the server. They record what ran and how it ",
@@ -737,6 +741,10 @@
   {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
    "len": 92
+  },
+  {
+   "head": "' + esc(clArea) + ' - ' + esc(String(lines.length)) + ' line(s)' + (stored.trunc",
+   "len": 140
   },
   {
    "head": "' + esc(r.file || plType) + ' - last ' + esc(String(lines.length)) + ' line(s)",

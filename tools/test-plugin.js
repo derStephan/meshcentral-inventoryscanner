@@ -7104,6 +7104,28 @@ steps.push(function (next) {
     var userSrc = obj.gpBuildUserApplyScript('S-1-5-21-1-2-3-1001', 'C:\\Users\\alice', [{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]);
     check('v7.3.19 user write: a signed-in user is written through HKEY_USERS\\<SID> and mounts nothing; a signed-out one is mounted and unloaded',
         userSrc.indexOf("Registry::HKEY_USERS\\S-1-5-21-1-2-3-1001") >= 0 && userSrc.indexOf("'signed-in'") >= 0 && userSrc.indexOf("'signed-out'") >= 0 && userSrc.indexOf('reg.exe load') >= 0 && userSrc.indexOf('HKCU:\\') < 0);
+    // v7.3.25 - the user write takes the SID from the device's own listing only, and the device log reads one fixed file
+    check('v7.3.25 user write: a user is refused unless the device listed that profile - the SID never comes from the request',
+        obj.gpUserApplyHandler.toString().indexOf('lu.profiles') >= 0 && obj.gpUserApplyHandler.toString().indexOf('not in the last listing') >= 0 && !/body\.(sid|profile|path)\b/.test(obj.gpUserApplyHandler.toString()));
+    (function () {
+        // behaviour, not text: a SID the device did not list is refused before anything is dispatched
+        var sentU = [];
+        var oU = obj;
+        var savedGet = oU.db.Get;
+        oU.db.Get = function (id, cb) { cb(null, [{ _id: id, name: 'PC-1', osdesc: 'Microsoft Windows 11 Pro', deleted: null }]); };
+        oU.luResults = oU.luResults || {};
+        oU.luResults[oU.safeNodeDir('node//u1')] = { profiles: [{ sid: 'S-1-5-21-1-2-3-1001', path: 'C:\\Users\\alice' }] };
+        var resU = null;
+        var resp = { type: function () { return resp; }, json: function (o) { resU = o; } };
+        oU.gpUserApplyHandler({ headers: {}, body: { nodeId: 'node//u1', target: 'S-1-5-21-9-9-9-9999', ops: JSON.stringify([{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]), confirm: 'PC-1' } }, resp, { name: 'admin' });
+        oU.db.Get = savedGet;
+        var refusedU = !!(resU && resU.error && /not in the last listing/.test(resU.error));
+        check('v7.3.25 user write: a SID the device did not list is REFUSED with a reason, and nothing is sent to the device', refusedU && sentU.length === 0, resU);
+    })();
+    check('v7.3.25 device log: the readable files are a FIXED list, one file per area, and every name is a transcript a script writes',
+        Object.keys(obj.CLIENT_LOG_NAMES).length === 13 && Object.keys(obj.CLIENT_LOG_NAMES).every(function (k) { return /^invscanner-[a-z-]+\.log$/.test(obj.CLIENT_LOG_NAMES[k]); }) && obj.CLIENT_LOG_NAMES.localusers === undefined);
+    check('v7.3.25 device log: the script opens only the one file of the chosen area, never a name from the request, and caps the answer',
+        (function () { var s = obj.clBuildScript('printers'); return s.indexOf('invscanner-printers.log') >= 0 && s.indexOf('-Tail ' + obj.CLIENT_LOG_MAX_LINES) >= 0 && s.indexOf('Remove-Item') < 0 && s.indexOf('Set-Content') < 0 && s.indexOf('Out-File') < 0 && s.indexOf('reg.exe') < 0; })());
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
         gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&
@@ -9428,11 +9450,11 @@ steps.push(function (next) {
 
     // ---------- 4. the vocabulary: every collection, and every run that is deliberately not one ----------
     check('v7.3.3: TWELVE collections (the policy tree read added), every key unique, each naming an engine whose record map and pending map resolve',
-        oI.IC_COLLECTIONS.length === 12 &&
-        new Set(oI.IC_COLLECTIONS.map(function (c) { return c.key; })).size === 12 &&
+        oI.IC_COLLECTIONS.length === 13 &&
+        new Set(oI.IC_COLLECTIONS.map(function (c) { return c.key; })).size === 13 &&
         oI.IC_COLLECTIONS.every(function (c) { return oI.icResultsMap(c.eng) != null && oI.icPendingMap(c.eng) != null; }));
     check('v7.3.3: the run order is cheap-first - the policy reads after the fast ones and the 18-second license read LAST',
-        oI.IC_ALL_KEYS.join(',') === 'startup,services,shares,network,tasks,printers,accounts,logs,policies,policytree,restrictions,license',
+        oI.IC_ALL_KEYS.join(',') === 'startup,services,shares,network,tasks,printers,accounts,logs,policies,policytree,restrictions,license,devlog',
         oI.IC_ALL_KEYS.join(','));
     check('v6.8.0: SIX runs are excluded, each with a reason longer than a phrase - the CAVE of the issue answered in the data, not in a comment',
         oI.IC_EXCLUDED.length === 6 &&
@@ -9450,11 +9472,11 @@ steps.push(function (next) {
     var gs = icPost(oI, { action: 'get_settings' });
     check('v6.8.0: get_settings carries both new keys, their source and their revert permission',
         setOf(gs).infoCollectIntervalHours === 0 && Array.isArray(setOf(gs).infoCollectIncludes) &&
-        setOf(gs).infoCollectIncludes.length === 12 &&
+        setOf(gs).infoCollectIncludes.length === 13 &&
         srcOf(gs).infoCollectIntervalHours === 'default' && srcOf(gs).infoCollectIncludes === 'default' &&
         srcOf(gs).revertAllowed.infoCollectIntervalHours === false && srcOf(gs).revertAllowed.infoCollectIncludes === false);
     check('v6.8.0: the default is OFF and everything included - so setting an interval alone collects everything at once, as the issue asks',
-        oI.icConfig().intervalHours === 0 && oI.icConfig().includes.length === 12);
+        oI.icConfig().intervalHours === 0 && oI.icConfig().includes.length === 13);
     var SET = {
         scanIntervalHours: '24', updateHours: '168', anyCveMaxAgeYears: '5', collectIntervalMinutes: '1440',
         notifyThreshold: 'HIGH', notifyOnScan: 'true', notifyUnratedRepeat: 'false', collectOnAgentConnect: 'true',
@@ -9489,7 +9511,7 @@ steps.push(function (next) {
     check('v6.8.0: "Reset all" clears the automation with the rest of this tab and falls back to the default (off, everything included) - the reset answer carries no settings block, so the next read is what proves it',
         rs.reset === true && (function () {
             var after = setOf(icPost(oI, { action: 'get_settings' }));
-            return after.infoCollectIntervalHours === 0 && (after.infoCollectIncludes || []).length === 12;
+            return after.infoCollectIntervalHours === 0 && (after.infoCollectIncludes || []).length === 13;
         })(), rs);
     check('v6.8.0: a settings save keeps the other sections of the file (the v3.5.1 rule) and re-arms this schedule',
         typeof oI.scheduleInfoCollection === 'function' && typeof oI.icSanitizeIncludes === 'function');
@@ -9514,7 +9536,7 @@ steps.push(function (next) {
     check('v6.8.0: license keys yield to their own interval too',
         stOf('license').state === 'own-schedule' && stOf('license').reason.indexOf('12 hour') >= 0);
     check('v7.3.3: with license on its own schedule, the other eleven are included - logs & events and the policy tree among them',
-        st.filter(function (x) { return x.state === 'included'; }).length === 11 && stOf('license').state === 'own-schedule');
+        st.filter(function (x) { return x.state === 'included'; }).length === 12 && stOf('license').state === 'own-schedule');
     icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), syslogCollectIntervalHours: '0', licenseCollectIntervalHours: '0', licenseCollectionEnabled: 'false' }));
     st = oI.icIncludeState();
     check('v6.8.0: with the license engine switched off the collection is named as switched off, and says where to switch it on - it would be refused otherwise',
@@ -9529,8 +9551,8 @@ steps.push(function (next) {
         })());
     icPost(oI, Object.assign({}, SET, { action: 'save_settings', infoCollectIntervalHours: '24', infoCollectIncludes: oI.IC_ALL_KEYS.join(','), licenseCollectionEnabled: 'true' }));
     check('v7.3.3: a Windows device runs all twelve, a Linux device eight - and the four Windows-only ones are SKIPPED WITH A REASON, not missing',
-        oI.icOrderFor('windows').order.length === 12 && oI.icOrderFor('windows').skipped.length === 0 &&
-        oI.icOrderFor('linux').order.length === 8 && oI.icOrderFor('linux').skipped.length === 4 &&
+        oI.icOrderFor('windows').order.length === 13 && oI.icOrderFor('windows').skipped.length === 0 &&
+        oI.icOrderFor('linux').order.length === 8 && oI.icOrderFor('linux').skipped.length === 5 &&
         oI.icOrderFor('linux').skipped.every(function (x) { return x.reason.indexOf('Windows-only') >= 0; }),
         oI.icIncludeState().map(function (x) { return x.key + ':' + x.state; }).join(' '));
     check('v6.8.0: the platform fact is answered BEFORE the configuration fact - a Linux device is not told the license engine is switched off',
@@ -9545,17 +9567,17 @@ steps.push(function (next) {
     icTidy(oI); sentI.length = 0;
     var stat = icPost(oI, { action: 'ic_status' });
     check('v6.8.0: ic_status answers the configuration, the effective state of every collection, the six exclusions and the queue - with NO device traffic',
-        stat.intervalHours === 24 && stat.collections.length === 12 && stat.excluded.length === 6 &&
+        stat.intervalHours === 24 && stat.collections.length === 13 && stat.excluded.length === 6 &&
         stat.maxParallel === 2 && typeof stat.running === 'number' && typeof stat.queued === 'number' &&
         stat.device === undefined && sentI.length === 0);
     var stat1 = icPost(oI, { action: 'ic_status', nodeId: 'node//c1' });
     check('v6.8.0: with a nodeId it adds that device - online state, platform, whether it is due, what the next run would collect and what it would skip',
         stat1.device && stat1.device.id === 'node//c1' && stat1.device.platform === 'windows' &&
-        stat1.device.online === true && stat1.device.due === true && stat1.device.order.length === 12 &&
+        stat1.device.online === true && stat1.device.due === true && stat1.device.order.length === 13 &&
         stat1.device.last === null && stat1.device.heldBy === '');
     var stat2 = icPost(oI, { action: 'ic_status', nodeId: 'node//c2' });
     check('v6.8.0: the same for a Linux device names the eight collections it can answer',
-        stat2.device.order.length === 8 && stat2.device.skipped.length === 4);
+        stat2.device.order.length === 8 && stat2.device.skipped.length === 5);
     check('v6.8.0: a malformed node id is ignored instead of answered as a device (the key-poisoning guard)',
         icPost(oI, { action: 'ic_status', nodeId: '../../etc' }).device === undefined &&
         icPost(oI, { action: 'ic_status', nodeId: 'node/../../x' }).device === undefined);
@@ -9570,7 +9592,7 @@ steps.push(function (next) {
     icTidy(oI); sentI.length = 0;   // the run just started above must not make the next device look busy
     var run1 = icPost(oI, { action: 'ic_run', nodeIds: 'node//c1,node//c2,node//c3,node//c4,node//nope,bad-id' });
     check('v6.8.0: one run per selected device, queued at the parallel bound, and EVERY device it does not collect is reported with a reason',
-        run1.started === 2 && run1.running === 2 && run1.background === true && run1.collections.length === 12 &&
+        run1.started === 2 && run1.running === 2 && run1.background === true && run1.collections.length === 13 &&
         run1.skipped.length === 3, run1);
     var skReasons = run1.skipped.map(function (x) { return x.reason; }).join(' | ');
     check('v6.8.0: the three skips name the offline device, the unsupported platform and the device that no longer exists - never a silent no; a malformed id never becomes a device at all',

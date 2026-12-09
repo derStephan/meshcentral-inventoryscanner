@@ -23,7 +23,7 @@
  * endoflife.date support dates.
  *
  * @author derStephan
- * @version 7.3.24
+ * @version 7.3.26
  *
  * Transparency: This plugin was created with the assistance of Qwen 3.6 27B and Qwen 3.8 Flash Next;
  * ongoing development is AI-assisted too (since v5.6.0 by Qwen 3.8 Max), all via opencode.
@@ -113,7 +113,7 @@ try { MODULE_CODE_VERSION = JSON.parse(fs.readFileSync(path.join(__dirname, 'con
 const modules = [
     'lifecycle', 'settings', 'assessments', 'nvd', 'nvdindex', 'cpetable', 'matching', 'oslifecycle',
     'osscan', 'inventory', 'collector', 'scheduling', 'winget', 'winget-handlers', 'osupdate', 'devreset', 'wutroubleshoot', 'devreboot', 'license', 'localusers', 'syslogs', 'netsettings', 'tasksched', 'startup', 'services', 'shares', 'grouppolicy', 'softrestrict', 'printers', 'devtemplates', 'infocollection', 'byname', 'privacy', 'gpoeditor', 'fleetindex', 'assetmgmt',
-    'swstore', 'swdeploy', 'swdeploy-handlers',
+    'swstore', 'swdeploy', 'swdeploy-handlers', 'clientlog',
     'reports', 'csv', 'nodes', 'routes', 'browser'
 ];
 
