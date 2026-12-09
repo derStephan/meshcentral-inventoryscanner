@@ -194,6 +194,22 @@
             }).catch(function (e) { showMsg('vulnDataMsg', 'Update request failed: ' + e.message, false); });
         });
 
+        /** @brief Settings > General > Server logs (v7.3.30): the last lines of one server log, read through get_log. */
+        document.querySelectorAll('[data-slog]').forEach(function (b) {
+            b.addEventListener('click', function () {
+                var out = $('serverLogOut');
+                var type = b.getAttribute('data-slog') || '';
+                if (out) { out.innerHTML = '<span class="hint">Reading the last lines...</span>'; }
+                post('get_log', { type: type }).then(function (r) {
+                    if (!out) { return; }
+                    if (r.error) { out.innerHTML = '<span style="color:#a33">' + esc(r.error) + '</span>'; return; }
+                    var lines = (r.lines || []).slice(-60);
+                    if (!lines.length && r.note) { out.innerHTML = '<span class="hint">' + esc(r.note) + '</span>'; return; }
+                    out.innerHTML = '<div class="hint">' + esc(r.file || type) + ' - last ' + esc(String(lines.length)) + ' line(s)</div>'
+                        + '<pre style="white-space:pre-wrap;max-height:260px;overflow:auto;font-size:11px">' + esc(lines.join(String.fromCharCode(10)) || 'the log is empty') + '</pre>';
+                }).catch(function (e) { if (out) { out.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
+            });
+        });
         $('resetSettingsBtn').addEventListener('click', function () {
             if (!window.confirm('Remove ALL values saved in this tab? The settings from config.json apply again.')) { return; }
             post('save_settings', { reset: 'true' }).then(function (d) {

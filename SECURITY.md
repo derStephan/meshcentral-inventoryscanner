@@ -525,7 +525,7 @@ Please report security vulnerabilities by opening an issue.
   green "done" is how a device that never answered comes to look like a device with no printers.
 
   **Every read runs at a lowered process priority on the device.** Windows: the script sets its own process
-  to `BelowNormal`, measured to need no administrator rights, to cost 2-3 ms and to be inherited by child
+  to `Idle`, the lowest class, measured to need no administrator rights, to cost 2-3 ms and to be inherited by child
   and grandchild processes, so the cmdlets and any helper a script starts are covered without being named.
   Linux: the nice value is raised and the idle I/O class requested, each behind `command -v` and `|| true`,
   because util-linux is not installed on every distribution and a device without `renice` must lose neither

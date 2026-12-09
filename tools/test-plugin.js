@@ -9288,7 +9288,7 @@ steps.push(function (next) {
     // ---------- 1. the lowered process priority: one definition, opt-in per run kind ----------
     var PS1 = obj.lowPriorityPsLines(), SH2 = obj.lowPriorityShLines();
     check('v6.8.0: ONE Windows line, and it lowers the priority of the process the script runs in',
-        PS1.length === 1 && PS1[0] === "try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal' } catch { }", PS1);
+        PS1.length === 1 && PS1[0] === "try { [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle' } catch { }", PS1);
     check('v6.8.0: it may fail silently - a device that refuses it still collects (the catch is empty on purpose)',
         /^try \{.*\} catch \{ \}$/.test(PS1[0]));
     check('v6.8.0: TWO Linux lines - the nice value and the idle I/O class, both on the script\'s own pid',
@@ -9344,7 +9344,7 @@ steps.push(function (next) {
         })());
     check('v6.8.0: no builder output contains the priority line - it is added by the transport, so the eleven builders have one definition between them',
         pluginSrc().split('lowPriorityPsLines').length - 1 >= 2 &&
-        obj.staBuildWinListScript().indexOf('BelowNormal') < 0 && obj.prBuildLinuxListScript().indexOf('renice') < 0);
+        obj.staBuildWinListScript().indexOf('PriorityClass') < 0 && obj.prBuildLinuxListScript().indexOf('renice') < 0);
 
     // ---------- 2. the dispatches really pass the flag for a read and not for a write ----------
     var dpI = workdir.tmpDir('invscanner-ic-' + Date.now()); fs.mkdirSync(dpI, { recursive: true });

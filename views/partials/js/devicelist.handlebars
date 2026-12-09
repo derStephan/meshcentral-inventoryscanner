@@ -1079,21 +1079,14 @@
         ];
 
         /**
-         * @brief Diagnostics > Plugin logs (v7.3.24). The server logs are read through get_log (the whitelist of the
-         * server). The DEVICE log is a transcript on the device itself: each run appends what PowerShell printed to a
-         * protected file (invscanner-<area>.log beside the agent, or under ProgramData\InventoryScanner), rotated at
-         * 5 MB. This pane names it and says what it holds; the server does not read it yet.
+         * @brief Manage dialog > Diagnostics > Device log (v7.3.30). The text the AGENT printed on this device during its
+         * runs: one file per area in a protected folder on the device (beside the agent, or under ProgramData), rotated
+         * at 5 MB. The server reads the last lines of one area on request, one run on the device, capped at 200 lines
+         * and 60 KB. The plugin's own server logs are NOT here - they are under Settings > General, Server logs.
          */
         function dlBrPluginLogs(dev, id) {
-            var h = '<div class="msec wide"><h4>Plugin logs</h4>';
-            h += '<div class="hint">Two kinds of log. The <b>server log</b> records what the plugin decided and what the device answered, one line per action. The <b>device log</b> is written on the device itself: what PowerShell printed during each run, in a protected folder (beside the agent, or in ProgramData\\InventoryScanner), rotated at 5 MB.</div>';
-            h += '<div class="mbar" style="margin-top:6px"><span class="hint">Server log:</span>';
-            var logs = [['users', 'Local accounts'], ['policies', 'Group policy'], ['restrictions', 'Software restrictions'], ['services', 'Services'], ['startup', 'Startup programs'], ['tasks', 'Scheduled tasks'], ['printers', 'Printers'], ['net', 'Network'], ['shares', 'Shared folders']];
-            logs.forEach(function (lg) { h += ' <button class="small" data-dlact="plogshow" data-id="' + esc(id) + '" data-type="' + lg[0] + '">' + esc(lg[1]) + '</button>'; });
-            h += '</div>';
-            h += '<div id="plogOut-' + esc(id) + '" class="hint" style="margin-top:6px">Choose a server log to read its last lines.</div>';
-            h += '<h4 style="margin-top:10px">Device log</h4>';
-            h += '<div class="hint">What the agent printed on this device during its runs, one file per area (protected, rotated at 5 MB). The server reads the last lines on request: one run on the device, capped at 200 lines and 60 KB.</div>';
+            var h = '<div class="msec wide"><h4>Device log (on the device)</h4>';
+            h += '<div class="hint">What the agent printed on THIS device during its runs, one file per area, in a protected folder (beside the agent, or in ProgramData\\InventoryScanner), rotated at 5 MB. Pick an area to read its last lines from the device. Nothing is written on the device by reading it.</div>';
             h += '<div class="mbar" style="margin-top:6px"><span class="hint">Device log of:</span>';
             var dlogs = [['grouppolicy', 'Group policy'], ['winget', 'Winget'], ['osupdate', 'OS updates'], ['deploy', 'Software deploy'], ['devreset', 'PC reset'], ['wutroubleshoot', 'Windows Update'], ['network', 'Network'], ['tasksched', 'Scheduled tasks'], ['startup', 'Startup programs'], ['services', 'Services'], ['shares', 'Shared folders'], ['printers', 'Printers'], ['softrestrict', 'Restrictions']];
             dlogs.forEach(function (lg) { h += ' <button class="small" data-dlact="clientlog" data-id="' + esc(id) + '" data-area="' + lg[0] + '"' + dlDis() + '>' + esc(lg[1]) + '</button>'; });
@@ -1242,19 +1235,7 @@
                     setTimeout(function () { dlLoadDlg(id, true); }, 3000);
                 }).catch(function (e) { dlSay(e.message, false); });
             }
-            else if (act === 'plogshow') {
-                var plOut = $('plogOut-' + id);
-                var plType = b.getAttribute('data-type') || '';
-                if (plOut) { plOut.innerHTML = '<span class="hint">Reading the last lines...</span>'; }
-                post('get_log', { type: plType }).then(function (r) {
-                    if (!plOut) { return; }
-                    if (r.error) { plOut.innerHTML = '<span style="color:#a33">' + esc(r.error) + '</span>'; return; }
-                    var lines = (r.lines || []).slice(-60);
-                    if (!lines.length && r.note) { plOut.innerHTML = '<span class="hint">' + esc(r.note) + '</span>'; return; }
-                    plOut.innerHTML = '<div class="hint">' + esc(r.file || plType) + ' - last ' + esc(String(lines.length)) + ' line(s)</div>'
-                        + '<pre style="white-space:pre-wrap;max-height:260px;overflow:auto;font-size:11px">' + esc(lines.join(String.fromCharCode(10)) || 'the log is empty') + '</pre>';
-                }).catch(function (e) { if (plOut) { plOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
-            }
+
             // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {

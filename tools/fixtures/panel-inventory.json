@@ -231,6 +231,7 @@
   "saveSettingsBtn4",
   "scanBtn",
   "scanStatus",
+  "serverLogOut",
   "setAnyAge",
   "setAnyAgeSrc",
   "setAutoMatch",
@@ -419,6 +420,14 @@
    "len": 774
   },
   {
+   "head": "These logs are written by the plugin on the server . Each line records what the ",
+   "len": 378
+  },
+  {
+   "head": "Choose a server log to read its last lines.",
+   "len": 43
+  },
+  {
    "head": "Group policy on connect (v7.1.0). Off by default. When an agent of a selected de",
    "len": 644
   },
@@ -575,6 +584,10 @@
    "len": 125
   },
   {
+   "head": "' + esc(r.file || type) + ' - last ' + esc(String(lines.length)) + ' line(s)",
+   "len": 76
+  },
+  {
    "head": "' + devs.length + ' device(s)",
    "len": 29
   },
@@ -723,16 +736,8 @@
    "len": 129
   },
   {
-   "head": "Two kinds of log. The server log records what the plugin decided and what the de",
-   "len": 300
-  },
-  {
-   "head": "Choose a server log to read its last lines.",
-   "len": 43
-  },
-  {
-   "head": "What the agent printed on this device during its runs, one file per area (protec",
-   "len": 200
+   "head": "What the agent printed on THIS device during its runs, one file per area, in a p",
+   "len": 270
   },
   {
    "head": "Choose an area to read its device log.",
@@ -749,10 +754,6 @@
   {
    "head": "' + esc(clArea) + ' - ' + esc(String(lines.length)) + ' line(s)' + (stored.trunc",
    "len": 140
-  },
-  {
-   "head": "' + esc(r.file || plType) + ' - last ' + esc(String(lines.length)) + ' line(s)",
-   "len": 78
   },
   {
    "head": "Explicitly selected devices run even when they are on the winget exclusion list;",

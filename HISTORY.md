@@ -2994,3 +2994,12 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not measured on a live device after this change: the skip path of a category that never answers (the watchdog is a timer, the test does not wait for it).
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.28 -> 7.3.29).
+
+(this release) v7.3.30: the device list reads the lowest priority Idle, the server logs move to Settings > General, and the device log keeps its place under Diagnostics
+
+- Priority: the read scripts now set their process to Idle, the lowest class, instead of BelowNormal. BelowNormal was chosen as "the lowest that is measured", which was wrong: Idle was measured the same way (the assignment works without administrator rights, and a child process inherits it). Changed in lib/winget.js (lowPriorityPsLines), and the test that pins the line and the comments/help/SECURITY text now say Idle.
+- Server logs: the nine buttons that read the plugin's server logs (local accounts, group policy, restrictions, services, startup programs, scheduled tasks, printers, network, shared folders) leave the device dialog and move to Settings > General under "Server logs". Their help key is set.slog. A server log has no device, so it did not belong to a device's Diagnostics page.
+- Device log: Manage dialog > Diagnostics keeps only the device log, renamed "Device log (on the device)", with the text saying what it holds and that reading it writes nothing on the device. The unused plogshow action is removed.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1722 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS. The priority check now asserts that no generated list contains PriorityClass, not the word Idle, so it cannot match a comment.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.29 -> 7.3.30).

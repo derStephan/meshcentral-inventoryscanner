@@ -132,6 +132,25 @@
                 </table>
             </div>
 
+            <h3>Server logs</h3>
+            <div class="info">
+                These logs are written by the plugin <strong>on the server</strong>. Each line records what the plugin decided and what a device
+                answered - one line per action, never a password, a license key, an event text, a network address or a scheduled command.
+                A button reads the last lines of one log here. The logs of what ran <strong>on a device</strong> are under that device's
+                Manage dialog, Diagnostics, Device log.
+            </div>
+            <div class="mbar" style="margin:6px 0">
+                <button class="small" data-slog="users" data-help="set.slog">Local accounts</button>
+                <button class="small" data-slog="policies" data-help="set.slog">Group policy</button>
+                <button class="small" data-slog="restrictions" data-help="set.slog">Software restrictions</button>
+                <button class="small" data-slog="services" data-help="set.slog">Services</button>
+                <button class="small" data-slog="startup" data-help="set.slog">Startup programs</button>
+                <button class="small" data-slog="tasks" data-help="set.slog">Scheduled tasks</button>
+                <button class="small" data-slog="printers" data-help="set.slog">Printers</button>
+                <button class="small" data-slog="net" data-help="set.slog">Network</button>
+                <button class="small" data-slog="shares" data-help="set.slog">Shared folders</button>
+            </div>
+            <div id="serverLogOut" class="hint">Choose a server log to read its last lines.</div>
             {{> panels/gpoenforce }}
 
             <div class="controls" style="margin-top:16px;">
