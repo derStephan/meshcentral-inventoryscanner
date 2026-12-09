@@ -11377,8 +11377,28 @@ steps.push(function (next) {
         oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var clDone = [];
-    check('v7.3.4 the read of all policies is ONE run - the census-then-categories chain is gone from the code',
-        typeof oPE.peOnCensus !== 'function' && typeof oPE.peReadNextCategory !== 'function' && typeof oPE.gpBuildAllPoliciesScript === 'function');
+    check('v7.3.28 the read of all policies is a census and then ONE run per category - the single 1.9 MB answer is no longer the read path (measured: it never reached the server)',
+        typeof oPE.peReadNextCategory === 'function' && typeof oPE.peReadOne === 'function' && oPE.peReadOne.toString().indexOf("gpBuildAdmxScript('', [], true, [])") >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAllPoliciesScript') < 0);
+    (function () {
+        // behaviour: a census of two categories runs the census, then two category reads, then frees the device
+        var sentC = [], doneNote = null, idC = 'node//chain9';
+        var savedD = oPE.gpDispatch;
+        oPE.gpDispatch = function (nodeid, script, kind) { sentC.push(kind); return { started: true }; };
+        oPE.peReadActive[idC] = 'running';
+        oPE.peReadOne(idC);
+        oPE.peReadPending[idC].finish = function (note) { doneNote = note; };
+        oPE.gpPending = oPE.gpPending || {};
+        var b64c = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
+        oPE.gpHandleResponse(idC, { result: b64c({ categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 0 }] }) });
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
+        oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
+        oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
+        oPE.gpDispatch = savedD;
+        check('v7.3.28 read chain: a census of two categories runs the census and then two category reads, and then frees the device',
+            sentC.join(',') === 'admx,admx,admx' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+    })();
     // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
     oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };

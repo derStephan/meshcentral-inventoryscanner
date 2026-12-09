@@ -2973,3 +2973,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the empty-row fix on the PC, the user form, and the read-all behaviour.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.26 -> 7.3.27).
+
+(this release) v7.3.28: policy read - the read of all policies is split by category (a census, then one small run per category), because the single answer was 1.9 MB and never reached the server
+
+- Cause (measured): the device answered "read all policies" with ONE line of about 1.9 MB (3560 policies with their explain texts and options, as base64). The server log showed "no answer within the timeout" for every such run, while the small list and search runs arrived normally. The device is released correctly (v7.3.21), so the stored tree stayed at its old age.
+- Fix: the read now runs in steps. First a category census (the names of the categories the device has, a few KB), then one browse run per category (the same small answer the browse already uses, a category holds at most about 50 policies, roughly 23 KB). Each category's hits go into the tree as they arrive; the device is held until the last category has answered, so the one-session-per-device rule still holds. A category that cannot be started releases the device with the reason. A category that never answers is released by the watchdog, as before.
+- The old single-run path (gpBuildAllPoliciesScript) stays in the code for older answers only; the read no longer uses it.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1722 PASS + 11 SKIP. New behaviour test: a census of two categories runs the census, then two category reads, then frees the device with its note. The old assertion that the read is ONE run was replaced: it held the earlier design, which the measurement of this release overturned.
+- Not verified on a live device: the chain on the PC (the census and the category answers as the device sends them). The chain was checked with answers built in the same form as the device's.
+- Known limit: a category that never answers holds the device until the watchdog (ten minutes) releases it.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.27 -> 7.3.28).
