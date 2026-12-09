@@ -2886,3 +2886,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: secedit /configure from the agent's SYSTEM account, and the value it reads back. The first test must be one device and one password setting that is set back afterwards.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.13 -> 7.3.14).
+
+(this release) v7.3.15: policy editor - the read button works again, folders follow the tree order (children directly under their parent)
+
+- Bug: the "Read the policies now" button of the device's Group policy branch sent the action gpread, which gpAct did not know, so every click showed "Unknown group-policy action: gpread" and read nothing. The action now runs gp_list and shows the policy values as before.
+- Tree order: the category folders were sorted by their full path, so a child could appear far below its parent (Anpassung under Windows-Komponenten, far after Systemsteuerung). The folders are now ordered as a tree: each folder is directly followed by its children, siblings by display name.
+- Check: tools/test-views.js now verifies that every group-policy button of the device dialog has its action in gpAct. A button without an action is named by the check. Proven by removing the read action from a copy: the check fails by name.
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1713 PASS + 11 SKIP, tools/test-views.js 255 PASS (new: the button-action check), tools/test-panel.js 319 PASS. The tree order was checked on a hand-made category set with three levels (Windows-Komponenten > Systemsteuerung > Anpassung, Desktop).
+- Not verified on a live device: the console message "Sicherheitsfehler: Inhalt ... darf file:/// nicht laden" in the report of the operator. The panel has no file: link (searched); the cause is not yet located and needs the exact click.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.14 -> 7.3.15).

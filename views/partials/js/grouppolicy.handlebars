@@ -611,6 +611,10 @@
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
             }
+            if (act === 'gpread') {
+                go('gp_list', {}, 'Reading the policy values of this device - about two seconds...');
+                return;
+            }
             if (act === 'gpsec') {
                 if (!window.confirm('Read the security settings of this device?' + String.fromCharCode(10) + String.fromCharCode(10) + 'This exports the password policy, the account lockout and the user rights with secedit and reads them. Nothing is written. It takes a few seconds.')) { return; }
                 go('gp_secedit', {}, 'Reading the security settings - a few seconds...');

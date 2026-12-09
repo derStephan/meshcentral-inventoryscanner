@@ -495,6 +495,13 @@ try {
     console.log(((pv.indexOf('Coverage:') >= 0 && pv.indexOf('nobody has written an opinion about yet') >= 0 && pv.indexOf('Which categories have no recommendation yet') >= 0 && pv.indexOf('These are not blocked') >= 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.10.1: the gap is ONE number plus a collapsed list, not a wall of uncovered policies, and it says the uncovered ones are not blocked');
     const gpSrc = fs.readFileSync(path.join(partialsDir, 'js', 'grouppolicy.handlebars'), 'utf8');
     console.log(((gpSrc.indexOf("if (s2 === 'not') { val = ''; }") >= 0 && gpSrc.indexOf('Now on this device') >= 0 && gpSrc.indexOf("say('Written to this device (' + what") >= 0 && gpSrc.indexOf('dlLoadDlg(id, true);\n            }).catch') < 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v7.3.12: "Not configured" removes the value (back to the Windows default) instead of being refused, the editor shows the value the device has now, and a write refreshes only the tree - not the whole dialog');
+    (function () {
+        // v7.3.15: every group-policy button of the device dialog has an action in gpAct - a missing one shows "Unknown group-policy action" to the admin
+        const usedActs = Array.from(new Set((gpSrc.match(/data-dlact="(gp[a-z]+)"/g) || []).map(function (m) { return m.replace(/data-dlact="|"/g, ''); })));
+        const handled = Array.from(new Set((gpSrc.match(/act === '([a-z]+)'/g) || []).map(function (m) { return m.replace(/act === '|'/g, ''); })));
+        const missing = usedActs.filter(function (a) { return handled.indexOf(a) < 0; });
+        console.log(((usedActs.length >= 8 && missing.length === 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v7.3.15: every group-policy button of the device dialog has its action in gpAct (no "Unknown group-policy action" for a button that exists)' + (missing.length ? ' - missing: ' + missing.join(', ') : ''));
+    })();
     const bkSrc = fs.readFileSync(path.join(partialsDir, 'js', 'bulk.handlebars'), 'utf8');
     console.log(((bkSrc.indexOf("if (st === 'not') { val = ''; }") >= 0 && bkSrc.indexOf("var gpWin = { tree: null, folder: '', policy: '', state: '', value: '' };") >= 0 && bkSrc.indexOf('removes the value from the selected devices, so pick') < 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v7.3.12: the bulk policy window removes the value for "Not configured" like the single-device editor, and starts with NO state chosen, so an Apply without a choice writes nothing');
     console.log(((pv.indexOf('SOFTWARE\\Policies') < 0 && pv.indexOf('Software\\Policies') < 0 && pv.indexOf('Set-ItemProperty') < 0) ? 'PASS ' : (failed++, 'FAIL ')) + 'v6.10.1: the browse surface still contains no registry path of its own - the path comes from the device\'s ADMX answer, never from the view');
