@@ -4864,7 +4864,9 @@ steps.push(function (next) {
                                             // mutual exclusion both ways
                                             oU2.licPending['node//u1'] = { nodeid: 'node//u1' };
                                             oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_apply', nodeId: 'node//u1', ops: JSON.stringify([{ op: 'enable', name: 'old' }]), password: '', password2: '' } }, mockRes(function (bx) {
-                                                check('v5.7.0 lu wiring: a device holding a license session refuses a user run (one runcommands session per agent)', !!bx.error && /running/i.test(bx.error), bx);
+                                                check('v5.7.0 lu wiring: a device holding a license session refuses a user run (one runcommands session per agent)', !!bx.error && /Busy: /.test(bx.error), bx);
+                                                // v7.3.22: the refusal names WHAT holds the device and for how long
+                                                check('v7.3.22 busy message: a device whose policy read is running names that read and the start time', (function () { var oB = obj; var idB = 'node//busy1'; oB.peReadPending = oB.peReadPending || {}; oB.peReadPending[idB] = { since: Date.now() - 4 * 60000, finish: function () {} }; var msg = oB.busyMessage(idB); delete oB.peReadPending[idB]; return /reading the policy definitions/.test(msg) && /started 4 minutes ago/.test(msg); })(), 'busy message');
                                                 delete oU2.licPending['node//u1'];
                                                 oU2.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_delprofiles', nodeId: 'node//u1', sids: 'S-1-5-21-1-2-3-1114', confirm: 'WrongName' } }, mockRes(function (cf) {
                                                     check('v5.7.0 lu_delprofiles: a wrong typed device name refuses the deletion', !!cf.error && /Type the device name/.test(cf.error), cf);
@@ -5498,12 +5500,12 @@ steps.push(function (next) {
                                                                 oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n1' } }, mockRes(function (p1) {
                                                                     oN.handleAdminPostReq({ headers: XHDR, body: { action: 'lu_list', nodeId: 'node//n1' } }, mockRes(function (p2) {
                                                                         check('v5.9.0 net exclusion: while a network run is in flight, the local-users engine refuses the same device',
-                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                            p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                         oN.netTimeout(oN.netPending['node//n1']);
                                                                         oN.luPending['node//n1'] = { nodeid: 'node//n1', since: Date.now() };
                                                                         oN.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//n1' } }, mockRes(function (p3) {
                                                                             check('v5.9.0 net exclusion: and the other way round - a device with a local-users run refuses a network run',
-                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                !!p3.error && /Busy: /.test(p3.error), p3);
                                                                             delete oN.luPending['node//n1'];
                                                                             var srcAll = pluginSrc();
                                                                             check('v5.9.0 net exclusion: every other engine checks netPending (one runcommands session per agent)',
@@ -5817,12 +5819,12 @@ steps.push(function (next) {
                                                             oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (p1) {
                                                                 oT.handleAdminPostReq({ headers: XHDR, body: { action: 'net_list', nodeId: 'node//t1' } }, mockRes(function (p2) {
                                                                     check('v5.10.0 tsk exclusion: while a task run is in flight, the network engine refuses the same device',
-                                                                        p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                        p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                     oT.tskTimeout(oT.tskPending['node//t1']);
                                                                     oT.luPending['node//t1'] = { nodeid: 'node//t1', since: Date.now() };
                                                                     oT.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//t1' } }, mockRes(function (p3) {
                                                                         check('v5.10.0 tsk exclusion: and the other way round - a device with a local-users run refuses a task run',
-                                                                            !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                            !!p3.error && /Busy: /.test(p3.error), p3);
                                                                         delete oT.luPending['node//t1'];
                                                                         var srcAll = pluginSrc();
                                                                         check('v5.10.0 tsk exclusion: every other engine checks tskPending (one runcommands session per agent)',
@@ -6075,7 +6077,7 @@ steps.push(function (next) {
                                             var sidA = (sentS[sentS.length - 1] || {}).sessionid;
                                             oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_apply', nodeId: 'node//s1', ops: JSON.stringify([{ op: 'enable', kind: 'run', name: 'OneDrive', sid: 'S-1-5-21-1111-2222-3333-1118' }]) } }, mockRes(function (busy) {
                                                 check('v6.1.0 sta exclusion: a second run on the SAME device is refused while one is in flight (one runcommands session per agent)',
-                                                    !!busy.error && /Another task is running/.test(busy.error) && sentS.length === sentBase + 1, busy);
+                                                    !!busy.error && /Busy: /.test(busy.error) && sentS.length === sentBase + 1, busy);
                                             oS.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sidA, result: oS.STA_MARKER + Buffer.from(JSON.stringify({ entries: [], users: 0, skippedUsers: 0, results: [{ op: 'disable', target: 'OneDrive', ok: true, error: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//s1');
                                             var rec2 = oS.staResults['s1'] || {};
                                             check('v6.1.0 sta answer: an APPLY run keeps the last listing, so nobody is told to read the device again',
@@ -6124,12 +6126,12 @@ steps.push(function (next) {
                                                             oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s1' } }, mockRes(function (p1) {
                                                                 oS.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//s1' } }, mockRes(function (p2) {
                                                                     check('v6.1.0 sta exclusion: while a startup run is in flight, the task engine refuses the same device',
-                                                                        p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                        p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                     oS.staTimeout(oS.staPending['node//s1']);
                                                                     oS.netPending['node//s1'] = { nodeid: 'node//s1', since: Date.now() };
                                                                     oS.handleAdminPostReq({ headers: XHDR, body: { action: 'sta_list', nodeId: 'node//s1' } }, mockRes(function (p3) {
                                                                         check('v6.1.0 sta exclusion: and the other way round - a device with a network run refuses a startup run',
-                                                                            !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                            !!p3.error && /Busy: /.test(p3.error), p3);
                                                                         delete oS.netPending['node//s1'];
                                                                         var srcAll = pluginSrc();
                                                                         check('v6.1.0 sta exclusion: every other engine checks staPending (one runcommands session per agent)',
@@ -6430,7 +6432,7 @@ steps.push(function (next) {
                                                             String(sentV[sentV.length - 1].cmds).indexOf('LSM') < 0, st2);
                                                         oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_apply', nodeId: 'node//v1', ops: JSON.stringify([{ op: 'disable', name: 'Spooler' }]), confirm: 'SvcWin' } }, mockRes(function (busy) {
                                                             check('v6.2.0 svc exclusion: a second run on the SAME device is refused while one is in flight',
-                                                                !!busy.error && /Another task is running/.test(busy.error) && sentV.length === sentBase + 1, busy);
+                                                                !!busy.error && /Busy: /.test(busy.error) && sentV.length === sentBase + 1, busy);
                                                             var sidA = (sentV[sentV.length - 1] || {}).sessionid;
                                                             oV.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sidA, result: oV.SVC_MARKER + Buffer.from(JSON.stringify({ services: [], total: 0, ownService: '', results: [{ op: 'start', target: 'LSM', ok: false, error: 'access denied', note: '' }], error: '' }), 'utf8').toString('base64') }, '', 'node//v1');
                                                             var rec2 = oV.svcResults['v1'] || {};
@@ -6473,12 +6475,12 @@ steps.push(function (next) {
                                                                     oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v1' } }, mockRes(function (p1) {
                                                                         oV.handleAdminPostReq({ headers: XHDR, body: { action: 'tsk_list', nodeId: 'node//v1' } }, mockRes(function (p2) {
                                                                             check('v6.2.0 svc exclusion: while a service run is in flight, the task engine refuses the same device',
-                                                                                p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                                p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                             oV.svcTimeout(oV.svcPending['node//v1']);
                                                                             oV.staPending['node//v1'] = { nodeid: 'node//v1', since: Date.now() };
                                                                             oV.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//v1' } }, mockRes(function (p3) {
                                                                                 check('v6.2.0 svc exclusion: and the other way round - a device with a startup run refuses a service run',
-                                                                                    !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                    !!p3.error && /Busy: /.test(p3.error), p3);
                                                                                 delete oV.staPending['node//v1'];
                                                                                 var srcAll = pluginSrc();
                                                                                 check('v6.2.0 svc exclusion: every other engine checks svcPending (one runcommands session per agent)',
@@ -6846,7 +6848,7 @@ steps.push(function (next) {
                                                 var sid1 = (sentH[1] || {}).sessionid;
                                                 oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_apply', nodeId: 'node//h1', confirm: 'ShWin', ops: JSON.stringify([{ op: 'delete', name: 'Alt' }]) } }, mockRes(function (busy) {
                                                     check('v6.3.0 sh exclusion: a second run on the SAME device is refused while one is in flight',
-                                                        !!busy.error && /Another task is running/.test(busy.error) && sentH.length === 2, busy);
+                                                        !!busy.error && /Busy: /.test(busy.error) && sentH.length === 2, busy);
                                                     oH.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid1, result: oH.SH_MARKER + Buffer.from(JSON.stringify({ shares: [], total: 0, results: [{ op: 'delete', target: 'Alt', ok: true, error: '', note: 'removed, the folder and its data are untouched - to undo, create it again with D:\\verschwunden | |S-1-5-11=change' }], error: '' }), 'utf8').toString('base64') }, '', 'node//h1');
                                                     var rec2 = oH.shResults['h1'] || {};
                                                     check('v6.3.0 sh answer: an APPLY run keeps the last listing, and the undo note of a delete is stored verbatim',
@@ -6894,12 +6896,12 @@ steps.push(function (next) {
                                                                 oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h1' } }, mockRes(function (p1) {
                                                                     oH.handleAdminPostReq({ headers: XHDR, body: { action: 'svc_list', nodeId: 'node//h1' } }, mockRes(function (p2) {
                                                                         check('v6.3.0 sh exclusion: while a share run is in flight, the service engine refuses the same device',
-                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                            p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                         oH.shTimeout(oH.shPending['node//h1']);
                                                                         oH.svcPending['node//h1'] = { nodeid: 'node//h1', since: Date.now() };
                                                                         oH.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//h1' } }, mockRes(function (p3) {
                                                                             check('v6.3.0 sh exclusion: and the other way round - a device with a service run refuses a share run',
-                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                !!p3.error && /Busy: /.test(p3.error), p3);
                                                                             delete oH.svcPending['node//h1'];
                                                                             var srcAll = pluginSrc();
                                                                             check('v6.3.0 sh exclusion: every other engine checks shPending (one runcommands session per agent)',
@@ -7258,7 +7260,7 @@ steps.push(function (next) {
                                             var sid1 = (sentG[1] || {}).sessionid;
                                             oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', confirm: 'GpWin', ops: JSON.stringify([{ op: 'remove', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\AppCompat', name: 'DisableInventory' }]) } }, mockRes(function (busy) {
                                                 check('v6.4.0 gp exclusion: a second run on the SAME device is refused while one is in flight',
-                                                    !!busy.error && /Another task is running/.test(busy.error) && sentG.length === 2, busy);
+                                                    !!busy.error && /Busy: /.test(busy.error) && sentG.length === 2, busy);
                                                 oG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sid1, result: oG.GP_MARKER + Buffer.from(JSON.stringify({ results: [{ op: 'set', target: 'HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\OneDrive :: DisableFileSyncNGSC', ok: false, error: 'this agent runs as DOMÄNE\\agent without administrator rights - Windows refuses a write to a policy key, so nothing was changed', note: '' }], admin: false, runAs: 'DOMÄNE\\agent' }), 'utf8').toString('base64') }, '', 'node//g1');
                                                 var rec2 = oG.gpResults['g1'] || {};
                                                 check('v6.4.0 gp answer: an APPLY run keeps the listing, so nobody is told to read the device again',
@@ -7336,12 +7338,12 @@ steps.push(function (next) {
                                                                                 oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g1' } }, mockRes(function (p1) {
                                                                                     oG.handleAdminPostReq({ headers: XHDR, body: { action: 'sh_list', nodeId: 'node//g1' } }, mockRes(function (p2) {
                                                                                         check('v6.4.0 gp exclusion: while a policy run is in flight, the share engine refuses the same device',
-                                                                                            p1.started === true && !!p2.error && /Another task is running/.test(p2.error), p2);
+                                                                                            p1.started === true && !!p2.error && /Busy: /.test(p2.error), p2);
                                                                                         oG.gpTimeout(oG.gpPending['node//g1']);
                                                                                         oG.shPending['node//g1'] = { nodeid: 'node//g1', since: Date.now() };
                                                                                         oG.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_list', nodeId: 'node//g1' } }, mockRes(function (p3) {
                                                                                             check('v6.4.0 gp exclusion: and the other way round - a device with a share run refuses a policy run',
-                                                                                                !!p3.error && /Another task is running/.test(p3.error), p3);
+                                                                                                !!p3.error && /Busy: /.test(p3.error), p3);
                                                                                             delete oG.shPending['node//g1'];
                                                                                             var srcAll = pluginSrc();
                                                                                             check('v6.4.0 gp exclusion: every other engine checks gpPending (one runcommands session per agent)',
@@ -7968,8 +7970,8 @@ steps.push(function (next) {
             oS.gpPending['node//s1'] = { nodeid: 'node//s1', since: Date.now() };
             var r3 = srPost(oS, { action: 'sr_list', nodeId: 'node//s1' });
             delete oS.gpPending['node//s1'];
-            return r1.started === true && !!r2.error && /Another task is running/.test(r2.error) &&
-                !!gp.error && /Another task is running/.test(gp.error) && !!r3.error && /Another task is running/.test(r3.error);
+            return r1.started === true && !!r2.error && /Busy: /.test(r2.error) &&
+                !!gp.error && /Busy: /.test(gp.error) && !!r3.error && /Busy: /.test(r3.error);
         })());
     check('v6.5.0 sr timeout: a run that never answered is closed and says so, without erasing what was measured before',
         (function () {
@@ -8845,7 +8847,7 @@ steps.push(function (next) {
             var busy = prPost(oP, { action: 'pr_list', nodeId: 'node//p5' });
             delete oP.svcPending['node//p5'];
             return /Invalid node id/.test(bad.error || '') && /offline/.test(off.error || '') &&
-                /Windows and Linux/.test(mac.error || '') && /Another task is running/.test(busy.error || '');
+                /Windows and Linux/.test(mac.error || '') && /Busy: /.test(busy.error || '');
         })());
     check('v6.7.0 pr_list: a Windows and a Linux device are dispatched on their own transport, with their own session prefix and runcommands type',
         (function () {

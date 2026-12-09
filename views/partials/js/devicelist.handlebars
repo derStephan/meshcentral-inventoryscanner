@@ -583,7 +583,8 @@
                 },
                 {
                     key: 'diagnostics', label: 'Diagnostics', items: [
-                        { key: 'events', label: 'Logs & events', help: 'br.events', ok: isWL, why: noOs }
+                        { key: 'events', label: 'Logs & events', help: 'br.events', ok: isWL, why: noOs },
+                        { key: 'plogs', label: 'Plugin logs (server and device)', help: 'br.plogs', ok: true, why: '' }
                     ]
                 }
             ];
@@ -594,6 +595,7 @@
             var d = dlApp.byId[id] || { id: id };
             dlApp.modalId = id;
             dlApp.dlg = { id: id, row: d, d: null, lu: null, sy: null, net: null, tsk: null, sta: null, svc: null };
+            dlApp.gpReadLine = '';
             // keep the branch the admin was looking at when the same device is reopened in this page session
             if (!dlApp.branch) { dlApp.branch = 'overview'; }
             $('invModalTitle').textContent = d.given || d.host || id;
@@ -620,6 +622,9 @@
             bits.push(d.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
             if (d.usersLast) { bits.push('accounts read ' + esc(fmtLocal(d.usersLast))); }
             if (d.syTime) { bits.push('events ' + esc(fmtLocal(d.syTime))); }
+            // v7.3.22: the head shows the CURRENT policy read (running, or when the stored tree was read), not the
+            // age of the accounts and the events - gpedPoll writes this line when it knows the state
+            if (dlApp.gpReadLine) { bits.push(dlApp.gpReadLine); }
             m.innerHTML = bits.join(' · ');
         }
 
@@ -767,6 +772,7 @@
                 case 'timers': return tskTimersPane(dev, dlg.tsk || {});
                 case 'license': return dlBrLicense(d, dev, id);
                 case 'events': return dlBrEvents(dlg.sy, dev, id);
+                case 'plogs': return dlBrPluginLogs(dev, id);
                 default: return '<div class="msec wide"><div class="hint">unknown branch</div></div>';
             }
         }
@@ -953,6 +959,12 @@
                     + '<input class="dlu-pw1" type="password" placeholder="new password" style="min-width:140px;" autocomplete="new-password">'
                     + '<input class="dlu-pw2" type="password" placeholder="repeat" style="min-width:110px;" autocomplete="new-password">'
                     + '<button class="small" data-dlact="lusetpwnow" data-id="' + id + '" data-help="lu.onepw">Set password</button></div>';
+                b += '<h4 style="margin-top:10px">Last changes on this device</h4><div class="mlist">' + ((luD.results && luD.results.length) ? luD.results.map(function (r) {
+                    return '<div style="padding:2px 0;border-bottom:1px solid #eef2f7">'
+                        + (r.ok ? '<span style="color:#1d7a3a">done</span>' : '<b style="color:#a33">not done</b>') + ' '
+                        + '<span class="hint">' + esc(r.op || '') + '</span> <b>' + esc(r.target || '') + '</b>'
+                        + (r.error ? ' <span style="color:#a33">- ' + esc(r.error) + '</span>' : '') + '</div>';
+                }).join('') : '<span class="hint">no change has been reported since the last read</span>') + '</div>';
                 b += '<h4 style="margin-top:10px">Profiles on disk</h4><div class="mlist">' + (luP.length ? luP.map(function (p) {
                     return '<div><label><input type="checkbox" class="dlupc" value="' + esc(p.sid) + '"' + (p.loaded ? ' disabled' : '') + '></label> '
                         + (p.name ? esc(p.name) : '<span class="hint" title="no LOCAL account has this SID - on a domain member this is often a domain profile">no local account</span>')
@@ -1040,6 +1052,24 @@
             { type: 'asset', label: 'Asset push (asset-sync.log)' }
         ];
 
+        /**
+         * @brief Diagnostics > Plugin logs (v7.3.24). The server logs are read through get_log (the whitelist of the
+         * server). The DEVICE log is a transcript on the device itself: each run appends what PowerShell printed to a
+         * protected file (invscanner-<area>.log beside the agent, or under ProgramData\InventoryScanner), rotated at
+         * 5 MB. This pane names it and says what it holds; the server does not read it yet.
+         */
+        function dlBrPluginLogs(dev, id) {
+            var h = '<div class="msec wide"><h4>Plugin logs</h4>';
+            h += '<div class="hint">Two kinds of log. The <b>server log</b> records what the plugin decided and what the device answered, one line per action. The <b>device log</b> is written on the device itself: what PowerShell printed during each run, in a protected folder (beside the agent, or in ProgramData\\InventoryScanner), rotated at 5 MB.</div>';
+            h += '<div class="mbar" style="margin-top:6px"><span class="hint">Server log:</span>';
+            var logs = [['users', 'Local accounts'], ['policies', 'Group policy'], ['restrictions', 'Software restrictions'], ['services', 'Services'], ['startup', 'Startup programs'], ['tasks', 'Scheduled tasks'], ['printers', 'Printers'], ['net', 'Network'], ['shares', 'Shared folders']];
+            logs.forEach(function (lg) { h += ' <button class="small" data-dlact="plogshow" data-id="' + esc(id) + '" data-type="' + lg[0] + '">' + esc(lg[1]) + '</button>'; });
+            h += '</div>';
+            h += '<div id="plogOut-' + esc(id) + '" class="hint" style="margin-top:6px">Choose a server log to read its last lines.</div>';
+            h += '<h4 style="margin-top:10px">Device log</h4>';
+            h += '<div class="hint">The device log is written by the agent on the device. It is not fetched yet: reading it needs one run on the device, and a size limit before it is sent.</div>';
+            return h + '</div>';
+        }
         function dlBrDevLogs(dev) {
             var id = String(dev.id || '');
             var opts = DL_DEVLOGS.map(function (l) { return '<option value="' + l.type + '">' + esc(l.label) + '</option>'; }).join('');
@@ -1141,6 +1171,20 @@
             else if (act === 'drkeep') { drReset(id, 'keepfiles'); }
             else if (act === 'drclean') { drReset(id, 'clean'); }
             // ---- read-only listings of the other engines, per device ----
+            else if (act === 'plogshow') {
+                var plOut = $('plogOut-' + id);
+                var plType = b.getAttribute('data-type') || '';
+                if (plOut) { plOut.innerHTML = '<span class="hint">Reading the last lines...</span>'; }
+                post('get_log', { type: plType }).then(function (r) {
+                    if (!plOut) { return; }
+                    if (r.error) { plOut.innerHTML = '<span style="color:#a33">' + esc(r.error) + '</span>'; return; }
+                    var lines = (r.lines || []).slice(-60);
+                    if (!lines.length && r.note) { plOut.innerHTML = '<span class="hint">' + esc(r.note) + '</span>'; return; }
+                    plOut.innerHTML = '<div class="hint">' + esc(r.file || plType) + ' - last ' + esc(String(lines.length)) + ' line(s)</div>'
+                        + '<pre style="white-space:pre-wrap;max-height:260px;overflow:auto;font-size:11px">' + esc(lines.join(String.fromCharCode(10)) || 'the log is empty') + '</pre>';
+                }).catch(function (e) { if (plOut) { plOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
+            }
+            // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {
                     if (r.error) { dlSay(r.error, false); return; }
@@ -1214,7 +1258,9 @@
                 if (ap !== '' && (ap.length < 8 || ap.length > 120)) { dlSay('The password must be 8 to 120 characters long.', false); return; }
                 post('lu_apply', { nodeId: id, ops: JSON.stringify([{ op: 'add', name: an.trim(), fullName: (af || '').trim(), admin: !!aa, enabled: true }]), password: ap, password2: ap }).then(function (r) {
                     if (r.error) { dlSay(r.error, false); return; }
-                    dlSay('Account creation dispatched' + (ap === '' ? ' (without a password the account is created disabled)' : '') + '.', true);
+                    // v7.3.23: "dispatched" only means the request reached the server. The account exists when the device
+                    // has answered and the listing shows it - so say that, and reload when the answer is in, not after 3 s.
+                    dlSay('Creating the account "' + an.trim() + '" on the device - the answer (and any refusal from the device) shows in the list when it has come back. Use Refresh in the dialog header.' + (ap === '' ? ' Without a password the account is created disabled.' : ''), true);
                     setTimeout(function () { dlLoadDlg(id, true); }, 3000);
                 }).catch(function (ex) { dlSay(ex.message, false); });
             }

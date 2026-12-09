@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp', 'dlBrUsers',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -1829,7 +1829,7 @@ inv.dlApp.byId = { 'node//w1': WIN, 'node//l1': LIN };
     const tree = inv.dlTree();
     const keys = [];
     tree.forEach(function (g) { g.items.forEach(function (it) { keys.push(it.key); }); });
-    check('the Manage tree of a ' + row.platform + ' device has 34 branches in 14 groups (v7.3.13: the security settings branch joins the group policy group; v7.3.2: the policy editor branch joins it too)', keys.length === 34 && tree.length === 14, keys.length + '/' + tree.length);
+    check('the Manage tree of a ' + row.platform + ' device has 35 branches in 14 groups (v7.3.24: the plugin logs branch joins the diagnostics group; v7.3.13: the security settings branch joins the group policy group)', keys.length === 35 && tree.length === 14, keys.length + '/' + tree.length);
     keys.forEach(function (k) {
         let html = '';
         try { html = inv.dlBranchHtml(k); }
@@ -3120,6 +3120,10 @@ try {
         const roForm = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'X', display: 'X', path: [], depth: 0, count: 1, time: '', policies: [{ name: 'Ro', display: 'Nicht schreibbar', pclass: 'User', key: 'k', writable: false, current: null, types: [], values: [{ id: 'b', kind: 'boolean', valueName: 'Ro', implied: false, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|X', policy: 'Ro', state: '', open: {} }, 'dev:node//x');
         check('v7.3.18 a setting that cannot be written keeps its form, disabled, with the reason - it is not hidden',
             roForm.indexOf('data-gpedstate=') >= 0 && roForm.indexOf('disabled') >= 0 && roForm.indexOf('cannot be written here') >= 0);
+        // v7.3.23: the account branch shows what the device answered for the LAST changes - a refusal names its reason
+        const luRes = inv.dlBrUsers({ data: { time: '2026-12-09T08:00:00Z', listTime: '2026-12-09T08:00:00Z', users: [], profiles: [], results: [{ op: 'add', target: 'testhive', ok: false, error: 'The password does not meet the password policy requirements.' }] } }, { platform: 'windows', online: true, id: 'node//p1' }, 'node//p1');
+        check('v7.3.23 accounts: the last changes of the device are listed, and a refused account creation shows the reason the device gave',
+            luRes.indexOf('Last changes on this device') >= 0 && luRes.indexOf('not done') >= 0 && luRes.indexOf('password policy') >= 0 && luRes.indexOf('testhive') >= 0);
     } catch (e) { check('v7.3.10 value choice renders', false, String((e && e.message) || e)); }
 console.log(failures === 0 ? String.fromCharCode(10) + 'test-panel: ALL PASSED' : String.fromCharCode(10) + 'test-panel: ' + failures + ' FAILURE(S)');
 process.exit(failures === 0 ? 0 : 1);

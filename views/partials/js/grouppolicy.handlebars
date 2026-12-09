@@ -485,10 +485,19 @@
                 var rd = d && d.reading;
                 if (rd && rd.total) {
                     var secs = Math.round((Date.now() - (rd.since || Date.now())) / 1000);
+                    dlApp.gpReadLine = 'policy read running: category ' + esc(String(rd.done + 1)) + ' of ' + esc(String(rd.total)) + ', ' + esc(String(secs)) + ' s so far';
+                    if (typeof dlPaintHead === 'function') { dlPaintHead(); }
                     status.innerHTML = '<span class="hint">Reading category ' + esc(String(rd.done + 1)) + ' of ' + esc(String(rd.total)) + ' (' + esc(String(secs)) + ' s so far). Each category takes a few seconds.</span>';
                     if (n < 600) { setTimeout(function () { gpedPoll(id, n + 1); }, 5000); }
                     return;
                 }
+                var ago0 = '';
+                if (d && d.readTime) {
+                    var mins0 = Math.round((Date.now() - new Date(d.readTime).getTime()) / 60000);
+                    ago0 = mins0 < 2 ? 'just now' : (mins0 < 120 ? (mins0 + ' min ago') : (Math.round(mins0 / 60) + ' h ago'));
+                }
+                dlApp.gpReadLine = ago0 ? ('policy tree read ' + esc(ago0)) : 'policy tree not read yet';
+                if (typeof dlPaintHead === 'function') { dlPaintHead(); }
                 if (d && d.tree) {
                     var ago = '';
                     if (d.readTime) {

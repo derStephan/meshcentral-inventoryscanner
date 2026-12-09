@@ -719,12 +719,28 @@
    "len": 129
   },
   {
+   "head": "Two kinds of log. The server log records what the plugin decided and what the de",
+   "len": 300
+  },
+  {
+   "head": "Choose a server log to read its last lines.",
+   "len": 43
+  },
+  {
+   "head": "The device log is written by the agent on the device. It is not fetched yet: rea",
+   "len": 152
+  },
+  {
    "head": "These are the plugin\\'s own logs on the server. They record what ran and how it ",
    "len": 177
   },
   {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
    "len": 92
+  },
+  {
+   "head": "' + esc(r.file || plType) + ' - last ' + esc(String(lines.length)) + ' line(s)",
+   "len": 78
   },
   {
    "head": "Explicitly selected devices run even when they are on the winget exclusion list;",
