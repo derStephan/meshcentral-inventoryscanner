@@ -478,6 +478,8 @@
             var n = (tries || 0);
             var status = $('gpedStatus-' + id), box = $('gpedTree-' + id);
             if (!status || !box) { return; }
+            // the wait is visible (v7.3.21): loading the stored tree takes a few seconds on a large device
+            if (n === 0) { status.innerHTML = '<span class="hint">Loading the stored tree...</span>'; }
             post('pe_domain', { nodeId: id }).then(function (d) {
                 if (d && d.error) { status.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
                 var rd = d && d.reading;
@@ -594,12 +596,11 @@
             }
             if (act === 'gpedapply') { gpedApply(id); return; }
             if (act === 'gpedrun') {
-                if (!window.confirm('Read the policy definitions of this device and show the tree?\n\nThis reads only - nothing is changed on the device. It takes several minutes, because each category is asked in turn. Progress is shown while it runs.')) { return; }
                 post('pe_read_all', { nodeIds: id }).then(function (d) {
                     if (d && d.error) { edSay(d.error, false); return; }
                     var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
-                    if (sk) { edSay('Not read: ' + sk, false); return; }
-                    edSay('Reading started. The tree appears here when every category has answered.', true);
+                    if (sk) { edSay('Not started: ' + sk + '. The stored tree stays as it is.', false); return; }
+                    edSay('Reading started - the tree is refreshed after every category has answered (a few minutes). Nothing is changed on the device.', true);
                     gpedPoll(id);
                 }).catch(function (e) { edSay(e.message, false); });
                 return;

@@ -2927,3 +2927,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the table on the PC after the next read.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.17 -> 7.3.18).
+
+(this release) v7.3.21: policy editor - a timed-out read frees the device again, the read button shows the state instead of a question, the stored tree shows that it is loading; the offline-hive write for users is built but not yet wired
+
+- Bug (field report): after one read timed out, the device stayed "already being read" until the server was restarted. A timed-out read-all category now releases the device: gpTimeout hands the timeout to the pending read's finish (peReadPending), which frees peReadActive and continues with the next category. Tested directly: a timed-out run is freed, nothing stays active.
+- Read button: the confirmation question before reading is removed (it said nothing the admin did not know). The answer now names what happened: "Reading started - the tree is refreshed after every category has answered", or the reason it was not started ("Not started: ... The stored tree stays as it is"), instead of "Not read: already being read".
+- Stored tree: "Loading the stored tree..." is shown while the tree loads (it takes a few seconds on a large device).
+- User hives (B and C, issue #27): the building blocks are written and syntax-checked, NOT yet wired to a route and NOT yet run on a device. (1) hiveMountLines mounts a signed-out NTUSER.DAT under a RANDOM name below HKLM, runs the write, unloads in a finally block and checks the unload (a failed unload is reported loudly, the profile may stay locked). (2) gpBuildUserApplyScript writes a signed-in user through HKEY_USERS\<SID> and a signed-out user or the default profile (C:\Users\Default) through the mount. Measured here: reg save/load/unload fail without administrator rights (this account), so the mount is not proven on any device yet. Still missing: the device's user list stored on the server, the route gp_user_apply, and the test on a throw-away user (step 3 of the agreed plan).
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1716 PASS + 11 SKIP (new: the hive is mounted under a random name and unloaded in finally with a checked unload; no fixed name; a signed-in user is written through HKEY_USERS and a signed-out one is mounted), tools/test-views.js 256 PASS (new: no confirmation question before reading, the loading text), tools/test-panel.js 323 PASS. The loading check was proven by putting the confirmation back into a copy: it fails by name.
+- Not verified on a live device: the timeout release on the PC (a read that really times out), the offline-hive write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.18 -> 7.3.21).

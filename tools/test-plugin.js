@@ -7092,6 +7092,16 @@ steps.push(function (next) {
         (function () { var w = obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })); return w.indexOf('/configure') >= 0 && w.indexOf('$invTDir') >= 0 && w.indexOf('Remove-Item -LiteralPath $invDel') >= 0 && w.indexOf('/import') < 0 && w.indexOf('/export') >= 0; })());
     check('v7.3.14 security write: no administrator rights means nothing is written, and the script says so',
         obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })).indexOf('this agent has no administrator rights - nothing was written') >= 0);
+    // v7.3.19 - user hives (B and C). The unload is the risky part: a hive left mounted locks the profile.
+    var hiveSrc = obj.hiveMountLines('C:\\Users\\alice\\NTUSER.DAT', ["Write-Output 'x'"]).join('\n');
+    check('v7.3.19 user hive: a signed-out NTUSER.DAT is mounted under a RANDOM name and unloaded in a finally block, and the unload is checked',
+        hiveSrc.indexOf("'invscanner-' + [guid]::NewGuid()") >= 0 && hiveSrc.indexOf('finally {') >= 0 && hiveSrc.indexOf('reg.exe unload') >= 0 &&
+        hiveSrc.indexOf('UNLOAD NOT CONFIRMED') >= 0 && hiveSrc.indexOf('UNLOAD FAILED') >= 0);
+    check('v7.3.19 user hive: a fixed hive name is never used, and a hive is never loaded under a name that already exists',
+        !/reg\.exe load \(['"]HKLM\\\\['"]\)|reg\.exe load\s+HKLM\\\\(?!'\s*\+)/.test(hiveSrc) && hiveSrc.indexOf('reg.exe load (') >= 0);
+    var userSrc = obj.gpBuildUserApplyScript('S-1-5-21-1-2-3-1001', 'C:\\Users\\alice', [{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]);
+    check('v7.3.19 user write: a signed-in user is written through HKEY_USERS\\<SID> and mounts nothing; a signed-out one is mounted and unloaded',
+        userSrc.indexOf("Registry::HKEY_USERS\\S-1-5-21-1-2-3-1001") >= 0 && userSrc.indexOf("'signed-in'") >= 0 && userSrc.indexOf("'signed-out'") >= 0 && userSrc.indexOf('reg.exe load') >= 0 && userSrc.indexOf('HKCU:\\') < 0);
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
         gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&
