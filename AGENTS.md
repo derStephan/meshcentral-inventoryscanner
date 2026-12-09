@@ -2049,3 +2049,19 @@ it was found** - the measurements behind a guard, the defect a test was added fo
 rejected after measuring it. Every release appends one entry there, in the commit-message style below;
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
+
+## Open work (as of v7.3.33) - read this first in a new session
+
+- Policy editor, user settings: a "User Configuration" value is written into the user part of the local group policy
+  (Registry.pol, gpRegPolUserScript). It is NOT yet measured on a device. The agent runs as SYSTEM; the test account
+  of the developer has no administrator rights and was refused on the real user folder. The first device test is:
+  set Software\Policies\Microsoft\Windows\Explorer / NoDesktop = 1 for every user and read the message.
+- Policy editor, category tree: the stored tree of a device is correct only after its next read (v7.3.31 changed how
+  the category answers are stored). Compare Desktop (2 settings in Windows) and Regional and Language Options after a read.
+- Device log: Manage dialog > Diagnostics > Device log reads the agent's transcript of one area. Not yet verified on a PC.
+- Server logs: Settings > General > Server logs (moved from the device dialog in v7.3.30).
+- Process priority of every read on the device: Idle (lowest class), since v7.3.30. Not yet verified on a device
+  with the new value.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Working habit that caused most errors in the last session: text replacement through the shell with nested quotes.
+  Write a small node script with a fixed anchor, count the matches first, and only then replace.
