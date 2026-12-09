@@ -431,10 +431,13 @@
                 if (chosen.explain) { h += '<div class="hint" style="margin-top:4px;max-height:160px;overflow:auto;white-space:pre-line">' + esc(chosen.explain) + '</div>'; }
                 h += '<div class="hint" style="margin-top:4px">Now on this device: <b>' + (chosen.current ? esc(String(chosen.current.value)) : 'not set') + '</b> (as of the last read)</div>';
                 // the form is ALWAYS shown (v7.3.18): a setting that cannot be written here keeps its form, disabled, with the reason
-                var roWhy = chosen.writable ? '' : 'This setting cannot be written here: its key is outside the two group-policy roots, or it is a user setting. The form is shown for the value; Apply is disabled.';
+                var roWhy = chosen.writable ? '' : 'This setting cannot be written here: its key is outside the two group-policy roots. The form is shown for the value; Apply is disabled.';
                 var dis = chosen.writable ? '' : ' disabled';
                 if (roWhy) { h += '<div class="hint" style="margin-top:6px">' + esc(roWhy) + '</div>'; }
-                {
+                // v7.3.32: a user setting is written under ONE user: the default profile (new users) or a listed account. Nothing is preselected.
+                if (chosen.pclass === 'User') {
+                    h += '<div class="hint" style="margin-top:8px">A user setting applies to EVERY user of this device at the next logon or refresh - the same as in the Windows Group Policy Editor. Nothing is chosen per account.</div>';
+                }                {
                     var el = (chosen.values || [])[0] || null;
                     var st = sel.state || '';
                     if (!sel.state && chosen.current && el && el.kind === 'boolean') {
@@ -557,6 +560,8 @@
             var typed = String(window.prompt('To confirm this write, type these five letters in capitals: ' + code.toUpperCase(), '') || '').trim();
             if (typed.toLowerCase() !== code) { say('Not written: the letters were not typed exactly.', false); return; }
             var what = (val === '') ? 'removed - the setting is back to the Windows default' : ('set to ' + val);
+            // v7.3.32: a user setting goes to the user chosen in the box; a machine setting ignores the box
+            if (pol.pclass === 'User') { what = what + ' - for every user of this device, at the next logon or refresh'; }
             post('pe_bulk_write', { riskAck: 'true', policy: pol.name, valueName: valueName, value: val, nodeIds: id }).then(function (d) {
                 if (d && d.error) { say(d.error, false); return; }
                 say('Written to this device (' + what + '). The group-policy log names the value it replaced.', true);

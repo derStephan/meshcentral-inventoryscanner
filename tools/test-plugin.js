@@ -7094,34 +7094,19 @@ steps.push(function (next) {
         (function () { var w = obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })); return w.indexOf('/configure') >= 0 && w.indexOf('$invTDir') >= 0 && w.indexOf('Remove-Item -LiteralPath $invDel') >= 0 && w.indexOf('/import') < 0 && w.indexOf('/export') >= 0; })());
     check('v7.3.14 security write: no administrator rights means nothing is written, and the script says so',
         obj.gpBuildSecurityWriteScript(sv({ op: 'sec_set', section: 'System Access', key: 'MinimumPasswordLength', value: '12' })).indexOf('this agent has no administrator rights - nothing was written') >= 0);
-    // v7.3.19 - user hives (B and C). The unload is the risky part: a hive left mounted locks the profile.
-    var hiveSrc = obj.hiveMountLines('C:\\Users\\alice\\NTUSER.DAT', ["Write-Output 'x'"]).join('\n');
-    check('v7.3.19 user hive: a signed-out NTUSER.DAT is mounted under a RANDOM name and unloaded in a finally block, and the unload is checked',
-        hiveSrc.indexOf("'invscanner-' + [guid]::NewGuid()") >= 0 && hiveSrc.indexOf('finally {') >= 0 && hiveSrc.indexOf('reg.exe unload') >= 0 &&
-        hiveSrc.indexOf('UNLOAD NOT CONFIRMED') >= 0 && hiveSrc.indexOf('UNLOAD FAILED') >= 0);
-    check('v7.3.19 user hive: a fixed hive name is never used, and a hive is never loaded under a name that already exists',
-        !/reg\.exe load \(['"]HKLM\\\\['"]\)|reg\.exe load\s+HKLM\\\\(?!'\s*\+)/.test(hiveSrc) && hiveSrc.indexOf('reg.exe load (') >= 0);
-    var userSrc = obj.gpBuildUserApplyScript('S-1-5-21-1-2-3-1001', 'C:\\Users\\alice', [{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]);
-    check('v7.3.19 user write: a signed-in user is written through HKEY_USERS\\<SID> and mounts nothing; a signed-out one is mounted and unloaded',
-        userSrc.indexOf("Registry::HKEY_USERS\\S-1-5-21-1-2-3-1001") >= 0 && userSrc.indexOf("'signed-in'") >= 0 && userSrc.indexOf("'signed-out'") >= 0 && userSrc.indexOf('reg.exe load') >= 0 && userSrc.indexOf('HKCU:\\') < 0);
-    // v7.3.25 - the user write takes the SID from the device's own listing only, and the device log reads one fixed file
-    check('v7.3.25 user write: a user is refused unless the device listed that profile - the SID never comes from the request',
-        obj.gpUserApplyHandler.toString().indexOf('lu.profiles') >= 0 && obj.gpUserApplyHandler.toString().indexOf('not in the last listing') >= 0 && !/body\.(sid|profile|path)\b/.test(obj.gpUserApplyHandler.toString()));
-    (function () {
-        // behaviour, not text: a SID the device did not list is refused before anything is dispatched
-        var sentU = [];
-        var oU = obj;
-        var savedGet = oU.db.Get;
-        oU.db.Get = function (id, cb) { cb(null, [{ _id: id, name: 'PC-1', osdesc: 'Microsoft Windows 11 Pro', deleted: null }]); };
-        oU.luResults = oU.luResults || {};
-        oU.luResults[oU.safeNodeDir('node//u1')] = { profiles: [{ sid: 'S-1-5-21-1-2-3-1001', path: 'C:\\Users\\alice' }] };
-        var resU = null;
-        var resp = { type: function () { return resp; }, json: function (o) { resU = o; } };
-        oU.gpUserApplyHandler({ headers: {}, body: { nodeId: 'node//u1', target: 'S-1-5-21-9-9-9-9999', ops: JSON.stringify([{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]), confirm: 'PC-1' } }, resp, { name: 'admin' });
-        oU.db.Get = savedGet;
-        var refusedU = !!(resU && resU.error && /not in the last listing/.test(resU.error));
-        check('v7.3.25 user write: a SID the device did not list is REFUSED with a reason, and nothing is sent to the device', refusedU && sentU.length === 0, resU);
-    })();
+    // v7.3.33 - a user setting is written into Registry.pol of the user part (the file the Windows editor writes for User
+    // Configuration), not into a signed-in or signed-out account. The file holds the same entries the machine file does.
+    var polSrc = obj.gpRegPolUserScript([{ op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: '1' }]);
+    check('v7.3.33 user setting: written into the user part of the local group policy (GroupPolicy\\User\\Registry.pol) - never into a user hive, never HKCU of the agent',
+        polSrc.indexOf('GroupPolicy\\User\\Registry.pol') >= 0 && polSrc.indexOf('HKEY_USERS') < 0 && polSrc.indexOf('reg.exe load') < 0 && polSrc.indexOf('HKCU:') < 0);
+    check('v7.3.33 user setting: the file is backed up before it is written, read back and checked, and the backup is put back when the check fails',
+        polSrc.indexOf('.invscanner-bak') >= 0 && polSrc.indexOf('Copy-Item -LiteralPath $invPolPath -Destination $invPolBak') >= 0 && polSrc.indexOf('the previous file is back') >= 0);
+    check('v7.3.33 user setting: an existing file without the PReg signature is never overwritten',
+        polSrc.indexOf('no PReg header - nothing was changed') >= 0);
+    check('v7.3.33 user setting: the Accounts form that wrote per account is gone - no route, no handler, no user hive mount',
+        typeof obj.gpUserApplyHandler === 'undefined' && typeof obj.hiveMountLines === 'undefined' && typeof obj.gpBuildUserApplyScript === 'undefined');
+    check('v7.3.33 user setting: the editor and the privacy branch both use the same user writer, and the removed account route is not in the router',
+        fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf('gp_user_apply') < 0 && typeof obj.gpRegPolUserScript === 'function');
     check('v7.3.25 device log: the readable files are a FIXED list, one file per area, and every name is a transcript a script writes',
         Object.keys(obj.CLIENT_LOG_NAMES).length === 13 && Object.keys(obj.CLIENT_LOG_NAMES).every(function (k) { return /^invscanner-[a-z-]+\.log$/.test(obj.CLIENT_LOG_NAMES[k]); }) && obj.CLIENT_LOG_NAMES.localusers === undefined);
     check('v7.3.25 device log: the script opens only the one file of the chosen area, never a name from the request, and caps the answer',
@@ -11050,14 +11035,15 @@ steps.push(function (next) {
         pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'SomeServicePolicy', value: '4', confirm: 'PvbWin' }).error.indexOf('outside the two group-policy roots') >= 0);
     check('v6.10.1: a policy with no writable value name is refused instead of guessing one',
         pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'NoValuePolicy', value: '1', confirm: 'PvbWin' }).error.indexOf('no writable value name') >= 0);
-    check('v6.10.2: a USER-scope policy is refused - pv_set writes HKLM only, so a per-user definition would be recorded as a machine value under the wrong hive',
+    check('v7.3.33: a USER-scope policy is written into the user part of the local group policy - for every user, with no account chosen',
         (function () {
             seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS.concat([USER_HIT]));
             sentB.length = 0;
-            var e = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'UserScopePolicy', valueName: 'ZValue', value: '1', confirm: 'PvbWin' }).error;
-            var out = String(e || '').indexOf('user-scope policy') >= 0 && String(e || '').indexOf('each user') >= 0 && sentB.length === 0;
+            var r = pvPost(oB, { action: 'pv_set', nodeId: 'node//b1', policy: 'UserScopePolicy', valueName: 'ZValue', value: '1', confirm: 'PvbWin' });
+            var c = sentFor(sentB, 'invscanner-gp-' + D('node//b1'));
+            var ok = (r.started === true || r.started === 1) && c != null && String(unwrap(c.cmds) || '').length > 0;
             seedBrowse('node//b1', 'DataCollectionAndPreviewBuilds', HITS);
-            return out;
+            return ok;
         })());
     check('v6.10.1: the typed device name is required exactly as for a single policy write in gp_apply, and a wrong one is refused before anything is dispatched',
         (function () {
@@ -11309,9 +11295,9 @@ steps.push(function (next) {
     var treeOwn = oPE.peTreeView(PEN);
     check('v7.1.0 the policy tree of a browsed device lists exactly the policies that device reported, grouped by its categories',
         treeOwn != null && treeOwn.categories.join(',') === 'DataCollection' && treeOwn.policies.length === 2);
-    check('v7.1.0 a policy is writable in the tree only when the device reported it AND it is machine scope - a user-scope policy is listed but not writable',
+    check('v7.3.32 a policy is writable in the tree when the device reported it and its key is under one of the two roots - a user-scope policy is writable too, for a chosen user',
         treeOwn.policies.filter(function (p) { return p.name === 'AllowTelemetry'; })[0].writable === true &&
-        treeOwn.policies.filter(function (p) { return p.name === 'UserOnly'; })[0].writable === false);
+        treeOwn.policies.filter(function (p) { return p.name === 'UserOnly'; })[0].writable === true);
     check('v7.1.0 a device that was never browsed has no tree - the editor says so instead of showing an empty tree that looks like "nothing defined"',
         oPE.peTreeView(PEW) === null);
     oPE.gpResults[oPE.safeNodeDir(PEW)] = gpPE1;

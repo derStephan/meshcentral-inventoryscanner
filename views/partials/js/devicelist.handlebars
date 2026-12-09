@@ -985,19 +985,6 @@
                         + (p.loaded ? '<b style="color:#a33"> in use</b>' : '') + '</div>';
                 }).join('') : '<span class="hint">no profiles reported</span>') + '</div>'
                     + '<div class="mbar"><button class="small red" data-dlact="ludelprof" data-id="' + id + '" data-name="' + esc(dev.given || dev.host || '') + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
-                // v7.3.27: a policy value for ONE signed-out or signed-in user (B and C). The user is one of the listed
-                // profiles (chosen by its name), the policy is named as the policy editor names it, and the device name
-                // is typed. Nothing is typed for the path: the server takes the hive from the device's own listing.
-                b += '<h4 style="margin-top:10px">Policy for one user (the user\'s own settings)</h4>';
-                b += '<div class="hint">Writes a policy value under the user\'s own settings (HKCU). A signed-in user is written at once; a signed-out user\'s profile is loaded and unloaded again by the device. The default profile sets the value for every NEW user. Use the policy editor\'s policy name and value.</div>';
-                b += '<div class="mbar"><span class="hint">user:</span><select class="dlu-up-user" style="min-width:160px">'
-                    + '<option value="default">Default profile (new users)</option>'
-                    + luP.filter(function (p) { return p && p.sid && p.name; }).map(function (p) { return '<option value="' + esc(p.sid) + '">' + esc(p.name) + '</option>'; }).join('')
-                    + '</select>'
-                    + '<input class="dlu-up-name" type="text" placeholder="policy value name (e.g. NoDesktop)" style="min-width:180px;">'
-                    + '<input class="dlu-up-path" type="text" placeholder="policy key under SOFTWARE\\Policies" style="min-width:260px;">'
-                    + '<input class="dlu-up-value" type="text" placeholder="value (number)" style="min-width:90px;">'
-                    + '<button class="small" data-dlact="luuserpol" data-id="' + id + '" data-help="lu.userpol"' + dlDis() + '>Apply to this user</button></div>';
                 b += '<div class="hint" style="margin-top:6px">Setting one administrator password on SEVERAL devices at once is under Devices &gt; Bulk operations. The device itself refuses to disable, delete or rename its last enabled administrator, and never touches the built-in one except to set its password.</div>';
             }
             return dlCard('Local accounts &amp; profiles', b);
@@ -1217,25 +1204,6 @@
                     setTimeout(waitAnswer, 2000);
                 }).catch(function (e) { if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
             }
-            else if (act === 'luuserpol') {
-                var upCell = dlScopeOf(b);
-                var upUser = upCell ? (upCell.querySelector('.dlu-up-user') || {}).value : '';
-                var upName = upCell ? (upCell.querySelector('.dlu-up-name') || {}).value : '';
-                var upPath = upCell ? (upCell.querySelector('.dlu-up-path') || {}).value : '';
-                var upVal = upCell ? (upCell.querySelector('.dlu-up-value') || {}).value : '';
-                upName = (upName || '').trim(); upPath = (upPath || '').trim(); upVal = (upVal || '').trim();
-                if (!upName || !upPath || upVal === '') { dlSay('Name, key and value are all needed - nothing was sent.', false); return; }
-                var upDev = (window.__gpedDevName || {})[id] || (dlApp.byId[id] && (dlApp.byId[id].given || dlApp.byId[id].host)) || id.split('/').pop();
-                var upTyped = String(window.prompt('Type the device name (' + upDev + ') to confirm this change - it changes what the user sees at the next logon.', '') || '').trim();
-                if (upTyped.toLowerCase() !== String(upDev).trim().toLowerCase()) { dlSay('Not sent: the device name was not typed exactly.', false); return; }
-                var upOp = { op: 'set', hive: 'hkcu', path: upPath, name: upName, type: /^\d+$/.test(upVal) ? 'dword' : 'string', value: upVal };
-                post('gp_user_apply', { nodeId: id, target: upUser, ops: JSON.stringify([upOp]), confirm: upTyped }).then(function (r) {
-                    if (r.error) { dlSay(r.error, false); return; }
-                    dlSay('Sent to the device for ' + (upUser === 'default' ? 'the default profile' : 'the listed user') + '. The answer (done or the device\'s reason) shows under Last changes once the device has answered.', true);
-                    setTimeout(function () { dlLoadDlg(id, true); }, 3000);
-                }).catch(function (e) { dlSay(e.message, false); });
-            }
-
             // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {

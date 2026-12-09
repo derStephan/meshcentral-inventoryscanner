@@ -3013,3 +3013,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.30 -> 7.3.31).
+
+(this release) v7.3.33: policy editor - a user setting is written into the user part of the local group policy for every user; the per-account form is removed
+
+- Behaviour: a "User Configuration" value in the policy editor is written into %SystemRoot%\System32\GroupPolicy\User\Registry.pol, the file the Windows Group Policy Editor writes for the user part. It applies to every user at the next logon or refresh. No account is chosen, so the policy editor has no account selector any more.
+- Removed: the "Policy for one user" form under Accounts, its route gp_user_apply, the user hive mount (hiveMountLines) and the per-account writer (gpBuildUserApplyScript). The per-account write needed a loaded or mounted hive for every user and had two ways into the same setting; one way is left.
+- File writing: the script backs up the existing file first, reads back what it wrote and compares the length and the signature, and puts the backup back if the check fails. An existing file without the PReg signature is never written. The entries are read with a parser that stops at the first byte that does not fit the format, so a damaged file cannot grow.
+- Measured on the server against copies of a real Windows 11 Registry.pol: a set adds one entry and keeps the others; a remove takes the entry out again and the file returns to its original length; a forced failed check restores the original byte for byte. The real user file was not touched.
+- Not measured on a device: the write itself. The agent runs as SYSTEM on the device; this account has no administrator rights and was refused on the real user folder. The device test is the next step.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS. The old per-account tests are replaced by tests for the Registry.pol writer and for the removal of the account route.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.31 -> 7.3.33).

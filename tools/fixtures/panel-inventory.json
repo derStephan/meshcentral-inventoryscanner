@@ -712,10 +712,6 @@
    "len": 58
   },
   {
-   "head": "Writes a policy value under the user\\'s own settings (HKCU). A signed-in user is",
-   "len": 273
-  },
-  {
    "head": "Setting one administrator password on SEVERAL devices at once is under Devices &",
    "len": 250
   },
@@ -1118,6 +1114,10 @@
   {
    "head": "Now on this device: ' + (chosen.current ? esc(String(chosen.current.value)) : 'n",
    "len": 114
+  },
+  {
+   "head": "A user setting applies to EVERY user of this device at the next logon or refresh",
+   "len": 161
   },
   {
    "head": "Choose the value the definition declares:",
