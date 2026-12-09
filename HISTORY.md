@@ -2917,3 +2917,13 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a live device: the window after the next read on the PC; the stored read time after an automatic run.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.16 -> 7.3.17).
+
+(this release) v7.3.18: policy editor - the table shows the value the device has now, and a setting that cannot be written keeps its form (disabled, with the reason)
+
+- Table: the column "Writable here" (yes / no) is replaced by "Now on this device", with the value the device had at its last read, or "not set". The writable state is no longer a column; the reason for a non-writable setting is shown where the form is.
+- Form: a setting that cannot be written here is no longer shown as a plain sentence without a form. Its form is shown (enabled/disabled radio buttons, or the value choices, or the number field) with every control and the Apply button disabled, and the reason (outside the two group-policy roots, or a user setting) is named above it. The admin sees what the field would be.
+- The writable decision itself is unchanged: the server still refuses any write that is not allowed (pvValidateWrite, gp_apply and the bulk path), the disabled form only shows it.
+- Tests: tools/check.js 434 PASS, tools/test-plugin.js 1713 PASS + 11 SKIP, tools/test-views.js 255 PASS, tools/test-panel.js 323 PASS (new: the table shows the value, not "Writable here"; a non-writable setting keeps its form, disabled, with the reason). The form check was proven by removing the form for non-writable settings from a copy: it fails by name.
+- Not verified on a live device: the table on the PC after the next read.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.17 -> 7.3.18).

@@ -1083,12 +1083,12 @@
    "len": 59
   },
   {
-   "head": "Now on this device: ' + (chosen.current ? esc(String(chosen.current.value)) : 'n",
-   "len": 114
+   "head": "' + esc(chosen.explain) + '",
+   "len": 27
   },
   {
-   "head": "This setting cannot be written here: its key is outside the two group-policy roo",
-   "len": 108
+   "head": "Now on this device: ' + (chosen.current ? esc(String(chosen.current.value)) : 'n",
+   "len": 114
   },
   {
    "head": "Choose the value the definition declares:",
