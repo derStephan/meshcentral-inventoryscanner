@@ -11362,7 +11362,7 @@ steps.push(function (next) {
     var compFolders = (treeDesk.computer.folders || []).map(function (f) { return f.name; });
     var desktopFolder = (treeDesk.computer.folders || []).filter(function (f) { return f.name === 'Desktop'; })[0] || { policies: [] };
     var desktopPols = desktopFolder.policies.map(function (p) { return p.name; });
-    check('v7.3.36 a presentation-settings policy is NOT filed under Desktop when the device reports its own category',
+    check('v7.3.35 a presentation-settings policy is NOT filed under Desktop when the device reports its own category',
         desktopPols.indexOf('PresentationSettingsEnable_2') < 0 && compFolders.indexOf('PresentationSettingsCat') >= 0);
     // v7.3.36: the category read script itself reports each hit's own category, so the device can file it correctly
     var admxScriptText = String(oPE.gpBuildAdmxScript('', [], false, ['Desktop']) || '');
@@ -11376,9 +11376,9 @@ steps.push(function (next) {
     var deskTree = oPE.peDomainTree(PEN);
     var deskFolder = (deskTree.computer.folders || []).filter(function (f) { return f.name === 'Desktop'; })[0] || { policies: [] };
     var noDesk = deskFolder.policies.filter(function (p) { return p.name === 'NoDesktop'; })[0] || null;
-    check('v7.3.37 a plain on/off policy without options shows the value the device stores (NoDesktop = 1)',
+    check('v7.3.35 a plain on/off policy without options shows the value the device stores (NoDesktop = 1)',
         noDesk != null && noDesk.current != null && String(noDesk.current.value) === '1');
-    check('v7.3.36 the category read script reports each hit with its own category (no fallback to the asked one)',
+    check('v7.3.35 the category read script reports each hit with its own category (no fallback to the asked one)',
         admxScriptText.indexOf('category = $invACat') >= 0);
     // 15. read ALL categories (v7.2.1): skip reasons, the parallel bound, and the census-then-categories chain
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
@@ -11391,10 +11391,12 @@ steps.push(function (next) {
         oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var clDone = [];
-    check('v7.3.28 the read of all policies is a census and then ONE run per category - the single 1.9 MB answer is no longer the read path (measured: it never reached the server)',
-        typeof oPE.peReadNextCategory === 'function' && typeof oPE.peReadOne === 'function' && oPE.peReadOne.toString().indexOf("gpBuildAdmxScript('', [], true, [])") >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAllPoliciesScript') < 0);
+    check('v7.3.37 the policy read starts with the VALUES and then reads the definitions: a census, then one run per category',
+        typeof oPE.peReadNextCategory === 'function' && typeof oPE.peReadOne === 'function' && typeof oPE.peReadStartCensus === 'function' &&
+        oPE.peReadOne.toString().indexOf('gpBuildListScript()') >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAdmxScript') < 0 &&
+        oPE.peReadStartCensus.toString().indexOf("gpBuildAdmxScript('', [], true, [])") >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAllPoliciesScript') < 0);
     (function () {
-        // behaviour: a census of two categories runs the census, then two category reads, then frees the device
+        // behaviour: the values answer, then a census of two categories, then two category reads, then the device is freed
         var sentC = [], doneNote = null, idC = 'node//chain9';
         var savedD = oPE.gpDispatch;
         oPE.gpDispatch = function (nodeid, script, kind) { sentC.push(kind); return { started: true }; };
@@ -11403,15 +11405,49 @@ steps.push(function (next) {
         oPE.peReadPending[idC].finish = function (note) { doneNote = note; };
         oPE.gpPending = oPE.gpPending || {};
         var b64c = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'list', since: Date.now() };
+        oPE.gpHandleResponse(idC, { result: b64c({ values: [], total: 0 }) });
         oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 0 }] }) });
-        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'category', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
-        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'category', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
         oPE.gpDispatch = savedD;
-        check('v7.3.28 read chain: a census of two categories runs the census and then two category reads, and then frees the device',
-            sentC.join(',') === 'admx,category,category' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+        check('v7.3.37 read chain: the values first, then a census of two categories, then two category reads, then the device is freed',
+            sentC.join(',') === 'list,admx,category,category' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+    })();
+    (function () {
+        // v7.3.37: a block answer is joined only when every block is present and undamaged (gpBlockEncode/gpBlockJoin).
+        // A large answer is never cut again by the one-line limit; a lost block is named, never silently dropped.
+        var bigB = Buffer.alloc(1500000, 9).toString('base64');
+        var linesB = oPE.gpBlockEncode(bigB);
+        var joinOk = oPE.gpBlockJoin(linesB);
+        var reversed = oPE.gpBlockJoin(linesB.slice().reverse());
+        var missingB = oPE.gpBlockJoin(linesB.filter(function (l, i) { return i !== 3; }));
+        var damagedB = linesB.slice(); damagedB[1] = damagedB[1].replace(/ ([0-9a-f]+) /, ' deadbeef ');
+        var damagedJoin = oPE.gpBlockJoin(damagedB);
+        check('v7.3.37 block answers: a 1.5 MB answer is cut into sub-8191-character lines, joins back exactly, in any order',
+            linesB.length > 200 && linesB.every(function (l) { return l.length < 6200; }) && joinOk.ok === true && joinOk.text === bigB && reversed.text === bigB);
+        check('v7.3.37 block answers: a missing or damaged block is named and never joined into a partial answer',
+            missingB.ok === false && missingB.missing.indexOf(4) >= 0 && damagedJoin.ok === false && damagedJoin.missing.indexOf(2) >= 0);
+    })();
+    (function () {
+        // v7.3.37: a policy without <elements> reports ONE boolean element on the device (gpBuildAdmxScript synthesizes it),
+        // so the editor offers Not configured / Enabled / Disabled and the write is validated like every other policy
+        check('v7.3.37 the category read script synthesizes the boolean element of a plain on/off policy',
+            oPE.gpBuildAdmxScript('', [], false, ['Desktop']).indexOf("kind = 'boolean'; valueName = [string]$invAp.valueName") >= 0);
+        var psB = { name: 'PresentationSettingsEnable_2', display: 'Turn off Windows presentation settings', category: 'PresentationSettingsCat', pclass: 'Both', key: 'Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\PresentationSettings', valueNames: ['NoPresentationSettings'], options: [{ id: '', kind: 'boolean', valueName: 'NoPresentationSettings', implied: true, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] };
+        oPE.peStoreAllPolicies(PEN, { hits: [psB], categoryDefs: [] }, '2026-12-10T08:00:00Z');
+        oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ hive: 'HKLM', path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\PresentationSettings', name: 'NoPresentationSettings', kind: 'DWord', value: '1' }], admxHits: [psB] };
+        var treeB = oPE.peDomainTree(PEN);
+        var folderB = (treeB.computer.folders || []).filter(function (f) { return f.name === 'PresentationSettingsCat'; })[0] || { policies: [] };
+        var polB = folderB.policies.filter(function (p) { return p.name === 'PresentationSettingsEnable_2'; })[0] || null;
+        var valB = polB && oPE.pvValidateWrite(PEN, 'PresentationSettingsEnable_2', 'NoPresentationSettings', '1');
+        check('v7.3.37 a plain on/off policy offers the boolean element, shows the stored value and validates Enabled = 1',
+            polB != null && (polB.values || []).length === 1 && polB.values[0].kind === 'boolean' &&
+            polB.current != null && String(polB.current.value) === '1' &&
+            valB != null && valB.op != null && valB.op.op === 'set' && valB.op.type === 'dword' && valB.op.value === '1');
     })();
     // v7.3.31: a category answer keeps every policy under ITS OWN category, never under the one that was asked for
     (function () {
@@ -11422,6 +11458,8 @@ steps.push(function (next) {
         oPE.peReadActive[idK] = 'running';
         oPE.peReadOne(idK);
         var b64K = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
+        oPE.gpPending[idK] = { nodeid: idK, kind: 'list', since: Date.now() };
+        oPE.gpHandleResponse(idK, { result: b64K({ values: [], total: 0 }) });
         oPE.gpPending[idK] = { nodeid: idK, kind: 'admx', since: Date.now() };
         oPE.gpHandleResponse(idK, { result: b64K({ categories: [{ name: 'Desktop', policies: 1 }] }) });
         oPE.gpPending[idK] = { nodeid: idK, kind: 'category', since: Date.now() };

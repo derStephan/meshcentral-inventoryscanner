@@ -1995,7 +1995,7 @@ message alone, without the diff:
   changed and WHY, self-contained English prose of 2-4 lines, naming the involved functions/markers.
 - Always include a `Tests:` bullet (assertion count + covered areas) and a closing `Version bumped`
   bullet (config.json + file header).
-- **Block answers of the policy category read (v7.3.38, the ONE documented exception to the base64 rule):** the category read
+- **Block answers of the policy category read (shipped in v7.3.36, the ONE documented exception to the base64 rule):** the category read
   of the policy editor answers in numbered blocks, not in one line, because a whole category can exceed what one line carries.
   Each block is `@@INVGPB@@ <n>/<total> <adler32-hex> <base64 text>` (`obj.gpBlockEncode`/`obj.gpBlockJoin`, the device side
   in `obj.gpAnswerBlocks`). The device writes the base64 with `[Convert]::ToBase64String` in that ONE place, so `lib/` has a
@@ -2059,18 +2059,18 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.33) - read this first in a new session
+## Open work (as of v7.3.37) - read this first in a new session
 
-- Policy editor, user settings: a "User Configuration" value is written into the user part of the local group policy
-  (Registry.pol, gpRegPolUserScript). It is NOT yet measured on a device. The agent runs as SYSTEM; the test account
-  of the developer has no administrator rights and was refused on the real user folder. The first device test is:
-  set Software\Policies\Microsoft\Windows\Explorer / NoDesktop = 1 for every user and read the message.
-- Policy editor, category tree: the stored tree of a device is correct only after its next read (v7.3.31 changed how
-  the category answers are stored). Compare Desktop (2 settings in Windows) and Regional and Language Options after a read.
-- Device log: Manage dialog > Diagnostics > Device log reads the agent's transcript of one area. Not yet verified on a PC.
-- Server logs: Settings > General > Server logs (moved from the device dialog in v7.3.30).
-- Process priority of every read on the device: Idle (lowest class), since v7.3.30. Not yet verified on a device
-  with the new value.
-- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
-- Working habit that caused most errors in the last session: text replacement through the shell with nested quotes.
-  Write a small node script with a fixed anchor, count the matches first, and only then replace.
+- Policy editor, block answers: the category read answers in numbered blocks (shipped v7.3.36). The transport of the
+  block lines through the AGENT (runcommands reply and console channel) is not yet measured on a device.
+- Policy editor, read order: the read takes the policy VALUES first and the definitions after them (v7.3.37). The
+  chain on a device is not yet seen (census, then one category after another, then the tree with values).
+- Policy editor, plain on/off policies: a policy without <elements> reports ONE boolean element (v7.3.37), so the
+  editor offers Not configured / Enabled / Disabled. Not yet verified on a device (e.g. "Turn off Windows
+  presentation settings", which showed a number field before).
+- User settings write (Registry.pol): still not measured on a device - the agent runs as SYSTEM, the write is proven
+  against copies of a real Windows 11 file only. First device test: set NoDesktop = 1 for every user and read the message.
+- Device log (Manage dialog > Diagnostics > Device log) and the Idle process priority: not yet verified on the PC.
+- Issue #27 has no comment for v7.3.33 to v7.3.37 yet - post one after the device test has run.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1730 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

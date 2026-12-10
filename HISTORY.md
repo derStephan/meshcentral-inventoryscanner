@@ -3068,3 +3068,20 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   of the category read shows it.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.35 -> 7.3.36).
+
+(this release) v7.3.37: policy editor - the read takes the values first and a plain on/off policy gets its Enabled/Disabled radio
+
+- Behaviour: "Read the policy definitions" reads the device's policy VALUES first (the same list run the Policy values
+  branch uses) and the definitions after them, on the same hold (peReadOne stage "values", peReadStartCensus). A tree
+  without the stored values showed "not set" for a setting the device has.
+- Behaviour: the runcommands reply of the category read can carry the numbered block lines; gpHandleResponse joins them
+  (gpBlockJoin) and names an incomplete or damaged set instead of joining a partial answer.
+- Behaviour: a policy without <elements> but with a value name on the <policy> reports ONE boolean element with the
+  implied 1/0 values (gpBuildAdmxScript), so the editor offers Not configured / Enabled / Disabled and the write is
+  validated like every other policy (for example "Turn off Windows presentation settings", which showed a number field).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1730 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: the values-first read chain, the block round-trip of a 1.5 MB answer (missing and damaged blocks are named),
+  the boolean element synthesis and its write validation.
+- Not verified on a device: the chain and the block transport through the agent; the next device test shows it.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.36 -> 7.3.37).
