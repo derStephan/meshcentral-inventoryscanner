@@ -1995,6 +1995,12 @@ message alone, without the diff:
   changed and WHY, self-contained English prose of 2-4 lines, naming the involved functions/markers.
 - Always include a `Tests:` bullet (assertion count + covered areas) and a closing `Version bumped`
   bullet (config.json + file header).
+- **Block answers of the policy category read (v7.3.38, the ONE documented exception to the base64 rule):** the category read
+  of the policy editor answers in numbered blocks, not in one line, because a whole category can exceed what one line carries.
+  Each block is `@@INVGPB@@ <n>/<total> <adler32-hex> <base64 text>` (`obj.gpBlockEncode`/`obj.gpBlockJoin`, the device side
+  in `obj.gpAnswerBlocks`). The device writes the base64 with `[Convert]::ToBase64String` in that ONE place, so `lib/` has a
+  third `ToBase64String` and the base64 test counts it as the documented exception. The collector buffers block lines on their
+  own list and never in the capped text buffer (the 256 KB cap cut a 2 MB answer). Every other engine keeps `wgAnswerPs`.
 - Repo-maintenance-only edits (docs/AGENTS.md/tooling without plugin behavior change) do NOT get a
   version bump, but still follow the bullet style with the actual version in the subject.
 - **Testing on the device needs a release (user rule, v7.3.34).** The user can test a change only after it is released

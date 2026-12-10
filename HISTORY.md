@@ -3052,3 +3052,19 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   reports the category of each hit.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.34 -> 7.3.35).
+
+(this release) v7.3.36: policy editor - the category read answers in numbered blocks, so a large category is no longer cut by one command line
+
+- Behaviour: the category read of the policy editor writes its answer as numbered blocks (@@INVGPB@@ n/total checksum base64),
+  one line each, and the server joins them only when every block is present and its checksum matches (gpBlockEncode,
+  gpBlockJoin, device side gpAnswerBlocks). A lost or damaged block is named, never a shortened answer.
+- Fix: the collector collects block lines on their own list and never in the 256 KB text buffer, which kept only the last
+  128 KB and so cut a large answer (collector.js, the group-policy console branch).
+- Documented exception: the category read is the one place that writes base64 outside wgAnswerPs (AGENTS.md, block answers).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1726 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: the block format round-trips a 2 MB answer, a reversed order joins, a missing block is named, a damaged block is refused.
+  Device and server produce byte-identical block lines (checked with a PowerShell run of the device side).
+- Not verified on the device: the agent console transport of the block lines (line breaks, code page). The next device test
+  of the category read shows it.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.35 -> 7.3.36).

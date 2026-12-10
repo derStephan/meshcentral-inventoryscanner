@@ -5092,7 +5092,7 @@ steps.push(function (next) {
         (libSrc.match(/Write-Output '" \+ obj\.[A-Z_]+MARKER \+ "\\?\{/g) || []).length === 1,
         [(libSrc.match(/\| ForEach-Object \{ Write-Output \(/g) || []).length, (libSrc.match(/printf '%s\{/g) || []).length]);
     check('v5.8.1 the base64 encoding exists in ONE place per shell (no engine hand-rolls its own answer line)',
-        (libSrc.match(/ToBase64String/g) || []).length === 2 && (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length >= 12 &&
+        (libSrc.match(/ToBase64String/g) || []).length === 3 && (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length >= 12 && /ToBase64String\(\[Text\.Encoding\]::UTF8\.GetBytes\(\$invJ\)\)/.test(libSrc) &&
         (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length >= 6,
         [(libSrc.match(/ToBase64String/g) || []).length, (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length, (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length]);
     var taskW = { stageFile: 'invsw-0123456789abcdef-fedcba9876543210.msi', sha256: 'ab', ext: 'msi', fileName: 'x.msi', args: '/qn' };
@@ -10935,7 +10935,7 @@ steps.push(function (next) {
         (function () {
             var sc = oB.gpBuildAdmxScript('', [], false, ['AppPrivacy', 'Search']);
             return sc.indexOf('$invKSet') >= 0 && scriptHas(sc, 'AppPrivacy') && scriptHas(sc, 'Search') &&
-                sc.indexOf('$invKSet.ContainsKey($invACat.ToLower())') >= 0 && sc.indexOf(oB.GP_MARKER) >= 0;
+                sc.indexOf('$invKSet.ContainsKey($invACat.ToLower())') >= 0 && (sc.indexOf(oB.GP_BLOCK_MARKER) >= 0 || sc.indexOf(oB.GP_MARKER) >= 0);
         })());
     check('v6.10.1: the match order is names, then categories, then free text - so an existing search or batch behaves exactly as before',
         (function () {
