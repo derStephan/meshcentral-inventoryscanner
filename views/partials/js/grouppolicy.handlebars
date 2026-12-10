@@ -620,7 +620,6 @@
                     if (sk) { edSay('Not started: ' + sk + '. The stored tree stays as it is.', false); return; }
                     edSay('Reading started - the tree is refreshed after every category has answered (a few minutes). Nothing is changed on the device.', true);
                     gpedPoll(id);
-                    if (typeof dlPollTask === 'function') { dlPollTask(id); }
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
             }

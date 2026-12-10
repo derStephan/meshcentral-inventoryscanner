@@ -255,20 +255,29 @@
         }
 
         /** @brief Poll while any engine has a run in flight for a listed device - only while this page is open. */
-        /** @brief Ask the server which task holds this device (dev_task) and paint the header line (v7.3.25). */
+        var dlTaskTimer = null;
+        /** @brief Ask the server which task holds this device (dev_task) and paint the header line (v7.3.25). Asks again every five seconds while the dialog of this device stays open (v7.3.35), so a task that starts or ends while the dialog is open is shown as it is. */
         function dlPollTask(id) {
-            if (!id || dlApp.modalId !== id) { return; }
+            if (dlTaskTimer != null) { clearTimeout(dlTaskTimer); dlTaskTimer = null; }
+            if (!id || dlApp.modalId !== id) { dlApp.task = ''; return; }
             post('dev_task', { nodeId: id }).then(function (t) {
                 if (dlApp.modalId !== id) { return; }
+                dlApp.online = (t && typeof t.online === 'boolean') ? t.online : null;
                 if (t && t.busy) {
                     var when = (t.minutes == null) ? '' : (', started ' + (t.minutes < 1 ? 'less than a minute' : (t.minutes === 1 ? '1 minute' : t.minutes + ' minutes')) + ' ago');
                     dlApp.task = 'running: ' + esc(t.what || 'a task') + esc(when);
-                    setTimeout(function () { dlPollTask(id); }, 5000);
                 } else {
                     dlApp.task = '';
                 }
                 dlPaintHead();
-            }).catch(function () { dlApp.task = ''; dlPaintHead(); });
+                dlTaskTimer = setTimeout(function () { dlPollTask(id); }, 5000);
+            }).catch(function () {
+                if (dlApp.modalId !== id) { return; }
+                dlApp.task = '';
+                dlApp.online = null;
+                dlPaintHead();
+                dlTaskTimer = setTimeout(function () { dlPollTask(id); }, 5000);
+            });
         }
         function dlPollIfBusy() {
             if (dlPollTimer != null) { clearTimeout(dlPollTimer); dlPollTimer = null; }
@@ -627,23 +636,22 @@
             dlPollTask(id);
         }
 
-        /** @brief The dialog sub-title: group, OS, online state and the age of the stored answers. */
+        /** @brief The dialog sub-title: group, OS and the task running on the device now. No online state here (v7.3.35): it is read when the dialog opens and goes stale while the dialog stays open - the overview row shows it. */
         function dlPaintHead() {
             var m = $('invModalSub');
             if (!m) { return; }
-            var d = (dlApp.dlg && dlApp.dlg.d) || {};
             var row = (dlApp.dlg && dlApp.dlg.row) || {};
-            var dev = d.device || row;
             var bits = [];
-            if (d.group || dev.group) { bits.push(esc(d.group || dev.group)); }
-            if (d.os || dev.os) { bits.push(esc(d.os || dev.os)); }
-            bits.push(dev.online ? '<b>online</b>' : '<span style="color:#ffc9c2">offline</span>');
+            if (row.group) { bits.push(esc(row.group)); }
+            if (row.os) { bits.push(esc(row.os)); }
+            if (dlApp.online === true) { bits.push('<b>online</b>'); } else if (dlApp.online === false) { bits.push('<span style="color:#ffc9c2">offline</span>'); }
             // the header shows ONLY the task that holds this device right now (v7.3.29, dev_task); no "accounts read" or "events" age
             if (dlApp.task) { bits.push(dlApp.task); }
             m.innerHTML = bits.join(' · ');
         }
 
         function dlCloseManage() {
+            if (dlTaskTimer != null) { clearTimeout(dlTaskTimer); dlTaskTimer = null; }
             dlApp.modalId = '';
             dlApp.dlg = null;
             var m = $('invModal');

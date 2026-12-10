@@ -3038,3 +3038,17 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1723 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.33 -> 7.3.34).
+
+(this release) v7.3.35: policy editor - a plain on/off policy shows the value the device stores; the device tree is read from the category answers
+
+- Fix: a policy without <elements> (a plain on/off switch such as NoDesktop) has no options, so its current value was never
+  looked up and the editor showed "not set" while the device stored the value. The lookup now also uses the value names
+  the definition declares (valueNames, carried into the tree), in gpoeditor.js peDomainTree.
+- Fix: the category read of a policy without its own category falls back to the category that was asked for only in the
+  category run; the category read script (gpBuildAdmxScript) now reports each hit with its own category, and a hit without
+  one is filed under an explicit "(category not reported)" bucket instead of the asked category (grouppolicy.js).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1726 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: a presentation-settings policy is not filed under Desktop; a plain on/off policy shows NoDesktop = 1; the category script
+  reports the category of each hit.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.34 -> 7.3.35).

@@ -11352,6 +11352,34 @@ steps.push(function (next) {
     oPE.peCatalogSave({ policies: {} });
     check('v7.2.1 a policy that the catalogue no longer knows is reported as missing - never invented',
         oPE.peCategory(PEN, 'Search').policies[0].missing === true);
+    // v7.3.36: a policy is filed under the category the DEVICE reports for it, not under the one that was asked for
+    // (the presentation-settings policy was filed under Desktop in the tree of a device)
+    oPE.peStoreAllPolicies(PEN, { hits: [
+        { name: 'PresentationSettingsEnable_2', display: 'Turn off Windows presentation settings', category: 'PresentationSettingsCat', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Policies\\PresentationSettings', valueNames: ['NoPresentationSettings'], options: [] },
+        { name: 'NoDesktopIcons', display: 'Hide desktop icons', category: 'Desktop', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer', valueNames: ['NoDesktop'], options: [] }
+    ], categoryDefs: [] }, '2026-12-04T14:00:00Z');
+    var treeDesk = oPE.peDomainTree(PEN);
+    var compFolders = (treeDesk.computer.folders || []).map(function (f) { return f.name; });
+    var desktopFolder = (treeDesk.computer.folders || []).filter(function (f) { return f.name === 'Desktop'; })[0] || { policies: [] };
+    var desktopPols = desktopFolder.policies.map(function (p) { return p.name; });
+    check('v7.3.36 a presentation-settings policy is NOT filed under Desktop when the device reports its own category',
+        desktopPols.indexOf('PresentationSettingsEnable_2') < 0 && compFolders.indexOf('PresentationSettingsCat') >= 0);
+    // v7.3.36: the category read script itself reports each hit's own category, so the device can file it correctly
+    var admxScriptText = String(oPE.gpBuildAdmxScript('', [], false, ['Desktop']) || '');
+    // v7.3.37: a plain on/off policy (no <elements>, so no options) shows the value the device stores under its value name
+    oPE.gpResults[oPE.safeNodeDir(PEN)] = Object.assign({}, oPE.gpResults[oPE.safeNodeDir(PEN)] || {}, { values: [
+        { hive: 'HKLM', path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', name: 'NoDesktop', kind: 'DWord', value: '1' }
+    ] });
+    oPE.peStoreAllPolicies(PEN, { hits: [
+        { name: 'NoDesktop', display: 'Hide all desktop icons', category: 'Desktop', pclass: 'Both', key: 'Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', valueNames: ['NoDesktop'], options: [] }
+    ], categoryDefs: [] }, '2026-12-09T07:00:00Z');
+    var deskTree = oPE.peDomainTree(PEN);
+    var deskFolder = (deskTree.computer.folders || []).filter(function (f) { return f.name === 'Desktop'; })[0] || { policies: [] };
+    var noDesk = deskFolder.policies.filter(function (p) { return p.name === 'NoDesktop'; })[0] || null;
+    check('v7.3.37 a plain on/off policy without options shows the value the device stores (NoDesktop = 1)',
+        noDesk != null && noDesk.current != null && String(noDesk.current.value) === '1');
+    check('v7.3.36 the category read script reports each hit with its own category (no fallback to the asked one)',
+        admxScriptText.indexOf('category = $invACat') >= 0);
     // 15. read ALL categories (v7.2.1): skip reasons, the parallel bound, and the census-then-categories chain
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var rdAll = null;
