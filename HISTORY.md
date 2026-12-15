@@ -3188,3 +3188,16 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not measured on the device: the chunk-pull time, the post-apply refresh, the desired state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.42 -> 7.3.43).
+
+(this release) v7.3.44: bulk policy editor - the current value of the chosen setting, per device, like the software list's versions
+
+- Behaviour: the bulk policy editor (Devices > Bulk operations, policy tree) shows what every ticked device currently
+  has for the chosen policy - read from the stored listings with pe_state, no device traffic. The display follows the
+  software list's per-device style: a summary line with every distinct value and its device count, then one line per
+  device (name, value, never-listed). Devices that were never listed say so instead of looking clean.
+- Behaviour: after a write the view re-polls twice - every written device reads its values back (v7.3.40), so the list
+  shows the write's result without a manual read.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Not verified in the browser yet: the values view with real devices.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.43 -> 7.3.44).

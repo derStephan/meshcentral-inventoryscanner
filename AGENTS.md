@@ -2063,19 +2063,20 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.43) - read this first in a new session
+## Open work (as of v7.3.44) - read this first in a new session
 
-- Policy editor, read = VALUES + ONE collect run + FILE PULL (v7.3.43): the collect run writes the whole tree as JSON
-  to a file on the device and answers with a tiny manifest; the transport (lib/winget.js, wgFilePull*) pulls the file
-  in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete answer over. A whole-tree answer in ONE
-  message (~1.9 MB) pinned meshagent.exe at 100% CPU for 7+ minutes and never arrived (measured in the field) - that
-  is an agent transport limit, not a server setting. NOT yet measured on the device with the chunk pull.
-- Header task: dlPollTask (the 5-second dev_task poll) is the SINGLE writer of the header task text; the editor no longer
-  writes it (two writers flickered, seen in the field). NOT yet confirmed on the device.
+- Bulk policy editor (v7.3.44): the gptree branch shows the current value of the chosen policy on every ticked device
+  (pe_state, the stored listings - no device traffic), in the software list's per-device style. A write refreshes the
+  values per device within seconds and the view re-polls twice. NOT yet seen in the browser.
+- Policy editor, FILE answer transport (v7.3.43): the collect run writes the tree as a file on the device; the transport
+  (lib/winget.js, wgFilePull*) pulls it in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete
+  answer over. A ~2 MB answer in ONE reply message pinned meshagent.exe at 100% CPU and never arrived (measured).
+  NOT yet measured on the device with the chunk pull.
+- Header task: dlPollTask is the single writer (v7.3.43, the flicker is fixed). NOT yet confirmed on the device.
 - gpupdate button in the editor + the write message saying gpupdate is not automatic (v7.3.41). NOT yet seen in the browser.
 - Post-apply values read (v7.3.40): deferred when the device is busy. NOT yet verified on the device.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device.
 - Device log and Idle priority: not yet verified on the PC.
-- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1736 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

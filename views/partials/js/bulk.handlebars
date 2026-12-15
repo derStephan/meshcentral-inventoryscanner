@@ -216,6 +216,7 @@
                 extra = '<div class="mbar"><button class="small" data-gtshow="1" data-help="bk.gtshow">Read the policy tree of the first selected device</button>'
                     + '<span class="hint">then pick a setting in the window below</span></div>'
                     + '<div id="bkGtWindow" class="hint">The policy window appears here after you read the tree.</div>'
+                    + '<div id="bkGtValues" data-help="bk.gtvalues"></div>'
                     + '<div class="hint" style="margin-top:6px">A setting is written to every selected device that reports it. Devices that do not are listed as skipped with the reason.</div>';
             } else if (key === 'gpset') {
                 extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
@@ -449,8 +450,10 @@
             post('pe_bulk_write', { riskAck: 'true', policy: pol.name, valueName: valueName, value: val, nodeIds: ids.join(',') }).then(function (d) {
                 if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
                 var sk = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
-                showMsg('bkMsg', 'Written to ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : ''), true);
+                showMsg('bkMsg', 'Written to ' + d.started + ' device(s).' + (sk ? ' Skipped: ' + sk : '') + ' The new values are read back per device - the list below updates within a few seconds.', true);
                 bkAfterRun({ started: d.started, skipped: d.skipped }, []);
+                setTimeout(gpValuesFetch, 8000);
+                setTimeout(gpValuesFetch, 20000);
             }).catch(function (e) { showMsg('bkMsg', e.message, false); });
         }
         /** @brief The state of the policy window of the bulk editor: the open folder, the chosen policy, its state or value. */
@@ -469,8 +472,8 @@
         /** @brief One click in the bulk policy window: open or close a branch, choose a category or a setting, or apply. */
         function gpWinAct(el) {
             var a = el.getAttribute('data-gpedact');
-            if (a === 'folder') { gpWin.folder = el.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); return; }
-            if (a === 'policy') { gpWin.policy = el.getAttribute('data-name'); gpWin.state = ''; gpWin.value = ''; gpWinDraw(); return; }
+            if (a === 'folder') { gpWin.folder = el.getAttribute('data-key'); gpWin.policy = ''; gpWinDraw(); gpValuesFetch(); return; }
+            if (a === 'policy') { gpWin.policy = el.getAttribute('data-name'); gpWin.state = ''; gpWin.value = ''; gpWinDraw(); gpValuesFetch(); return; }
             if (a === 'toggle') {
                 // keep what the admin already chose on the right, before the window is drawn again
                 var rd = document.querySelector('input[data-gpedstate="bk"]:checked');
@@ -485,6 +488,47 @@
             if (a === 'apply') { gpApplyBulk(); }
         }
 
+
+        /** @brief The current value of the chosen policy on every ticked device, read from the STORED listings (no device
+         *  traffic) - the same per-device view the software list uses for versions. Every write triggers a per-device
+         *  values read (gpoAfterApply), so this view refreshes itself a few seconds after an apply. */
+        function gpValuesFetch() {
+            var box = $('bkGtValues');
+            if (!box) { return; }
+            var pol = null;
+            ['computer', 'user'].forEach(function (sc) { ((gpWin.tree && gpWin.tree[sc]) || { folders: [] }).folders.forEach(function (f) { (f.policies || []).forEach(function (p) { if ((sc + '|' + f.name) === gpWin.folder && p.name === gpWin.policy) { pol = p; } }); }); });
+            if (!pol) { box.innerHTML = ''; return; }
+            var sel = dpSelection('bkTargetBody');
+            var ids = sel.nodeIds || [];
+            if (!ids.length) { box.innerHTML = '<div class="hint">Tick devices to see their current value for this setting.</div>'; return; }
+            var valueName = (pol.types && pol.types[0] && pol.types[0].valueName) || '';
+            var nameOf = function (id) { var d = (dpData.devices || []).filter(function (x) { return x.id === id; })[0]; return (d && (d.given || d.host)) || String(id).split('/').pop(); };
+            box.innerHTML = '<div class="hint" style="margin-top:8px">Reading the stored values of ' + esc(String(ids.length)) + ' device(s)...</div>';
+            post('pe_state', { nodeIds: ids.join(','), path: pol.key || '', name: valueName }).then(function (d) {
+                var rows = (d && d.rows) || [];
+                var label = function (r) {
+                    if (r.state === 'set') { return String(r.value == null ? '' : r.value); }
+                    if (r.state === 'never-listed') { return 'never listed'; }
+                    return 'not set';
+                };
+                // the software list's versions line: every distinct value with its device count
+                var distinct = {};
+                rows.forEach(function (r) { var v = label(r); distinct[v] = (distinct[v] || 0) + 1; });
+                var dKeys = Object.keys(distinct);
+                var line = (rows.length > 0 && dKeys.length === 1) ? ('all ' + rows.length + ' device(s): ' + dKeys[0])
+                    : dKeys.map(function (v) { return v + ' on ' + distinct[v] + ' device(s)'; }).join(' · ');
+                var byId = {};
+                rows.forEach(function (r) { byId[r.node] = r; });
+                var devRows = ids.map(function (id) {
+                    var r = byId[id] || { state: 'never-listed' };
+                    return '<div>' + esc(nameOf(id)) + ' <span class="hint">' + esc(label(r)) + '</span></div>';
+                }).join('');
+                box.innerHTML = '<div style="margin-top:8px"><b style="color:#0b3d6b">Current values (' + esc(String(rows.length)) + ' of ' + esc(String(ids.length)) + ' listed)</b>'
+                    + '<div class="hint">' + esc(line) + '</div>'
+                    + '<div style="max-height:150px;overflow:auto;font-size:11px">' + (devRows || '<div class="hint">none</div>') + '</div>'
+                    + '<div class="hint">Read from the stored listings - a write refreshes them per device within a few seconds.</div></div>';
+            }).catch(function (e) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
+        }
 
         /** @brief Read the stored tree of the first ticked device and open the window. Reads only; writes nothing. */
         function gpShowTree() {
@@ -504,6 +548,7 @@
                 var more = sel.nodeIds.length > 1 ? ' (shown for the first of ' + sel.nodeIds.length + ' ticked devices)' : '';
                 if (box) { box.innerHTML = '<div class="hint">Policy tree of ' + esc(first.split('/').pop()) + more + '.</div><div id="bkGtWindowInner"></div>'; }
                 gpWinDraw();
+                gpValuesFetch();
             }).catch(function (e) { if (box) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
         }
         /** @brief Copy a policy of the tree into the form: name, value name and the type the definition declares. */
