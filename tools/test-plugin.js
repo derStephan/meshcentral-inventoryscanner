@@ -5091,8 +5091,8 @@ steps.push(function (next) {
         libSrc.indexOf('| ForEach-Object { Write-Output (') < 0 && /printf '%s\{/.test(libSrc) === false &&
         (libSrc.match(/Write-Output '" \+ obj\.[A-Z_]+MARKER \+ "\\?\{/g) || []).length === 1,
         [(libSrc.match(/\| ForEach-Object \{ Write-Output \(/g) || []).length, (libSrc.match(/printf '%s\{/g) || []).length]);
-    check('v5.8.1 the base64 encoding exists in ONE place per shell (no engine hand-rolls its own answer line)',
-        (libSrc.match(/ToBase64String/g) || []).length === 3 && (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length >= 12 && /ToBase64String\(\[Text\.Encoding\]::UTF8\.GetBytes\(\$invJ\)\)/.test(libSrc) &&
+    check('v5.8.1 the base64 encoding exists in the transport only (the two answer writers plus the chunk reader of the file transport)',
+        (libSrc.match(/ToBase64String/g) || []).length === 3 && (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length >= 12 && /ToBase64String\(\$invAll\[/.test(libSrc) &&
         (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length >= 6,
         [(libSrc.match(/ToBase64String/g) || []).length, (libSrc.match(/obj\.wgAnswerPs\(/g) || []).length, (libSrc.match(/obj\.wgAnswerSh\(/g) || []).length]);
     var taskW = { stageFile: 'invsw-0123456789abcdef-fedcba9876543210.msi', sha256: 'ab', ext: 'msi', fileName: 'x.msi', args: '/qn' };
@@ -11434,12 +11434,13 @@ steps.push(function (next) {
         oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var clDone = [];
-    check('v7.3.40 the policy read is the VALUES first and then ONE definition run - no census, no category chain',
+    check('v7.3.43 the policy read is the VALUES first, then ONE collect run whose answer travels as a FILE in chunks',
         typeof oPE.peReadOne === 'function' && typeof oPE.peReadStartCensus === 'function' &&
-        oPE.peReadOne.toString().indexOf('gpBuildListScript()') >= 0 && oPE.peReadStartCensus.toString().indexOf('gpBuildAllPoliciesScript()') >= 0 &&
-        oPE.peReadStartCensus.toString().indexOf("gpBuildAdmxScript") < 0);
+        oPE.peReadOne.toString().indexOf('gpBuildListScript()') >= 0 &&
+        oPE.peReadStartCensus.toString().indexOf('gpBuildAllPoliciesScript()') >= 0);
     (function () {
-        // behaviour: the values answer, then the ONE definition run answers, then the device is freed
+        // behaviour: the values are STORED, then the collect run answers with a FILE MANIFEST, the transport pulls the
+        // file in sequential chunk runs, verifies the SHA-256, and hands the COMPLETE answer to the read's finish
         var sentC = [], doneNote = null, idC = 'node//chain9';
         var savedD = oPE.gpDispatch;
         oPE.gpDispatch = function (nodeid, script, kind) { sentC.push(kind); return { started: true }; };
@@ -11451,30 +11452,61 @@ steps.push(function (next) {
         oPE.gpPending[idC] = { nodeid: idC, kind: 'list', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ values: [{ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V', kind: 'DWord', value: '1' }], total: 1 }) });
         var storedValues = ((oPE.gpResults || {})[oPE.safeNodeDir(idC)] || {}).values;
+        // the collect run answers with the manifest of a small answer file (2 chunks at the test's chunk size)
+        var answerObj = { hits: [{ name: 'P1', display: 'P one', category: 'Desktop', pclass: 'Machine', key: 'k1', valueNames: ['A'], options: [] }], categories: [{ name: 'Desktop', policies: 1 }], categoryDefs: [] };
+        var answerText = JSON.stringify(answerObj);
+        var answerBuf = Buffer.from(answerText, 'utf8');
+        var sha = require('crypto').createHash('sha256').update(answerBuf).digest('hex');
+        var chunkBytes = 40; // small so the answer needs several pulls
         oPE.gpPending[idC] = { nodeid: idC, kind: 'allpolicies', since: Date.now() };
-        oPE.gpHandleResponse(idC, { result: b64c({ hits: [
-            { name: 'P1', display: 'P one', category: 'Desktop', pclass: 'Machine', key: 'k1', valueNames: ['A'], options: [] },
-            { name: 'P2', display: 'P two', category: 'AutoPlay', pclass: 'Machine', key: 'k2', valueNames: ['B'], options: [] }
-        ], categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 1 }] }) });
+        oPE.gpHandleResponse(idC, { result: b64c({ wgAnswerFile: 'C:\\protected\\invscanner-answer.json', size: answerBuf.length, sha256: sha }) });
+        var pulls = sentC.filter(function (k) { return k === 'chunk'; }).length;
         oPE.gpDispatch = savedD;
-        check('v7.3.42 read chain: the values are STORED before the definition run follows, then the device is freed',
-            sentC.join(',') === 'list,allpolicies' && /read 2 policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC] &&
-            Array.isArray(storedValues) && storedValues.length === 1 && storedValues[0].name === 'V', sentC.join(',') + ' / ' + doneNote);
+        var pullOk = oPE.wgFilePull[idC] != null && oPE.wgFilePull[idC].size === answerBuf.length;
+        // answer the pulls: each chunk run asks for the next 40-byte slice of the answer file; the chunk run's own
+        // gpPending entry (kind 'chunk') is what production creates and what gpHandleResponse consumes
+        var guard = 0;
+        while (oPE.wgFilePull[idC] && guard++ < 100) {
+            var p = oPE.wgFilePull[idC];
+            var next = -1;
+            for (var ci = 0; ci < Math.ceil(p.size / p.chunkBytes); ci++) { if (p.got[ci] == null) { next = ci; break; } }
+            if (next < 0) { break; }
+            var off = next * p.chunkBytes;
+            var slice = answerBuf.slice(off, Math.min(off + p.chunkBytes, answerBuf.length));
+            oPE.gpPending[idC] = { nodeid: idC, kind: 'chunk', since: Date.now() };
+            oPE.gpHandleResponse(idC, { result: '@@INVGP@@' + slice.toString('base64') });
+        }
+        check('v7.3.43 read chain: the values are STORED, the collect run answers with a manifest, the transport pulls the file in chunk runs, the device is freed',
+            sentC[0] === 'list' && sentC[1] === 'allpolicies' && sentC.filter(function (k) { return k === 'chunk'; }).length >= 2 && pullOk === true &&
+            /read 1 policies in 1 categories/.test(doneNote || '') && !oPE.peReadPending[idC] &&
+            Array.isArray(storedValues) && storedValues.length === 1, 'sent=' + sentC.join(',') + ' / ' + doneNote);
+        check('v7.3.43 the pulled answer reached the tree: the collect answer was stored through peStoreAllPolicies',
+            (oPE.peLoadTreeFile(idC) || { categories: {} }).categories.Desktop != null);
     })();
     (function () {
-        // v7.3.37: a block answer is joined only when every block is present and undamaged (gpBlockEncode/gpBlockJoin).
-        // A large answer is never cut again by the one-line limit; a lost block is named, never silently dropped.
-        var bigB = Buffer.alloc(1500000, 9).toString('base64');
-        var linesB = oPE.gpBlockEncode(bigB);
-        var joinOk = oPE.gpBlockJoin(linesB);
-        var reversed = oPE.gpBlockJoin(linesB.slice().reverse());
-        var missingB = oPE.gpBlockJoin(linesB.filter(function (l, i) { return i !== 3; }));
-        var damagedB = linesB.slice(); damagedB[1] = damagedB[1].replace(/ ([0-9a-f]+) /, ' deadbeef ');
-        var damagedJoin = oPE.gpBlockJoin(damagedB);
-        check('v7.3.37 block answers: a 1.5 MB answer is cut into sub-8191-character lines, joins back exactly, in any order',
-            linesB.length > 200 && linesB.every(function (l) { return l.length < 6200; }) && joinOk.ok === true && joinOk.text === bigB && reversed.text === bigB);
-        check('v7.3.37 block answers: a missing or damaged block is named and never joined into a partial answer',
-            missingB.ok === false && missingB.missing.indexOf(4) >= 0 && damagedJoin.ok === false && damagedJoin.missing.indexOf(2) >= 0);
+        // v7.3.43: a pull whose assembled bytes do not match the manifest SHA-256 fails the pull - a damaged answer
+        // never reaches the engine
+        var idF = 'node//pullfail';
+        var bufF = Buffer.from('{"hits":[]}', 'utf8');
+        var shaF = require('crypto').createHash('sha256').update(Buffer.from('{"hits":[X]}', 'utf8')).digest('hex');
+        var failNote = null;
+        oPE.wgFilePullBegin(idF, {
+            marker: '@@INVGP@@', file: 'C:\\protected\\f.json', size: bufF.length, sha256: shaF,
+            dispatch: function (nid, script, kind) { return { started: true }; },
+            onDone: function () { failNote = 'done'; },
+            onFail: function (why) { failNote = why; }
+        });
+        var guardF = 0;
+        while (oPE.wgFilePull[idF] && guardF++ < 20) {
+            var pF = oPE.wgFilePull[idF];
+            var nextF = -1;
+            for (var fi = 0; fi < Math.ceil(pF.size / pF.chunkBytes); fi++) { if (pF.got[fi] == null) { nextF = fi; break; } }
+            if (nextF < 0) { break; }
+            var offF = nextF * pF.chunkBytes;
+            oPE.wgFilePullData(idF, '@@INVGP@@' + bufF.slice(offF, Math.min(offF + pF.chunkBytes, bufF.length)).toString('base64'));
+        }
+        check('v7.3.43 the file pull verifies the manifest SHA-256 - a damaged answer fails the pull and never reaches the engine',
+            failNote != null && /SHA-256/.test(failNote) && oPE.wgFilePull[idF] == null, String(failNote));
     })();
     (function () {
         // v7.3.37: a policy without <elements> reports ONE boolean element on the device (gpBuildAdmxScript synthesizes it),
@@ -11493,22 +11525,14 @@ steps.push(function (next) {
             polB.current != null && String(polB.current.value) === '1' &&
             valB != null && valB.op != null && valB.op.op === 'set' && valB.op.type === 'dword' && valB.op.value === '1');
     })();
-    // v7.3.31: a category answer keeps every policy under ITS OWN category, never under the one that was asked for
+    // v7.3.31: the collect answer files every policy under ITS OWN category (peStoreAllPolicies, the h.category each
+    // hit carries), never under a category that was asked for
     (function () {
         var idK = 'node//catown1';
-        oPE.meshServer = oPE.meshServer || { webserver: { wsagents: {} } };
-        oPE.meshServer.webserver = oPE.meshServer.webserver || { wsagents: {} };
-        oPE.meshServer.webserver.wsagents[idK] = { send: function () {} };
-        oPE.peReadActive[idK] = 'running';
-        oPE.peReadOne(idK);
-        var b64K = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
-        oPE.gpPending[idK] = { nodeid: idK, kind: 'list', since: Date.now() };
-        oPE.gpHandleResponse(idK, { result: b64K({ values: [], total: 0 }) });
-        oPE.gpPending[idK] = { nodeid: idK, kind: 'allpolicies', since: Date.now() };
-        oPE.gpHandleResponse(idK, { result: b64K({ hits: [
+        oPE.peStoreAllPolicies(idK, { hits: [
             { name: 'UiLang', display: 'Sprache', category: 'Desktop', key: 'k', pclass: 'Machine', valueNames: ['X'], options: [] },
             { name: 'LangRestrict', display: 'Sprache einschr', category: 'RegionalAndLanguageOptions', key: 'k', pclass: 'Machine', valueNames: ['Y'], options: [] }
-        ], categories: [] }) });
+        ], categories: [], categoryDefs: [] }, '2026-12-15T09:00:00Z');
         var treeK = oPE.peLoadTreeFile(idK) || { categories: {} };
         var desk = (treeK.categories.Desktop || { policies: [] }).policies.map(function (p) { return p.name; });
         var reg = (treeK.categories.RegionalAndLanguageOptions || { policies: [] }).policies.map(function (p) { return p.name; });

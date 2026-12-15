@@ -3162,3 +3162,29 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not measured on the device: the one-pass read time, the post-apply refresh, the desired state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.41 -> 7.3.42).
+
+(this release) v7.3.43: the answer transport takes a file from the device in chunks, and the policy read uses it for the whole tree
+
+- Architecture (user decision): a module hands ANY size of answer to the transport - the transport chunks it and
+  uploads it to the server, where the plugin reassembles it. No module thinks about answer sizes any more. The file
+  answer transport lives in lib/winget.js for every engine: the device script writes its answer to a file in the
+  protected folder and answers with a tiny manifest (path, size, SHA-256 - wgAnswerFilePs); the transport pulls the
+  file in sequential chunk runs of 64 KB (wgChunkReadPs, wgFilePullBegin/Data/Retry/Next), verifies the SHA-256 of
+  the assembled bytes, deletes the device file and hands the COMPLETE parsed answer to the engine - a damaged pull
+  never reaches it.
+- Why: a whole-tree answer (~1.9 MB in ONE reply message) pinned meshagent.exe at 100% CPU for 7+ minutes and never
+  arrived (measured in the field, v7.3.40). Each 64 KB chunk reply is a size the transport carries. One agent session
+  per device still holds: the chunk pulls run after the engine run answered.
+- Behaviour: "Read the policy definitions" reads the policy VALUES first, then the ONE collect run, then the chunk
+  pulls - the census-then-category chain of v7.3.28 is gone (385 runs of ~3 s, about 15 minutes measured).
+- Fix: the read could leave the device stuck "already being read" forever (unguarded progress delete + a watchdog
+  hole); a 15-minute chain watchdog releases the device with a named reason, and the watchdog scales with the pull
+  (a 100 MB answer is ~1600 chunk runs).
+- Behaviour: the dialog-header task has ONE writer (dlPollTask, the 5-second dev_task poll); the editor no longer
+  writes it, so the header no longer flickers between two texts.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1736 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: the file pull round-trip (manifest, chunk runs, SHA-256 verification, the answer reaches the tree), a damaged
+  pull fails with the reason, and the values of the first run are stored before the collect run follows.
+- Not measured on the device: the chunk-pull time, the post-apply refresh, the desired state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.42 -> 7.3.43).

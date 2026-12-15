@@ -1995,12 +1995,16 @@ message alone, without the diff:
   changed and WHY, self-contained English prose of 2-4 lines, naming the involved functions/markers.
 - Always include a `Tests:` bullet (assertion count + covered areas) and a closing `Version bumped`
   bullet (config.json + file header).
-- **Block answers of the policy category read (shipped in v7.3.36, the ONE documented exception to the base64 rule):** the category read
-  of the policy editor answers in numbered blocks, not in one line, because a whole category can exceed what one line carries.
-  Each block is `@@INVGPB@@ <n>/<total> <adler32-hex> <base64 text>` (`obj.gpBlockEncode`/`obj.gpBlockJoin`, the device side
-  in `obj.gpAnswerBlocks`). The device writes the base64 with `[Convert]::ToBase64String` in that ONE place, so `lib/` has a
-  third `ToBase64String` and the base64 test counts it as the documented exception. The collector buffers block lines on their
-  own list and never in the capped text buffer (the 256 KB cap cut a 2 MB answer). Every other engine keeps `wgAnswerPs`.
+- **File answer transport (v7.3.43, generic in lib/winget.js - the ONE documented exception to the base64 rule):** an engine
+  whose answer can be LARGE writes it to a file in the device's protected folder and answers with a TINY manifest
+  `marker{"wgAnswerFile":path,"size":n,"sha256":"..."}` - the lines are the transport's (obj.wgAnswerFilePs). The transport
+  pulls the file in sequential CHUNK runs of wgFileChunkBytes (obj.wgChunkReadPs, obj.wgFilePullBegin/Data/Retry/Next),
+  verifies the SHA-256 of the assembled bytes, deletes the device file and hands the COMPLETE parsed answer to the engine's
+  onDone - a damaged pull never reaches it. Why: a ~2 MB answer in ONE reply message pinned meshagent.exe at 100% CPU and
+  never arrived (measured in the field); each 64 KB chunk reply is a size the transport carries. What the transport CANNOT
+  do is run the chunk pulls inside the engine's own run - they are their own runs after the engine's run answered, so an
+  engine opts in by emitting the manifest (one call) and passing its dispatch to wgFilePullBegin; its response handler
+  routes the transport's 'chunk' runs to wgFilePullData. The policy read is the engine that opts in today.
 - Repo-maintenance-only edits (docs/AGENTS.md/tooling without plugin behavior change) do NOT get a
   version bump, but still follow the bullet style with the actual version in the subject.
 - **Testing on the device needs a release (user rule, v7.3.34).** The user can test a change only after it is released
@@ -2059,17 +2063,19 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.42) - read this first in a new session
+## Open work (as of v7.3.43) - read this first in a new session
 
-- Policy editor, read chain (v7.3.42 FIX): the values run of a read-all was DISCARDED - the values-stage check ran
-  BEFORE the record storage in gpHandleResponse, so every read stored definitions but kept the OLD values (the user
-  saw stale values after every read). The stage check now runs after gpSaveResults. Verified by the chain test.
-- Policy editor, ONE-PASS read (v7.3.40): values first, then ONE definition run; 15-minute chain watchdog (v7.3.41).
-  NOT yet measured on the device.
+- Policy editor, read = VALUES + ONE collect run + FILE PULL (v7.3.43): the collect run writes the whole tree as JSON
+  to a file on the device and answers with a tiny manifest; the transport (lib/winget.js, wgFilePull*) pulls the file
+  in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete answer over. A whole-tree answer in ONE
+  message (~1.9 MB) pinned meshagent.exe at 100% CPU for 7+ minutes and never arrived (measured in the field) - that
+  is an agent transport limit, not a server setting. NOT yet measured on the device with the chunk pull.
+- Header task: dlPollTask (the 5-second dev_task poll) is the SINGLE writer of the header task text; the editor no longer
+  writes it (two writers flickered, seen in the field). NOT yet confirmed on the device.
 - gpupdate button in the editor + the write message saying gpupdate is not automatic (v7.3.41). NOT yet seen in the browser.
 - Post-apply values read (v7.3.40): deferred when the device is busy. NOT yet verified on the device.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device.
 - Device log and Idle priority: not yet verified on the PC.
-- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1736 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.
