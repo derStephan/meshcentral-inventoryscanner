@@ -2059,18 +2059,15 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.37) - read this first in a new session
+## Open work (as of v7.3.38) - read this first in a new session
 
-- Policy editor, block answers: the category read answers in numbered blocks (shipped v7.3.36). The transport of the
-  block lines through the AGENT (runcommands reply and console channel) is not yet measured on a device.
-- Policy editor, read order: the read takes the policy VALUES first and the definitions after them (v7.3.37). The
-  chain on a device is not yet seen (census, then one category after another, then the tree with values).
-- Policy editor, plain on/off policies: a policy without <elements> reports ONE boolean element (v7.3.37), so the
-  editor offers Not configured / Enabled / Disabled. Not yet verified on a device (e.g. "Turn off Windows
-  presentation settings", which showed a number field before).
-- User settings write (Registry.pol): still not measured on a device - the agent runs as SYSTEM, the write is proven
+- Policy editor: the read takes the values first, then the definitions; block answers are live (v7.3.36/v7.3.37);
+  the Apply of the shown-but-never-clicked policy works (v7.3.38). All seen working on the developer's PC (SM-WS-13):
+  the read ran through, the value shows, the Apply accepted the state after the code fix. The WRITE to Registry.pol
+  (user settings) is the part still unproven on a device.
+- User settings write (Registry.pol): not yet measured on a device. The agent runs as SYSTEM; the write is proven
   against copies of a real Windows 11 file only. First device test: set NoDesktop = 1 for every user and read the message.
 - Device log (Manage dialog > Diagnostics > Device log) and the Idle process priority: not yet verified on the PC.
-- Issue #27 has no comment for v7.3.33 to v7.3.37 yet - post one after the device test has run.
+- Issue #27 has no comment for v7.3.33 to v7.3.38 yet - post one after the device test has run.
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1730 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

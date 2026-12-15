@@ -542,7 +542,13 @@
             var st = ((window.__gpedWin || {})[id]) || {};
             var tree = ((window.__gpedTree || {})[id]) || null;
             var pol = null;
-            if (tree) { ['computer', 'user'].forEach(function (sc) { ((tree[sc] || {}).folders || []).forEach(function (f) { (f.policies || []).forEach(function (p) { if ((sc + '|' + f.name) === st.folder && p.name === st.policy) { pol = p; } }); }); }); }
+            if (tree) {
+                // v7.3.38: the same fallback as the display (gpedRedraw picks pols[0] when no row was clicked) - the
+                // Apply of the shown policy must not demand a click the display never asked for
+                var polsF = [];
+                ['computer', 'user'].forEach(function (sc) { ((tree[sc] || {}).folders || []).forEach(function (f) { if ((sc + '|' + f.name) === st.folder) { polsF = f.policies || []; } }); });
+                pol = polsF.filter(function (p) { return p.name === st.policy; })[0] || polsF[0] || null;
+            }
             var msg = $('gpedMsg-' + id);
             var say = function (m, ok) { if (msg) { msg.innerHTML = '<span style="color:' + (ok ? '#1d7a3a' : '#a33') + '">' + esc(m) + '</span>'; } };
             if (!pol) { say('Nothing written: choose a setting first.', false); return; }

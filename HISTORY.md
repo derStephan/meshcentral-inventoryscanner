@@ -3085,3 +3085,15 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified on a device: the chain and the block transport through the agent; the next device test shows it.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.36 -> 7.3.37).
+
+(this release) v7.3.38: policy editor - Apply writes the policy that is SHOWN, not only the one whose row was clicked
+
+- Fix: the Apply of the policy editor demanded a click on a policy row that the display never required: the middle
+  column shows the FIRST policy of the chosen folder when no row was clicked (gpedRedraw), but gpedApply looked up the
+  policy only by the stored selection name and answered "Nothing written: choose a setting first.". Apply now uses the
+  same fallback as the display - the clicked name, else the first policy of the folder (views/partials/js/grouppolicy.handlebars).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1730 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Verified on the developer's PC (SM-WS-13, v7.3.37): the read takes the values first and the definitions after them,
+  the stored value is shown, Desktop shows the entries of the Windows editor.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.37 -> 7.3.38).
