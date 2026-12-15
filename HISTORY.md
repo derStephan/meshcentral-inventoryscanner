@@ -3212,3 +3212,23 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified in the browser yet: the button with real devices.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.44 -> 7.3.45).
+
+(this release) v7.3.46: the fleet register of one policy - what this server set, and what every device currently has, by location
+
+- Behaviour: a new route pe_register answers ONE policy across the whole fleet from what the server has stored - no
+  device traffic. Two registers in one answer: the DESIRED state (what this server set on which device, from
+  policy-desired.json - the connect re-apply restores those when its switch is on) and the CURRENT values (each
+  Windows device's stored policy listing). Every row carries the device's location (its group name), so a value that
+  only applies to certain locations is visible as such. Capped at 500 rows, truncated reported.
+- Behaviour: the bulk policy tree pane shows both registers for the chosen policy - "Set by this server" with device,
+  location, value and time (a remove is shown as removed-on-connect), and "Current values" with a location filter,
+  the distinct-values summary and one line per device, in the software list's per-device style.
+- Fix: the whole-tree collect script initialized the value-name list per FILE instead of per POLICY, so a policy's
+  valueNames could carry the names of earlier policies of the same file (this script is the read path now).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1736 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: the register answers both registers with locations (a Linux device is excluded), and the own-category filing
+  of the collect answer stays pinned.
+- Not verified in the browser / on the device yet: the register view with real devices, the chunk-pull time, the
+  desired state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.45 -> 7.3.46).

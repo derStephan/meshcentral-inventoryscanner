@@ -11525,6 +11525,31 @@ steps.push(function (next) {
             polB.current != null && String(polB.current.value) === '1' &&
             valB != null && valB.op != null && valB.op.op === 'set' && valB.op.type === 'dword' && valB.op.value === '1');
     })();
+    // v7.3.46: the fleet register of one policy - set-by-this-server and current values, with locations
+    (function () {
+        var savedGAT = oPE.db.GetAllType;
+        oPE.db.GetAllType = function (t, cb) {
+            cb(null, [
+                { _id: PEN, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro', name: 'PC-SET' },
+                { _id: PEW, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro', name: 'PC-CUR' },
+                { _id: PEL, meshid: 'mesh//grp1', osdesc: 'Ubuntu 24.04', name: 'PC-LIN' }
+            ]);
+        };
+        oPE.gpResults = oPE.gpResults || {};
+        oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [{ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer', name: 'NoDesktop', kind: 'DWord', value: '0' }], listTime: '2026-12-15T10:00:00Z' };
+        oPE.peDesiredSave({});
+        oPE.peDesiredRecord(PEN, { op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer', name: 'NoDesktop', type: 'dword', value: '1' });
+        var reg = null;
+        oPE.peRegisterHandler({ body: { path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer', name: 'NoDesktop' } }, { type: function () { return this; }, json: function (o) { reg = o; } }, { name: 'tester' });
+        oPE.db.GetAllType = savedGAT;
+        var rowSet = (reg.rows || []).filter(function (r) { return r.node === PEN; })[0] || null;
+        var rowCur = (reg.rows || []).filter(function (r) { return r.node === PEW; })[0] || null;
+        check('v7.3.46 the register answers both registers with locations: set-by-this-server on one device, the current value on another, the Linux device excluded',
+            reg != null && reg.rows.length === 2 && reg.locations.length === 1 &&
+            rowSet != null && rowSet.desired != null && rowSet.desired.value === '1' && rowSet.current == null && rowSet.location === 'HQ' &&
+            rowCur != null && rowCur.current != null && rowCur.current.value === '0' && rowCur.desired == null);
+        oPE.peDesiredSave({});
+    })();
     // v7.3.31: the collect answer files every policy under ITS OWN category (peStoreAllPolicies, the h.category each
     // hit carries), never under a category that was asked for
     (function () {

@@ -491,45 +491,75 @@
         }
 
 
-        /** @brief The current value of the chosen policy on every ticked device, read from the STORED listings (no device
-         *  traffic) - the same per-device view the software list uses for versions. Every write triggers a per-device
-         *  values read (gpoAfterApply), so this view refreshes itself a few seconds after an apply. */
+        /** @brief The register of the chosen policy across the fleet (v7.3.46): what THIS SERVER set on which device
+         *  (the desired state - re-applied on connect when its switch is on) and what every device currently has,
+         *  each with its location, read from the STORED listings (no device traffic). Rendered like the software
+         *  list's per-device versions view: a summary line, then one line per device, filterable by location. */
+        var gpValuesReg = { rows: [], locs: [], locFilter: '' };
+
         function gpValuesFetch() {
             var box = $('bkGtValues');
             if (!box) { return; }
             var pol = null;
             ['computer', 'user'].forEach(function (sc) { ((gpWin.tree && gpWin.tree[sc]) || { folders: [] }).folders.forEach(function (f) { (f.policies || []).forEach(function (p) { if ((sc + '|' + f.name) === gpWin.folder && p.name === gpWin.policy) { pol = p; } }); }); });
             if (!pol) { box.innerHTML = ''; return; }
-            var sel = dpSelection('bkTargetBody');
-            var ids = sel.nodeIds || [];
-            if (!ids.length) { box.innerHTML = '<div class="hint">Tick devices to see their current value for this setting.</div>'; return; }
             var valueName = (pol.types && pol.types[0] && pol.types[0].valueName) || '';
-            var nameOf = function (id) { var d = (dpData.devices || []).filter(function (x) { return x.id === id; })[0]; return (d && (d.given || d.host)) || String(id).split('/').pop(); };
-            box.innerHTML = '<div class="hint" style="margin-top:8px">Reading the stored values of ' + esc(String(ids.length)) + ' device(s)...</div>';
-            post('pe_state', { nodeIds: ids.join(','), path: pol.key || '', name: valueName }).then(function (d) {
-                var rows = (d && d.rows) || [];
-                var label = function (r) {
-                    if (r.state === 'set') { return String(r.value == null ? '' : r.value); }
-                    if (r.state === 'never-listed') { return 'never listed'; }
-                    return 'not set';
-                };
-                // the software list's versions line: every distinct value with its device count
-                var distinct = {};
-                rows.forEach(function (r) { var v = label(r); distinct[v] = (distinct[v] || 0) + 1; });
-                var dKeys = Object.keys(distinct);
-                var line = (rows.length > 0 && dKeys.length === 1) ? ('all ' + rows.length + ' device(s): ' + dKeys[0])
-                    : dKeys.map(function (v) { return v + ' on ' + distinct[v] + ' device(s)'; }).join(' · ');
-                var byId = {};
-                rows.forEach(function (r) { byId[r.node] = r; });
-                var devRows = ids.map(function (id) {
-                    var r = byId[id] || { state: 'never-listed' };
-                    return '<div>' + esc(nameOf(id)) + ' <span class="hint">' + esc(label(r)) + '</span></div>';
-                }).join('');
-                box.innerHTML = '<div style="margin-top:8px"><b style="color:#0b3d6b">Current values (' + esc(String(rows.length)) + ' of ' + esc(String(ids.length)) + ' listed)</b>'
-                    + '<div class="hint">' + esc(line) + '</div>'
-                    + '<div style="max-height:150px;overflow:auto;font-size:11px">' + (devRows || '<div class="hint">none</div>') + '</div>'
-                    + '<div class="hint">Read from the stored listings - a write refreshes them per device within a few seconds.</div></div>';
+            box.innerHTML = '<div class="hint" style="margin-top:8px">Reading the register of this policy across the fleet (stored data, no device traffic)...</div>';
+            post('pe_register', { path: pol.key || '', name: valueName }).then(function (d) {
+                if (d && d.error) { box.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
+                gpValuesReg.rows = (d && d.rows) || [];
+                gpValuesReg.locs = (d && d.locations) || [];
+                gpValuesReg.locFilter = '';
+                gpValuesReg.total = (d && d.total) || 0;
+                gpValuesReg.truncated = (d && d.truncated) === true;
+                gpValuesDraw();
             }).catch(function (e) { box.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
+        }
+
+        function gpValuesDraw() {
+            var box = $('bkGtValues');
+            if (!box) { return; }
+            var rows = gpValuesReg.rows || [];
+            var f = gpValuesReg.locFilter;
+            var shown = f ? rows.filter(function (r) { return r.location === f; }) : rows;
+            var label = function (r) {
+                if (r.current) { return String(r.current.value == null ? '' : r.current.value); }
+                if (r.listed) { return 'not set'; }
+                return 'never listed';
+            };
+            var h = '';
+            // ---- register one: what this server set (the desired state) ----
+            var setRows = rows.filter(function (r) { return r.desired; });
+            h += '<div style="margin-top:8px"><b style="color:#0b3d6b">Set by this server (' + esc(String(setRows.length)) + ')</b>';
+            if (setRows.length === 0) { h += '<div class="hint">The server has not set this policy on any device. Write it below or above, and it appears here - the connect re-apply restores it when its switch is on.</div>'; }
+            else {
+                h += '<div style="max-height:120px;overflow:auto;font-size:11px">' + setRows.map(function (r) {
+                    return '<div>' + esc(r.name) + ' <span class="hint">' + esc(r.location || '') + ' · ' + (r.desired.op === 'remove' ? 'removed on connect' : '= ' + esc(r.desired.value)) + (r.desired.time ? ' · ' + esc(fmtLocal(r.desired.time)) : '') + '</span></div>';
+                }).join('') + '</div>';
+                h += '<div class="hint">These values are re-applied when the device connects (if the desired-state switch is on). To apply one to more devices: tick them above, choose the state, press Apply.</div>';
+            }
+            h += '</div>';
+            // ---- register two: the current values on every device, filterable by location ----
+            var distinct = {};
+            shown.forEach(function (r) { var v = label(r); distinct[v] = (distinct[v] || 0) + 1; });
+            var dKeys = Object.keys(distinct);
+            var line = (shown.length > 0 && dKeys.length === 1) ? ('all ' + shown.length + ' device(s): ' + dKeys[0])
+                : dKeys.map(function (v) { return v + ' on ' + distinct[v] + ' device(s)'; }).join(' · ');
+            h += '<div style="margin-top:10px"><b style="color:#0b3d6b">Current values (' + esc(String(shown.length)) + ' of ' + esc(String(gpValuesReg.total || rows.length)) + ' devices)</b>';
+            if (gpValuesReg.truncated) { h += ' <span class="hint">- the list is cut at ' + esc(String(rows.length)) + '</span>'; }
+            if (gpValuesReg.locs.length > 1) {
+                h += '<div style="margin:4px 0"><span class="hint">Location:</span> <select id="bkGtLoc" class="filter-select" style="max-width:220px">'
+                    + '<option value="">all locations</option>'
+                    + gpValuesReg.locs.map(function (l) { return '<option value="' + esc(l) + '"' + (f === l ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('')
+                    + '</select></div>';
+            }
+            h += '<div class="hint">' + esc(line || 'no device has ever been listed') + '</div>';
+            h += '<div style="max-height:150px;overflow:auto;font-size:11px">' + shown.map(function (r) {
+                return '<div>' + esc(r.name) + ' <span class="hint">' + esc(r.location || '') + ' · ' + esc(label(r)) + '</span></div>';
+            }).join('') + '</div></div>';
+            box.innerHTML = h;
+            var sel = $('bkGtLoc');
+            if (sel) { sel.addEventListener('change', function () { gpValuesReg.locFilter = sel.value; gpValuesDraw(); }); }
         }
 
         /** @brief Read the stored tree of the first ticked device and open the window. Reads only; writes nothing. */
