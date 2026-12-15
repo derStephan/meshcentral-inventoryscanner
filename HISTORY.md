@@ -3201,3 +3201,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not verified in the browser yet: the values view with real devices.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.43 -> 7.3.44).
+
+(this release) v7.3.45: bulk policy editor - a gpupdate /force button next to the write, for the selected devices
+
+- Behaviour: the bulk policy tree pane offers "Run gpupdate /force on every selected device now (about 75 s each)" -
+  the same force the standalone Refresh policy branch runs (gp_bulk_update), but right next to the write so the admin
+  does not have to switch branches and re-tick the devices. Confirm, one run per device in parallel, skipped devices
+  named with the reason; the value list re-polls after ~90 s (a gpupdate can change what the domain applies).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Not verified in the browser yet: the button with real devices.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.44 -> 7.3.45).

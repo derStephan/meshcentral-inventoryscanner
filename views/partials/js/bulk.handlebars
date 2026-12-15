@@ -217,7 +217,9 @@
                     + '<span class="hint">then pick a setting in the window below</span></div>'
                     + '<div id="bkGtWindow" class="hint">The policy window appears here after you read the tree.</div>'
                     + '<div id="bkGtValues" data-help="bk.gtvalues"></div>'
-                    + '<div class="hint" style="margin-top:6px">A setting is written to every selected device that reports it. Devices that do not are listed as skipped with the reason.</div>';
+                    + '<div class="hint" style="margin-top:6px">A setting is written to every selected device that reports it. Devices that do not are listed as skipped with the reason.</div>'
+                    + '<div class="mbar" style="margin-top:6px"><button class="small" data-bkact="gptreeforce" data-help="bk.gpforce">Run gpupdate /force on every selected device now (about 75 s each)</button>'
+                    + '<span class="hint">applies what the domain and the local machine define - on a domain member the domain wins.</span></div>';
             } else if (key === 'gpset') {
                 extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
                     + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
@@ -757,6 +759,18 @@
             var act = b.getAttribute('data-bkact');
             if (act === 'run') { bkRun(bkApp.branch); }
             else if (act === 'refresh') { dpInvalidate(); loadBulkSection(); }
+            else if (act === 'gptreeforce') {
+                var selF = dpSelection('bkTargetBody');
+                var idsF = selF.nodeIds || [];
+                if (!idsF.length) { showMsg('bkMsg', 'Nothing started: tick the devices first.', false); return; }
+                if (!window.confirm('Force ' + idsF.length + ' selected device(s) to re-read their policy now (gpupdate /force)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'About 75 seconds per device, all runs in parallel. Nothing is written by this plugin, but each device applies the policy the domain and the local machine define.')) { return; }
+                post('gp_bulk_update', { nodeIds: idsF.join(',') }).then(function (d) {
+                    if (d && d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var skF = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                    showMsg('bkMsg', 'gpupdate started on ' + d.started + ' device(s).' + (skF ? ' Skipped: ' + skF : '') + ' The value list below refreshes after the runs finish (about 75 s).', true);
+                    setTimeout(gpValuesFetch, 90000);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+            }
             else if (act === 'fleetupd') { osFleetUpdates(); }
             else if (act === 'fleetupgurgent') { osUpgradeFleet('urgent'); }
             else if (act === 'fleetupgall') { osUpgradeFleet('all'); }

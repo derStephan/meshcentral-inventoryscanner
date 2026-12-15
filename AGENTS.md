@@ -2063,17 +2063,18 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.44) - read this first in a new session
+## Open work (as of v7.3.45) - read this first in a new session
 
-- Bulk policy editor (v7.3.44): the gptree branch shows the current value of the chosen policy on every ticked device
-  (pe_state, the stored listings - no device traffic), in the software list's per-device style. A write refreshes the
-  values per device within seconds and the view re-polls twice. NOT yet seen in the browser.
+- Bulk policy editor (v7.3.44/45): the gptree branch shows the current value of the chosen policy on every ticked
+  device (pe_state, stored listings) and carries a "Run gpupdate /force on every selected device now" button
+  (gp_bulk_update; the gpforce branch remains the standalone path). NOT yet seen in the browser.
 - Policy editor, FILE answer transport (v7.3.43): the collect run writes the tree as a file on the device; the transport
   (lib/winget.js, wgFilePull*) pulls it in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete
   answer over. A ~2 MB answer in ONE reply message pinned meshagent.exe at 100% CPU and never arrived (measured).
   NOT yet measured on the device with the chunk pull.
 - Header task: dlPollTask is the single writer (v7.3.43, the flicker is fixed). NOT yet confirmed on the device.
-- gpupdate button in the editor + the write message saying gpupdate is not automatic (v7.3.41). NOT yet seen in the browser.
+- gpupdate button in the per-device editor + the write message saying gpupdate is not automatic (v7.3.41). NOT yet seen
+  in the browser.
 - Post-apply values read (v7.3.40): deferred when the device is busy. NOT yet verified on the device.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device.
