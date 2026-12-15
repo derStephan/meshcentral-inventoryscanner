@@ -2065,19 +2065,18 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.48) - read this first in a new session
+## Open work (as of v7.3.49) - read this first in a new session
 
 - Policy editor, read = VALUES + ONE collect run + FILE PULL (v7.3.43): the collect run writes the whole tree as JSON
   to a file on the device and answers with a tiny manifest; the transport (lib/winget.js, wgFilePull*) pulls the file
   in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete answer over. A whole-tree answer in ONE
   message (~1.9 MB) pinned meshagent.exe at 100% CPU for 7+ minutes and never arrived (measured in the field) - that
-  is an agent transport limit, not a server setting. Measured in the field (v7.3.47): the read works, but a device-list
-  merge behind the proxy answered 502 once after a write (fixed: the failed merge keeps the last states and retries
-  after 10 s). The chunk-pull time is still to be re-measured.
+  is an agent transport limit, not a server setting. Measured in the field (v7.3.47/48): a write and its read-back
+  work; the device-states load behind the proxy answered 502 once (the retry of v7.3.48 covers it).
 - Policy copy (v7.3.47): the device's Manage dialog, Group policy > Policy editor, "Copy this device's policy values
   to other devices" - the machine values of the source are written to the ticked devices in chained runs of 20, with
-  a fresh values read per target afterwards. SEEN IN THE FIELD: the copy picker showed "No device groups found" -
-  fixed (v7.3.48): dpLoad is async and the picker renders when its data has arrived. The write itself worked.
+  a fresh values read per target afterwards. The picker was empty in the field ("No device groups found") - fixed
+  (v7.3.48): dpLoad is async and the picker renders when its data has arrived.
 - Fleet register (v7.3.46): pe_register answers ONE policy across the fleet - set-by-this-server (the desired state,
   re-applied on connect when its switch is on) and the current values per device, each with its location. The bulk
   policy tree pane shows both registers with a location filter. NOT yet seen in the browser with real devices.
@@ -2087,5 +2086,8 @@ list, the feature list, the panel-structure counts and the testing counts.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device. Per-user values are also not part of a policy copy.
 - Device log and Idle priority: not yet verified on the PC.
+- Console robustness (v7.3.49): the device-log read-back poll (client_log_get) had no catch - a 502 behind the proxy
+  surfaced as an unhandled promise rejection; it now retries within its existing budget. No file:// link is emitted by
+  any view (grepped) - a browser CSP notice about file:/// is not from this plugin's code.
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1737 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

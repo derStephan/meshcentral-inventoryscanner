@@ -3263,3 +3263,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.47 -> 7.3.48).
+
+(this release) v7.3.49: the device-log read-back survives a failed request behind the proxy (no more unhandled promise rejection)
+
+- Fix: the device-log read-back poll (client_log_get, Diagnostics > Device log) had no catch - a failed request
+  (HTTP 502 behind a proxy) surfaced as "Uncaught (in promise)" in the browser console. The poll now retries within
+  its existing budget (30 tries, 2 s apart) and reports the error in the pane when the budget runs out.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1737 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- No file:// link is emitted by any view or lib file (grepped) - a browser CSP notice about file:/// does not come
+  from this plugin's code; Firefox blocks the attempt either way, so nothing is loaded or sent.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.48 -> 7.3.49).

@@ -1215,6 +1215,9 @@
                             var lines = stored.lines || [];
                             clOut.innerHTML = '<div class="hint">' + esc(clArea) + ' - ' + esc(String(lines.length)) + ' line(s)' + (stored.truncated ? ', the file is larger: the last lines only' : '') + '</div>'
                                 + '<pre style="white-space:pre-wrap;max-height:260px;overflow:auto;font-size:11px">' + esc(lines.join(String.fromCharCode(10)) || 'the log is empty') + '</pre>';
+                        }).catch(function (e) {
+                            // the read-back poll must not die on a failed request (a 502 behind a proxy is not a device answer)
+                            tries++; if (tries < 30) { setTimeout(waitAnswer, 2000); } else if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; }
                         });
                     };
                     setTimeout(waitAnswer, 2000);
