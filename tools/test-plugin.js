@@ -11281,6 +11281,49 @@ steps.push(function (next) {
     check('v7.1.0 a valid configuration is stored in its own section, and every other section of the settings file is kept',
         good && good.enabled === true && good.meshes.length === 1 && oPE.pluginSettings.winget === 'keep me' &&
         oPE.pluginSettings.policyEnforce.entries.length === 1 && savedPE.length === 1);
+    // v7.3.39: the desired-state switch - stored with the section, needs a group when on, off by default
+    var noGroupDesired = peCall(oPE.policyEnforceSaveHandler, { enabled: 'false', desiredOnConnect: 'true', meshes: '', entries: JSON.stringify(goodEntries) });
+    check('v7.3.39 the desired-state switch is refused without a device group - an empty selection would run nothing',
+        noGroupDesired && noGroupDesired.error && savedPE.length === 1);
+    var goodDesired = peCall(oPE.policyEnforceSaveHandler, { enabled: 'false', desiredOnConnect: 'true', meshes: 'mesh//grp1', entries: JSON.stringify(goodEntries), forceUpdate: 'true' });
+    check('v7.3.39 the desired-state switch is stored with the enforcement section (off by default, own group rule)',
+        goodDesired && goodDesired.desiredOnConnect === true && oPE.pluginSettings.policyEnforce.desiredOnConnect === true && savedPE.length === 2);
+    // v7.3.39: recording and re-applying the editor's writes (policy-desired.json)
+    oPE.peDesiredSave({}); // start empty
+    oPE.peDesiredRecord(PEN, { op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Explorer', name: 'NoDesktop', type: 'dword', value: '1' });
+    oPE.peDesiredRecord(PEN, { op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Control Panel\\Desktop', name: 'Wallpaper', type: 'string', value: 'c:\\wall.bmp' });
+    oPE.peDesiredRecord(PEN, { op: 'set', hive: 'hkcu', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Control Panel\\Desktop', name: 'Wallpaper', type: 'string', value: '' }); // a remove: stored as op remove
+    var desList = oPE.peDesiredFor(PEN);
+    check('v7.3.39 the editor records every write as the device\'s desired state, and a remove is stored as a remove (so a re-set value is taken out again)',
+        desList.length === 2 && desList.some(function (d) { return d.op === 'remove' && d.name === 'Wallpaper'; }) &&
+        desList.some(function (d) { return d.name === 'NoDesktop' && d.value === '1'; }));
+    var desPerDev = oPE.peDesiredFor('node//other-device');
+    check('v7.3.39 the desired state is PER DEVICE - another device carries none of it',
+        desPerDev.length === 0);
+    // the connect run: desired ops first, then the saved definitions, one hold, one run
+    (function () {
+        var sent = [];
+        var savedD2 = oPE.gpDispatch;
+        oPE.gpDispatch = function (nodeid, script, kind) { sent.push(kind); return { started: true }; };
+        var savedSet = oPE.pluginSettings;
+        oPE.pluginSettings = { policyEnforce: { enabled: false, meshes: ['mesh//grp1'], entries: [], forceUpdate: true, desiredOnConnect: true } };
+        var savedDbGet = oPE.db.Get;
+        oPE.db.Get = function (id, cb) { cb(null, [{ _id: id, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro' }]); };
+        var logs = [];
+        var savedLog = oPE.gpLog;
+        oPE.gpLog = function (m) { logs.push(m); };
+        oPE.policyEnforceLast = {};
+        oPE.gpPending = oPE.gpPending || {};
+        delete oPE.gpPending[PEN];
+        oPE.gpoOnConnect(PEN);
+        oPE.gpLog = savedLog;
+        oPE.db.Get = savedDbGet;
+        oPE.pluginSettings = savedSet;
+        oPE.gpDispatch = savedD2;
+        var desAfter = oPE.peDesiredFor(PEN).length;
+        check('v7.3.39 the connect run re-applies the editor\'s values: the desired ops travel in ONE apply run, the device stays held as for any write',
+            sent.join(',') === 'apply' && desAfter === 2, 'sent=' + JSON.stringify(sent) + ' desiredEntries=' + desAfter + ' logs=' + JSON.stringify(logs));
+    })();
 
 
     // 11. the policy editor: a tree of what each device reported, and a write only where the device has the key

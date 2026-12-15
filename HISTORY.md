@@ -3097,3 +3097,20 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   the stored value is shown, Desktop shows the entries of the Windows editor.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.37 -> 7.3.38).
+
+(this release) v7.3.39: policy editor - what the editor wrote is re-applied when the device connects (desired state)
+
+- Behaviour: every write of the policy editor records the requested value per device (policy-desired.json, peDesiredRecord),
+  and the connect run re-applies that list together with the saved enforcement definitions (gpoOnConnect, one apply run,
+  one hold). A value removed by the editor ("Not configured") is stored as a remove and taken out again on connect. This
+  is the way a domain GPO re-applies itself at every refresh, so a change made locally on the device does not outlast
+  the next connection. Off by default: a new switch in the enforcement form (Settings > General) enables it, and it
+  needs a selected device group like the enforcement itself (policyEnforce.desiredOnConnect).
+- Author: GLM 5.3 Flash (commit author identity).
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: the switch save rules (own group rule, stored with the section), the per-device record (a remove stays a remove,
+  another device carries none of it), and the connect run dispatches the apply once.
+- Not verified on a device: the re-apply on SM-WS-13. Change a value locally on the device, reconnect, see the editor
+  value come back.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.38 -> 7.3.39).

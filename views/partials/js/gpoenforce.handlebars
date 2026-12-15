@@ -5,9 +5,10 @@
 
         /** @brief Paint the saved configuration: the switch, the groups and the definitions. */
         function peRender() {
-            var c = peApp.cfg || { enabled: false, meshes: [], entries: [], forceUpdate: true };
+            var c = peApp.cfg || { enabled: false, meshes: [], entries: [], forceUpdate: true, desiredOnConnect: false };
             if ($('peEnabled')) { $('peEnabled').checked = (c.enabled === true); }
             if ($('peForce')) { $('peForce').checked = (c.forceUpdate !== false); }
+            if ($('peDesired')) { $('peDesired').checked = (c.desiredOnConnect === true); }
             var gh = $('peGroups');
             if (gh) {
                 gh.innerHTML = (peApp.groups || []).map(function (g) {
@@ -42,10 +43,14 @@
             var enabled = !!($('peEnabled') && $('peEnabled').checked);
             if (enabled && groups.length === 0) { if ($('peMsg')) { $('peMsg').textContent = 'Select at least one device group before switching the enforcement on.'; } return; }
             if (enabled && ((peApp.cfg && peApp.cfg.entries) || []).length === 0) { if ($('peMsg')) { $('peMsg').textContent = 'Add at least one definition before switching the enforcement on.'; } return; }
+            var desiredOn = !!($('peDesired') && $('peDesired').checked);
+            if (desiredOn && groups.length === 0) { if ($('peMsg')) { $('peMsg').textContent = 'Select at least one device group before switching the desired-state enforcement on.'; } return; }
             if (enabled && !window.confirm('Switch the enforcement ON? Every device of the selected groups that connects will have these policy values written, and gpupdate forced after a successful write - without a button press.')) { return; }
+            if (desiredOn && !window.confirm('Also re-apply the values the policy editor wrote? Every device of the selected groups gets those values back at each connect - a local change does not outlast the next connection.')) { return; }
             post('pe_save', {
                 enabled: enabled ? 'true' : 'false',
                 forceUpdate: ($('peForce') && $('peForce').checked) ? 'true' : 'false',
+                desiredOnConnect: desiredOn ? 'true' : 'false',
                 meshes: groups.join(','),
                 entries: JSON.stringify((peApp.cfg && peApp.cfg.entries) || [])
             }).then(function (d) {

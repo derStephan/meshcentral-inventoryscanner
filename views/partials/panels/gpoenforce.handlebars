@@ -5,10 +5,16 @@
     runs on a schedule and nothing reaches a device without a connect. Devices that are not Windows, and devices of groups
     you did not select, are never touched. Every write names the value it replaced in the group-policy log, so a change
     can be undone by hand. On a domain member a domain policy overwrites a local value at its next refresh.
+    <br><br>
+    <b>Desired state (v7.3.39)</b>: the switch <i>also re-apply the values the policy editor wrote</i> stores what the
+    editor wrote on each device and re-applies it when the device connects - the way a domain GPO re-applies itself at
+    every refresh, so a change made locally on the device does not outlast the next connection. Only the values the
+    editor wrote take part; a value the editor removed ("Not configured") is removed again.
 </div>
 <div class="controls" style="margin-top:6px">
     <label><input type="checkbox" id="peEnabled" data-help="pe.enabled"> <b>Enforce on connect</b></label>
     <label style="margin-left:14px"><input type="checkbox" id="peForce" checked data-help="pe.force"> force gpupdate after a successful write</label>
+    <label style="margin-left:14px"><input type="checkbox" id="peDesired" data-help="pe.desired"> also re-apply the values the policy editor wrote</label>
     <button id="peSaveBtn" class="small" data-help="pe.save">Save</button>
     <span id="peMsg" class="hint"></span>
 </div>
