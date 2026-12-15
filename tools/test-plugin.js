@@ -11434,12 +11434,12 @@ steps.push(function (next) {
         oPE.PE_READ_PARALLEL === 2 && Object.keys(oPE.peReadActive).filter(function (k) { return oPE.peReadActive[k] === 'running'; }).length <= oPE.PE_READ_PARALLEL);
     oPE.peReadJobs = []; oPE.peReadActive = {}; oPE.peReadPending = {};
     var clDone = [];
-    check('v7.3.37 the policy read starts with the VALUES and then reads the definitions: a census, then one run per category',
-        typeof oPE.peReadNextCategory === 'function' && typeof oPE.peReadOne === 'function' && typeof oPE.peReadStartCensus === 'function' &&
-        oPE.peReadOne.toString().indexOf('gpBuildListScript()') >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAdmxScript') < 0 &&
-        oPE.peReadStartCensus.toString().indexOf("gpBuildAdmxScript('', [], true, [])") >= 0 && oPE.peReadOne.toString().indexOf('gpBuildAllPoliciesScript') < 0);
+    check('v7.3.40 the policy read is the VALUES first and then ONE definition run - no census, no category chain',
+        typeof oPE.peReadOne === 'function' && typeof oPE.peReadStartCensus === 'function' &&
+        oPE.peReadOne.toString().indexOf('gpBuildListScript()') >= 0 && oPE.peReadStartCensus.toString().indexOf('gpBuildAllPoliciesScript()') >= 0 &&
+        oPE.peReadStartCensus.toString().indexOf("gpBuildAdmxScript") < 0);
     (function () {
-        // behaviour: the values answer, then a census of two categories, then two category reads, then the device is freed
+        // behaviour: the values answer, then the ONE definition run answers, then the device is freed
         var sentC = [], doneNote = null, idC = 'node//chain9';
         var savedD = oPE.gpDispatch;
         oPE.gpDispatch = function (nodeid, script, kind) { sentC.push(kind); return { started: true }; };
@@ -11450,15 +11450,14 @@ steps.push(function (next) {
         var b64c = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
         oPE.gpPending[idC] = { nodeid: idC, kind: 'list', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ values: [], total: 0 }) });
-        oPE.gpPending[idC] = { nodeid: idC, kind: 'admx', since: Date.now() };
-        oPE.gpHandleResponse(idC, { result: b64c({ categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 0 }] }) });
-        oPE.gpPending[idC] = { nodeid: idC, kind: 'category', since: Date.now() };
-        oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
-        oPE.gpPending[idC] = { nodeid: idC, kind: 'category', since: Date.now() };
-        oPE.gpHandleResponse(idC, { result: b64c({ hits: [] }) });
+        oPE.gpPending[idC] = { nodeid: idC, kind: 'allpolicies', since: Date.now() };
+        oPE.gpHandleResponse(idC, { result: b64c({ hits: [
+            { name: 'P1', display: 'P one', category: 'Desktop', pclass: 'Machine', key: 'k1', valueNames: ['A'], options: [] },
+            { name: 'P2', display: 'P two', category: 'AutoPlay', pclass: 'Machine', key: 'k2', valueNames: ['B'], options: [] }
+        ], categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 1 }] }) });
         oPE.gpDispatch = savedD;
-        check('v7.3.37 read chain: the values first, then a census of two categories, then two category reads, then the device is freed',
-            sentC.join(',') === 'list,admx,category,category' && /read \d+ policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+        check('v7.3.40 read chain: the values first, then the ONE definition run, then the device is freed with its note',
+            sentC.join(',') === 'list,allpolicies' && /read 2 policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
     })();
     (function () {
         // v7.3.37: a block answer is joined only when every block is present and undamaged (gpBlockEncode/gpBlockJoin).
@@ -11503,13 +11502,11 @@ steps.push(function (next) {
         var b64K = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
         oPE.gpPending[idK] = { nodeid: idK, kind: 'list', since: Date.now() };
         oPE.gpHandleResponse(idK, { result: b64K({ values: [], total: 0 }) });
-        oPE.gpPending[idK] = { nodeid: idK, kind: 'admx', since: Date.now() };
-        oPE.gpHandleResponse(idK, { result: b64K({ categories: [{ name: 'Desktop', policies: 1 }] }) });
-        oPE.gpPending[idK] = { nodeid: idK, kind: 'category', since: Date.now() };
+        oPE.gpPending[idK] = { nodeid: idK, kind: 'allpolicies', since: Date.now() };
         oPE.gpHandleResponse(idK, { result: b64K({ hits: [
             { name: 'UiLang', display: 'Sprache', category: 'Desktop', key: 'k', pclass: 'Machine', valueNames: ['X'], options: [] },
             { name: 'LangRestrict', display: 'Sprache einschr', category: 'RegionalAndLanguageOptions', key: 'k', pclass: 'Machine', valueNames: ['Y'], options: [] }
-        ] }) });
+        ], categories: [] }) });
         var treeK = oPE.peLoadTreeFile(idK) || { categories: {} };
         var desk = (treeK.categories.Desktop || { policies: [] }).policies.map(function (p) { return p.name; });
         var reg = (treeK.categories.RegionalAndLanguageOptions || { policies: [] }).policies.map(function (p) { return p.name; });

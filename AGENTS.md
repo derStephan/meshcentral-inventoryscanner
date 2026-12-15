@@ -2059,15 +2059,17 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.39) - read this first in a new session
+## Open work (as of v7.3.40) - read this first in a new session
 
-- Policy editor, desired state (v7.3.39): the editor records every write per device (policy-desired.json) and the
-  connect run re-applies that list - the domain-GPO behaviour. Switch: Settings > General, "also re-apply the values
-  the policy editor wrote", off by default. NOT yet verified on a device: the re-apply on SM-WS-13 (change a value
-  locally, reconnect, see the editor value come back).
-- User settings write (Registry.pol): not yet measured on a device. The agent runs as SYSTEM; the write is proven
-  against copies of a real Windows 11 file only. First device test: set NoDesktop = 1 for every user and read the message.
-- Device log (Manage dialog > Diagnostics > Device log) and the Idle process priority: not yet verified on the PC.
-- Issue #27 has no comment for v7.3.33 to v7.3.39 yet - post one after the device test has run.
+- Policy editor, ONE-PASS read (v7.3.40): the read is VALUES first, then ONE definition run (gpBuildAllPoliciesScript)
+  whose block answer carries every policy with its own category. The 385-category chain is gone; the read should take
+  about a minute instead of 15. NOT yet measured on the device.
+- Confirmation prompt (v7.3.40): the five letters are shown LOWERCASE and must be typed UPPERCASE (gpedApply).
+- Post-apply values read (v7.3.40): a successful apply triggers a fresh policy-values read so the tree shows the new
+  value without a manual "read again" (gpoAfterApply; deferred when a gpupdate holds the device).
+- Desired state (v7.3.39): re-apply of the editor values on connect. Switch in the enforcement form, off by default.
+  NOT yet verified on the device (change a value locally, reconnect, see the editor value come back).
+- User settings write (Registry.pol): not yet measured on a device.
+- Device log and Idle priority: not yet verified on the PC.
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

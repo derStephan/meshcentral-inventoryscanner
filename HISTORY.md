@@ -3114,3 +3114,20 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   value come back.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.38 -> 7.3.39).
+
+(this release) v7.3.40: policy editor - the whole tree is read in ONE run, the confirm letters must be typed in capitals, a write refreshes the values
+
+- Behaviour: "Read the policy definitions" reads the policy VALUES first and then the definitions in ONE run
+  (gpBuildAllPoliciesScript, kind "allpolicies", 10-minute watchdog). The census-then-category chain of v7.3.28 is
+  gone: 385 runs of ~3 s (about 15 minutes measured) become two runs. This is possible because the answer travels in
+  numbered blocks (v7.3.36) - the 1.9 MB one-line answer that never reached the server is no longer the path.
+- Behaviour: the write confirmation shows the five letters LOWERCASE and the prompt asks for them in CAPITALS, so a
+  copy/paste of the shown text cannot pass - typing is the point (gpedApply).
+- Behaviour: after every successful policy APPLY a fresh policy-values run refreshes the shown values (gpoAfterApply,
+  dispatched after the run answered; deferred with a log line when another task holds the device). The editor shows the
+  new value without a manual "read again".
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  Rewritten for the one-pass read: the chain test (list,allpolicies), the category-filing test through peStoreAllPolicies.
+- Not measured on the device: the ONE-run read time, the post-apply refresh, the desired state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.39 -> 7.3.40).

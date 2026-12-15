@@ -571,7 +571,7 @@
             }
             var dname = (window.__gpedDevName || {})[id] || id.split('/').pop();
             var code = (function () { var al = 'abcdefghijkmnopqrstuvwxyz', s = ''; for (var q = 0; q < 5; q++) { s += al.charAt(Math.floor(Math.random() * al.length)); } return s; })();
-            var typed = String(window.prompt('To confirm this write, type these five letters in capitals: ' + code.toUpperCase(), '') || '').trim();
+                        var typed = String(window.prompt('To confirm this write, type these five letters IN CAPITALS (they are shown small below - typing them, not copying them, is the point): ' + code, '') || '').trim();
             if (typed.toLowerCase() !== code) { say('Not written: the letters were not typed exactly.', false); return; }
             var what = (val === '') ? 'removed - the setting is back to the Windows default' : ('set to ' + val);
             // v7.3.32: a user setting goes to the user chosen in the box; a machine setting ignores the box
