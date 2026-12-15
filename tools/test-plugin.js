@@ -11449,15 +11449,17 @@ steps.push(function (next) {
         oPE.gpPending = oPE.gpPending || {};
         var b64c = function (x) { return '@@INVGP@@' + Buffer.from(JSON.stringify(x), 'utf8').toString('base64') + '\n'; };
         oPE.gpPending[idC] = { nodeid: idC, kind: 'list', since: Date.now() };
-        oPE.gpHandleResponse(idC, { result: b64c({ values: [], total: 0 }) });
+        oPE.gpHandleResponse(idC, { result: b64c({ values: [{ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V', kind: 'DWord', value: '1' }], total: 1 }) });
+        var storedValues = ((oPE.gpResults || {})[oPE.safeNodeDir(idC)] || {}).values;
         oPE.gpPending[idC] = { nodeid: idC, kind: 'allpolicies', since: Date.now() };
         oPE.gpHandleResponse(idC, { result: b64c({ hits: [
             { name: 'P1', display: 'P one', category: 'Desktop', pclass: 'Machine', key: 'k1', valueNames: ['A'], options: [] },
             { name: 'P2', display: 'P two', category: 'AutoPlay', pclass: 'Machine', key: 'k2', valueNames: ['B'], options: [] }
         ], categories: [{ name: 'Desktop', policies: 1 }, { name: 'AutoPlay', policies: 1 }] }) });
         oPE.gpDispatch = savedD;
-        check('v7.3.40 read chain: the values first, then the ONE definition run, then the device is freed with its note',
-            sentC.join(',') === 'list,allpolicies' && /read 2 policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC], sentC.join(',') + ' / ' + doneNote);
+        check('v7.3.42 read chain: the values are STORED before the definition run follows, then the device is freed',
+            sentC.join(',') === 'list,allpolicies' && /read 2 policies in 2 categories/.test(doneNote || '') && !oPE.peReadPending[idC] &&
+            Array.isArray(storedValues) && storedValues.length === 1 && storedValues[0].name === 'V', sentC.join(',') + ' / ' + doneNote);
     })();
     (function () {
         // v7.3.37: a block answer is joined only when every block is present and undamaged (gpBlockEncode/gpBlockJoin).

@@ -2059,17 +2059,15 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.41) - read this first in a new session
+## Open work (as of v7.3.42) - read this first in a new session
 
-- Policy editor, ONE-PASS read (v7.3.40/41): values first, then ONE definition run; a 15-minute chain watchdog releases
-  the device no matter what (v7.3.41, after the device was seen stuck "already being read"). NOT yet measured on the device.
-- Logs of the device dialog (v7.3.41): "Logs of this device" (the server logs filtered to one device) moved from the
-  This device group to Diagnostics, renamed "Server logs for this device"; the Diagnostics entry is "Device log (on the
-  device)". NOT yet seen in the browser.
-- gpupdate button in the editor (v7.3.41): "Run gpupdate /force now" with a confirm; a write says explicitly that
-  gpupdate is NOT run automatically. NOT yet seen in the browser.
-- Post-apply values read (v7.3.40): a successful apply triggers a fresh values read; deferred when the device is busy.
-  NOT yet verified on the device.
+- Policy editor, read chain (v7.3.42 FIX): the values run of a read-all was DISCARDED - the values-stage check ran
+  BEFORE the record storage in gpHandleResponse, so every read stored definitions but kept the OLD values (the user
+  saw stale values after every read). The stage check now runs after gpSaveResults. Verified by the chain test.
+- Policy editor, ONE-PASS read (v7.3.40): values first, then ONE definition run; 15-minute chain watchdog (v7.3.41).
+  NOT yet measured on the device.
+- gpupdate button in the editor + the write message saying gpupdate is not automatic (v7.3.41). NOT yet seen in the browser.
+- Post-apply values read (v7.3.40): deferred when the device is busy. NOT yet verified on the device.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device.
 - Device log and Idle priority: not yet verified on the PC.

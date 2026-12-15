@@ -3151,3 +3151,14 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   refresh, the desired state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.40 -> 7.3.41).
+
+(this release) v7.3.42: policy editor - a read stores the values it read (they were silently discarded before the definitions run)
+
+- Fix: the VALUES run of "Read the policy definitions" was thrown away: the stage check in gpHandleResponse ran
+  BEFORE the record storage and returned early, so every read stored the definitions but kept the OLD values - the
+  editor showed stale values after every read, and a write followed by a read still showed the old state. The stage
+  check now runs after gpSaveResults, and the chain test asserts the values are stored before the definition run.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Not measured on the device: the one-pass read time, the post-apply refresh, the desired state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.41 -> 7.3.42).
