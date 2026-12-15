@@ -3131,3 +3131,23 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Not measured on the device: the ONE-run read time, the post-apply refresh, the desired state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.39 -> 7.3.40).
+
+(this release) v7.3.41: policy editor - the stuck read is released, gpupdate gets a button, and the device logs live in Diagnostics only
+
+- Fix: a read could leave the device stuck "already being read" forever - the follow-up dispatch after the values run
+  deleted the progress marker unguarded and threw before the release ran. The delete is guarded, and every read now
+  carries a 15-minute chain watchdog (peReadPending.chainTimer) that releases the device with a named reason no matter
+  what a future edit breaks.
+- Behaviour: the read status shows "Reading the policy definitions - running for X" (one pass, v7.3.40) instead of the
+  census wording, and starting a read or a write sets the dialog-header task at once; the header poll keeps it accurate.
+- Behaviour: the editor says explicitly that gpupdate /force is NOT run after a write, and offers a "Run gpupdate /force
+  now (about 75 s)" button in the settings pane (gpedupdate, confirm, the outcome lands in the group-policy log).
+- Behaviour: after a successful write the plugin reads the policy values back (v7.3.40) and the editor polls twice more,
+  so the tree shows the new value without a manual "read again".
+- Behaviour: "Logs of this device" (the server logs filtered to one device) moved from the This device group to
+  Diagnostics and is renamed "Server logs for this device"; the Diagnostics entry is "Device log (on the device)".
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1735 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Not verified on the device: the one-pass read time, the stuck-state release, the gpupdate button, the post-apply
+  refresh, the desired state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.40 -> 7.3.41).

@@ -452,6 +452,7 @@
                         });
                         h += '</div>';
                         h += '<div style="margin-top:8px"><button class="small"' + act('apply') + dis + '>Apply this state</button></div>';
+                        h += '<div style="margin-top:10px"><button class="small"' + act('update') + ' data-help="gp.update">Run gpupdate /force now (about 75 s)</button></div>';
                     } else {
                         var offered = ((el && el.values) || []).filter(function (v) { return String(v.value == null ? '' : v.value) !== ''; });
                         if (offered.length) {
@@ -467,6 +468,7 @@
                         }
                         h += '<div style="margin-top:8px"><button class="small"' + act('apply') + dis + '>Apply this value</button></div>';
                     }
+                    h += '<div style="margin-top:10px"><button class="small"' + act('update') + ' data-help="gp.update">Run gpupdate /force now (about 75 s)</button></div>';
                 }
             }
             h += '</div></div>';
@@ -486,9 +488,12 @@
             post('pe_domain', { nodeId: id }).then(function (d) {
                 if (d && d.error) { status.innerHTML = '<span style="color:#a33">' + esc(d.error) + '</span>'; return; }
                 var rd = d && d.reading;
-                if (rd && rd.census) {
-                    var csecs = Math.round((Date.now() - (rd.started || rd.since || Date.now())) / 1000);
-                    status.innerHTML = '<span class="hint">Reading the list of categories (' + esc(String(csecs)) + ' s so far). The categories follow one after another.</span>';
+                if (rd && rd.running) {
+                    // v7.3.41: ONE definition run - the wait shows the total time, and the header task is kept in sync
+                    var rsecs = Math.round((Date.now() - (rd.started || rd.since || Date.now())) / 1000);
+                    var rmm = Math.floor(rsecs / 60), rss = rsecs % 60;
+                    status.innerHTML = '<span class="hint">Reading the policy definitions - running for ' + (rmm > 0 ? esc(String(rmm)) + ' min ' : '') + esc(String(rss)) + ' s. The values were read first; the tree follows in one run.</span>';
+                    if (typeof dlApp !== 'undefined') { dlApp.task = 'running: reading the policy definitions'; if (typeof dlPaintHead === 'function') { dlPaintHead(); } }
                     if (n < 600) { setTimeout(function () { gpedPoll(id, n + 1); }, 5000); }
                     return;
                 }
@@ -578,8 +583,14 @@
             if (pol.pclass === 'User') { what = what + ' - for every user of this device, at the next logon or refresh'; }
             post('pe_bulk_write', { riskAck: 'true', policy: pol.name, valueName: valueName, value: val, nodeIds: id }).then(function (d) {
                 if (d && d.error) { say(d.error, false); return; }
-                say('Written to this device (' + what + '). The group-policy log names the value it replaced.', true);
+                say('Written to this device (' + what + '). The new value is read back from the device in a moment. gpupdate /force is NOT run automatically - the button below runs it now.', true);
+                dlApp.task = 'running: writing a policy value';
+                dlPaintHead();
                 gpedPoll(id);
+                // the post-apply values read (gpoAfterApply) refreshes the stored listing; poll a few times so the
+                // tree shows the new value without a manual "read again"
+                setTimeout(function () { gpedPoll(id); }, 6000);
+                setTimeout(function () { gpedPoll(id); }, 14000);
             }).catch(function (e) { say(e.message, false); });
         }
         function gpAct(act, id, b) {
@@ -619,13 +630,27 @@
                 return;
             }
             if (act === 'gpedapply') { gpedApply(id); return; }
+            if (act === 'gpedupdate') {
+                if (!window.confirm('Run gpupdate /force on this device now? It takes about 75 seconds, re-reads the policy from the domain and the local machine, and on a domain member the domain overwrites a local value.')) { return; }
+                dlApp.task = 'running: forcing a policy refresh (gpupdate)';
+                dlPaintHead();
+                post('gp_update', { nodeId: id }).then(function (d) {
+                    if (d && d.error) { edSay(d.error, false); return; }
+                    edSay('gpupdate /force started - it takes about a minute. The outcome (exit code, device text, pending reboot) lands in the group-policy log.', true);
+                    if (typeof dlPollTask === 'function') { dlPollTask(id); }
+                }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
             if (act === 'gpedrun') {
                 post('pe_read_all', { nodeIds: id }).then(function (d) {
                     if (d && d.error) { edSay(d.error, false); return; }
                     var sk = (d.skipped || []).map(function (s) { return s.reason; }).join('; ');
                     if (sk) { edSay('Not started: ' + sk + '. The stored tree stays as it is.', false); return; }
-                    edSay('Reading started - the tree is refreshed after every category has answered (a few minutes). Nothing is changed on the device.', true);
+                    edSay('Reading started - the values and the whole tree are read in one pass; the tree updates when the run answers. Nothing is changed on the device.', true);
+                    dlApp.task = 'running: reading the policy definitions';
+                    dlPaintHead();
                     gpedPoll(id);
+                    if (typeof dlPollTask === 'function') { dlPollTask(id); }
                 }).catch(function (e) { edSay(e.message, false); });
                 return;
             }

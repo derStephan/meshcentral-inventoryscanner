@@ -520,8 +520,7 @@
                     key: 'device', label: 'This device', items: [
                         { key: 'overview', label: 'Overview', help: 'br.overview' },
                         { key: 'findings', label: 'Findings', help: 'br.findings' },
-                        { key: 'software', label: 'Installed programs', help: 'br.software' },
-                        { key: 'devlogs', label: 'Logs of this device', help: 'br.devlogs' }
+                        { key: 'software', label: 'Installed programs', help: 'br.software' }
                     ]
                 },
                 {
@@ -607,8 +606,9 @@
                 },
                 {
                     key: 'diagnostics', label: 'Diagnostics', items: [
+                        { key: 'devlogs', label: 'Server logs for this device', help: 'br.devlogs' },
                         { key: 'events', label: 'Logs & events', help: 'br.events', ok: isWL, why: noOs },
-                        { key: 'plogs', label: 'Plugin logs (server and device)', help: 'br.plogs', ok: true, why: '' }
+                        { key: 'plogs', label: 'Device log (on the device)', help: 'br.plogs', ok: true, why: '' }
                     ]
                 }
             ];
