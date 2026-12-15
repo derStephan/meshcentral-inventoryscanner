@@ -649,14 +649,17 @@
                 var show = cp.style.display === 'none';
                 cp.style.display = show ? '' : 'none';
                 if (show && typeof dpLoad === 'function') {
-                    dpLoad();
-                    // the shared picker, rendered for THIS dialog: every online Windows device except the source itself
-                    dpRender('gpedCopyPicker-' + id, {
-                        omit: true,
-                        applicable: function (d) { return d.online && d.platform === 'windows' && d.id !== id; },
-                        why: 'offline, not Windows, or the source device',
-                        infoId: ''
-                    });
+                    // dpLoad is ASYNC (it posts sw_devices + get_locations): the picker renders when the data is there,
+                    // not before - rendering immediately is why the list showed "No device groups found"
+                    dpLoad().then(function () {
+                        // the shared picker, rendered for THIS dialog: every online Windows device except the source itself
+                        dpRender('gpedCopyPicker-' + id, {
+                            omit: true,
+                            applicable: function (d) { return d.online && d.platform === 'windows' && d.id !== id; },
+                            why: 'offline, not Windows, or the source device',
+                            infoId: ''
+                        });
+                    }).catch(function (e) { cp.innerHTML = '<span style="color:#a33">Could not load the device list: ' + esc(e.message) + '</span>'; });
                 }
                 return;
             }

@@ -3248,3 +3248,18 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.46 -> 7.3.47).
+
+(this release) v7.3.48: the copy picker waits for the device list, and a failed device-states load retries instead of going offline
+
+- Fix (seen in the field): the copy picker of the policy editor showed "No device groups found" - the device list it
+  shows is loaded ASYNC (dpLoad posts sw_devices + get_locations), and the picker was rendered before the data
+  arrived. It now renders when the data is there.
+- Fix (seen in the field): a device-states load that failed behind the proxy (HTTP 502) showed the error and left the
+  previously loaded states in place - the dialog could keep showing a device as offline with its actions disabled.
+  The failed load now retries after 10 seconds and keeps the last states meanwhile.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1737 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+- Verified in the field (v7.3.47): a policy write and its read-back work; the "Not configured" state shows as removed.
+- Still open on the device: the chunk-pull read time, the register view with real devices, the desired state, the
+  Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.47 -> 7.3.48).

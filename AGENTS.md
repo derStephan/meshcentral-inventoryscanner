@@ -2065,23 +2065,25 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.47) - read this first in a new session
+## Open work (as of v7.3.48) - read this first in a new session
 
 - Policy editor, read = VALUES + ONE collect run + FILE PULL (v7.3.43): the collect run writes the whole tree as JSON
   to a file on the device and answers with a tiny manifest; the transport (lib/winget.js, wgFilePull*) pulls the file
   in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete answer over. A whole-tree answer in ONE
   message (~1.9 MB) pinned meshagent.exe at 100% CPU for 7+ minutes and never arrived (measured in the field) - that
-  is an agent transport limit, not a server setting. NOT yet measured on the device with the chunk pull.
+  is an agent transport limit, not a server setting. Measured in the field (v7.3.47): the read works, but a device-list
+  merge behind the proxy answered 502 once after a write (fixed: the failed merge keeps the last states and retries
+  after 10 s). The chunk-pull time is still to be re-measured.
 - Policy copy (v7.3.47): the device's Manage dialog, Group policy > Policy editor, "Copy this device's policy values
   to other devices" - the machine values of the source are written to the ticked devices in chained runs of 20, with
-  a fresh values read per target afterwards. NOT yet seen in the browser / on real devices.
+  a fresh values read per target afterwards. SEEN IN THE FIELD: the copy picker showed "No device groups found" -
+  fixed (v7.3.48): dpLoad is async and the picker renders when its data has arrived. The write itself worked.
 - Fleet register (v7.3.46): pe_register answers ONE policy across the fleet - set-by-this-server (the desired state,
   re-applied on connect when its switch is on) and the current values per device, each with its location. The bulk
   policy tree pane shows both registers with a location filter. NOT yet seen in the browser with real devices.
 - Header task: dlPollTask is the single writer (v7.3.43, the flicker is fixed). NOT yet confirmed on the device.
 - gpupdate: the per-device editor has the button (v7.3.41); the bulk policy tree pane has it for the selected devices
   (v7.3.45). NOT yet seen in the browser.
-- Post-apply values read (v7.3.40): deferred when the device is busy. NOT yet verified on the device.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - User settings write (Registry.pol): not yet measured on a device. Per-user values are also not part of a policy copy.
 - Device log and Idle priority: not yet verified on the PC.

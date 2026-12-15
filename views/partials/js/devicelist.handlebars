@@ -251,7 +251,13 @@
                 if (el) { el.textContent = 'Upgrade reference: ' + ref.join(' · '); }
                 renderDeviceList();
                 dlPollIfBusy();
-            }).catch(function (e) { showMsg('dlMsg', 'Failed to load device states: ' + e.message, false); });
+            }).catch(function (e) {
+                // a failed merge (a 502 behind a proxy, a busy moment) keeps the LAST states and retries shortly -
+                // it must not look like every device went offline
+                showMsg('dlMsg', 'Failed to load device states: ' + e.message + ' - retrying in 10 s', false);
+                if (dlPollTimer != null) { clearTimeout(dlPollTimer); }
+                dlPollTimer = setTimeout(loadDeviceList, 10000);
+            });
         }
 
         /** @brief Poll while any engine has a run in flight for a listed device - only while this page is open. */
