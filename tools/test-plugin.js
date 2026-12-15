@@ -11563,6 +11563,45 @@ steps.push(function (next) {
         var reg = (treeK.categories.RegionalAndLanguageOptions || { policies: [] }).policies.map(function (p) { return p.name; });
         check('v7.3.31 category answer: a policy lands under ITS OWN category - "Restrict the UI language" is not under Desktop',
             desk.indexOf('LangRestrict') < 0 && desk.indexOf('UiLang') >= 0 && reg.indexOf('LangRestrict') >= 0, JSON.stringify({ desk: desk, reg: reg }));
+    })();    // v7.3.47: copy the machine policy values of ONE device to others - chained runs of at most 20 values per target
+    (function () {
+        var idS = 'node//copysrc', idT = 'node//copytgt';
+        var valsC = [];
+        for (var vi = 0; vi < 21; vi++) { valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V' + vi, kind: 'DWord', value: String(vi) }); }
+        valsC.push({ hive: 'HKCU', path: 'SOFTWARE\\Policies\\Test', name: 'UserVal', kind: 'DWord', value: '9' });
+        valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'BinVal', kind: 'Binary', value: 'binary 2 byte(s)' });
+        oPE.gpResults[oPE.safeNodeDir(idS)] = { values: valsC, listTime: '2026-12-15T11:00:00Z' };
+        var savedGAT2 = oPE.db.GetAllType;
+        oPE.db.GetAllType = function (t, cb) { cb(null, []); };
+        var savedGet = oPE.db.Get;
+        oPE.db.Get = function (id, cb) { cb(null, [{ _id: id, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro' }]); };
+        var sentK = [];
+        var savedD2 = oPE.gpDispatch;
+        oPE.meshServer = oPE.meshServer || { webserver: { wsagents: {} } };
+        oPE.meshServer.webserver = oPE.meshServer.webserver || { wsagents: {} };
+        oPE.meshServer.webserver.wsagents[idT] = { send: function () {} };
+        oPE.gpDispatch = function (nodeid, script, kind) { sentK.push(kind + ':' + nodeid.split('/').pop()); return { started: true }; };
+        oPE.peCopy = {};
+        var outC = null;
+        oPE.peCopyStartHandler({ body: { nodeId: idS, nodeIds: idT, riskAck: 'true' } }, { type: function () { return this; }, json: function (o) { outC = o; } }, { name: 'tester' });
+        var runsAfterStart = sentK.filter(function (k) { return k === 'copy:copytgt'; }).length;
+        // the first run answered: the second (and last) run of 1 value follows; its answer completes the copy
+        oPE.gpPending = oPE.gpPending || {};
+        oPE.gpPending[idT] = { nodeid: idT, kind: 'copy', since: Date.now() };
+        oPE.gpHandleResponse(idT, { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ results: [{ ok: true }] }), 'utf8').toString('base64') });
+        oPE.gpPending[idT] = { nodeid: idT, kind: 'copy', since: Date.now() };
+        oPE.gpHandleResponse(idT, { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ results: [{ ok: true }] }), 'utf8').toString('base64') });
+        oPE.gpDispatch = savedD2;
+        oPE.db.Get = savedGet;
+        oPE.db.GetAllType = savedGAT2;
+        var cond = {
+            started: outC != null && outC.started === 1, values: outC != null && outC.values === 21,
+            runs: outC != null && outC.runs === 2, kinds: outC != null && outC.skippedKinds === 1,
+            runsAfterStart: runsAfterStart === 1, sent: sentK.join(',') === 'copy:copytgt,copy:copytgt,list:copytgt',
+            copyGone: oPE.peCopy[idT] == null
+        };
+        check('v7.3.47 policy copy: 21 machine values are planned into 2 runs of at most 20, the runs chain per target, per-user and binary values are skipped, and the values are read back when the copy completes',
+            cond.started && cond.values && cond.runs && cond.kinds && cond.runsAfterStart && cond.sent && cond.copyGone, JSON.stringify(cond) + ' / ' + JSON.stringify(outC) + ' / ' + JSON.stringify(sentK));
     })();    // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
     oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };

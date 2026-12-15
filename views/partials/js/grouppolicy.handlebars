@@ -55,7 +55,14 @@
             var off = device.online ? '' : ' disabled';
             var h = '<div class="msec wide"><h4>Policy editor</h4>' + gpOfflineNote(device);
             h += '<div class="hint">The policy definitions of this device, in the group-policy window: folders on the left, settings in the middle, the state of the chosen setting on the right. Reading stores the tree on the server; nothing is sent to the device until you apply a setting.</div>';
-            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpedrun" data-id="' + id + '" data-help="gp.edrun"' + off + '>Read the policy definitions</button></div>';
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpedrun" data-id="' + id + '" data-help="gp.edrun"' + off + '>Read the policy definitions</button>'
+                + '<button class="rowbtn" data-dlact="gpedcopytoggle" data-id="' + id + '" data-help="gp.copy" style="margin-left:10px">Copy this device\'s policy values to other devices...</button></div>';
+            h += '<div id="gpedCopy-' + id + '" style="display:none;margin-top:6px">'
+                + '<div class="hint">The machine policy values of THIS device are written to every ticked device, in runs of ' + '20' + ' values per device. Per-user values of this device are not part of a copy (they belong to its own users). No gpupdate is run automatically - the button in the settings pane forces it.</div>'
+                + '<div style="border:1px solid #d0d7e2;border-radius:6px;padding:4px;margin-top:4px"><table id="gpedCopyPicker-' + id + '" class="filter-table" style="width:100%"></table></div>'
+                + '<div class="mbar" style="margin-top:6px"><button class="rowbtn act" data-dlact="gpedcopy" data-id="' + id + '" data-help="gp.copy">Copy the values to the ticked devices</button>'
+                + '<span id="gpedCopyMsg-' + id + '" class="hint"></span></div>'
+                + '</div>';
             h += '<div id="gpedStatus-' + id + '" class="hint" style="margin-top:4px"></div>';
             h += '<div id="gpedTree-' + id + '" class="gped-box" style="margin-top:6px"></div>';
             h += '<div id="gpedMsg-' + id + '" class="hint" style="margin-top:6px"></div>';
@@ -634,6 +641,37 @@
                     edSay('gpupdate /force started - it takes about a minute. The outcome (exit code, device text, pending reboot) lands in the group-policy log.', true);
                     if (typeof dlPollTask === 'function') { dlPollTask(id); }
                 }).catch(function (e) { edSay(e.message, false); });
+                return;
+            }
+            if (act === 'gpedcopytoggle') {
+                var cp = $('gpedCopy-' + id);
+                if (!cp) { return; }
+                var show = cp.style.display === 'none';
+                cp.style.display = show ? '' : 'none';
+                if (show && typeof dpLoad === 'function') {
+                    dpLoad();
+                    // the shared picker, rendered for THIS dialog: every online Windows device except the source itself
+                    dpRender('gpedCopyPicker-' + id, {
+                        omit: true,
+                        applicable: function (d) { return d.online && d.platform === 'windows' && d.id !== id; },
+                        why: 'offline, not Windows, or the source device',
+                        infoId: ''
+                    });
+                }
+                return;
+            }
+            if (act === 'gpedcopy') {
+                var selC = (typeof dpSelection === 'function') ? dpSelection('gpedCopyPicker-' + id) : { nodeIds: [] };
+                var idsC = selC.nodeIds || [];
+                if (!idsC.length) { say('Nothing copied: tick the target devices first.', false); return; }
+                var nm = (window.__gpedDevName || {})[id] || id.split('/').pop();
+                if (!window.confirm('Copy every machine policy value of THIS device to ' + idsC.length + ' device(s)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'The values are written in runs of 20 per device, one run at a time. Per-user values are not part of a copy. No gpupdate is run automatically.')) { return; }
+                say('Copying started - the runs follow one after another per device.', true);
+                post('pe_copy_start', { nodeId: id, nodeIds: idsC.join(','), riskAck: 'true' }).then(function (d) {
+                    if (d && d.error) { say(d.error, false); return; }
+                    var skC = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                    say('Copying ' + d.values + ' value(s) to ' + d.started + ' device(s) - ' + d.runs + ' run(s) per device.' + (skC ? ' Skipped: ' + skC : '') + ' The values are read back per device when the copy completes.', true);
+                }).catch(function (e) { say(e.message, false); });
                 return;
             }
             if (act === 'gpedrun') {

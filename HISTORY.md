@@ -3232,3 +3232,19 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   desired state, the Registry.pol write.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.45 -> 7.3.46).
+
+(this release) v7.3.47: copy the machine policy values of one device to other devices - an apply-all from the device area
+
+- Behaviour: the device's Manage dialog, Group policy > Policy editor, offers "Copy this device's policy values to
+  other devices" - the shared device picker (every online Windows device except the source) opens in the dialog, and
+  the machine policy values of the source (its stored listing under the two roots) are written to every ticked device:
+  planned from the source's listing into runs of at most 20 values, one run at a time per device, a fresh values read
+  after the last run so the register and the editor show the copied values (pe_copy_start, peCopyStartHandler/peCopyNext).
+  Per-user values of the source are not part of a copy (they belong to its own users); values of kinds the engine cannot
+  write (binary) are skipped and counted. No gpupdate is run automatically - the settings pane button forces it.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1737 PASS + 11 SKIP, tools/test-views.js 256 PASS, tools/test-panel.js 326 PASS.
+  New: 21 machine values planned into 2 chained runs, the values read back on completion, per-user and binary skipped.
+- Not verified in the browser / on the device yet: the copy with real devices, the chunk-pull read time, the desired
+  state, the Registry.pol write.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.46 -> 7.3.47).
