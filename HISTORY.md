@@ -3542,7 +3542,7 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.0 -> 8.5.1).
 
-(this release) v8.6.0: the connect enforcement lives with the policy baselines - the settings card is gone
+(this release) v8.5.2: the connect enforcement lives with the policy baselines - the settings card is gone
 
 - Moved: the "Group policy on connect" settings card (the v7.1.0 standing rule that wrote a saved list of
   policy definitions to a device whenever its agent connected) is REMOVED from Settings > General. Its rule
@@ -3568,4 +3568,4 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   groups/platform/gap/gpupdate, per-device honesty, pb_enforce, the delete-stops-the-rule rule, the migration
   round trip), tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 
-Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.1 -> 8.6.0).
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.1 -> 8.5.2).
