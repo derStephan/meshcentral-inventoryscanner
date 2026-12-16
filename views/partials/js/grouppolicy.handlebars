@@ -218,6 +218,26 @@
                 });
                 h += '</tbody></table></div>';
             });
+            // v8.2.0 (issue #32): the Advanced Audit Policy, read from the same stored record
+            h += '<h4 style="margin-top:12px">Advanced audit policy (what this device logs)</h4>';
+            h += '<div class="mbar"><button class="rowbtn act" data-dlact="gpaudit" data-id="' + id + '" data-help="gp.audit"' + off + '>Read the audit policy now</button>'
+                + '<span class="hint">reads <code>auditpol</code> on the device - a few seconds. Read-only: this plugin does not change what a device logs.</span></div>';
+            if (!d.audit) {
+                h += '<div class="hint">the audit policy has not been read yet.</div>';
+            } else if (d.audit.length === 0) {
+                h += '<div class="hint" style="color:#a33">' + esc(String(d.auditpol || 'no category was answered')) + '</div>';
+            } else {
+                h += '<div class="hint">read ' + esc(fmtLocal(d.auditTime || '')) + ' · the names are the device\'s own (localized) wording.</div>';
+                h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                    + '<th style="cursor:default">Category / subcategory</th><th style="cursor:default">Audited</th></tr></thead><tbody>';
+                d.audit.forEach(function (c) {
+                    h += '<tr><td><b>' + esc(c.name) + '</b></td><td>' + esc(c.setting || '') + '</td></tr>';
+                    (c.sub || []).forEach(function (sc) {
+                        h += '<tr><td style="padding-left:16px">' + esc(sc.name) + '</td><td class="hint">' + esc(sc.setting || '') + '</td></tr>';
+                    });
+                });
+                h += '</tbody></table></div>';
+            }
             return h + '</div>';
         }
         /**
@@ -758,7 +778,10 @@
             }
             if (act === 'gpgpo') {
                 if (!window.confirm('Read the applied group policy objects?' + String.fromCharCode(10) + String.fromCharCode(10) + 'This runs gpresult on the device and takes 45 to 84 seconds on a domain member (measured). Nothing is changed.')) { return; }
-                go('gp_gpo', {}, 'Reading the applied GPOs - this takes up to a minute and a half...');
+                go('gp_gpo', {}, 'Reading the applied GPOs - this takes up to a minute and a half...');                return;
+            }
+            if (act === 'gpaudit') {
+                go('gp_audit', {}, 'Reading the audit policy - a few seconds...');
                 return;
             }
             if (act === 'gpupdate') {

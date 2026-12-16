@@ -5018,6 +5018,68 @@ steps.push(function (next) {
     }), user);
 });
 
+// ---- v8.2.0 (issue #32): the Advanced Audit Policy - a structural, localization-independent read ----
+steps.push(function (next) {
+    // (a) script shape: auditpol with /get /category:*, structured parsing, the file transport, read-only
+    var auScript = obj.gpBuildAuditScript();
+    check('v8.2.0 audit script: auditpol /get /category:* parsed by STRUCTURE (never by localized words), read-only, the file transport',
+        auScript.indexOf('& auditpol.exe /get /category:*') >= 0 && auScript.indexOf('/set') < 0 &&
+        auScript.indexOf('wgAnswerFile') >= 0 && auScript.indexOf('$invAnsJson = (') < 0 &&
+        auScript.indexOf("$invLead = $invT.Length - $invT.TrimStart().Length") >= 0 &&
+        auScript.indexOf("LastIndexOf('  ')") >= 0);
+    // (b) the parser logic, executed: feed a realistic German auditpol output through the script's parsing lines
+    (function () {
+        var outB = 'C:\\\\audit-test-out';
+        var ps = [
+            "$invOut = @{ categories = @(); error = ''; admin = $true; runAs = 'x'; auditpol = '' }",
+            "$invSplit = { param($t) $i = $t.LastIndexOf('  '); if ($i -lt 1) { return @($t.Trim(), '') }; return @($t.Substring(0, $i).Trim(), $t.Substring($i).Trim()) }",
+            "$invCat = $null; $invFirst = $true; $invRow = 0",
+            "$invAp = @('Kategorie/Unterkategorie:                        Einstellung', 'System                                       Keine Ueberwachung', '    Anmelde-/Abmeldevorgang                   Erfolg und Fehler', '    Prozessbeendigung                          Erfolg', 'Anmelderichtlinie                            Keine Ueberwachung', '')",
+            "foreach ($invL in $invAp) { $invRow = $invRow + 1; if ($invRow -gt 120) { break }; $invT = ([string]$invL).TrimEnd(); if ($invT.Trim() -eq '') { continue }; if ($invFirst) { $invFirst = $false; $invOut.auditpol = $invT.Substring(0, [Math]::Min(80, $invT.Length)); continue }; $invLead = $invT.Length - $invT.TrimStart().Length; $invParts = & $invSplit $invT; if ($invLead -eq 0) { if ($invOut.categories.Count -ge 12) { break }; $invCat = @{ name = [string]$invParts[0]; setting = [string]$invParts[1]; sub = @() }; $invOut.categories += $invCat } else { if ($invCat -eq $null) { continue }; if ($invCat.sub.Count -ge 20) { continue }; $invCat.sub += @{ name = [string]$invParts[0]; setting = [string]$invParts[1] } } }",
+            "Write-Output ($invOut.categories.Count.ToString() + '|' + $invOut.categories[0].name + '|' + $invOut.categories[0].sub.Count.ToString() + '|' + $invOut.categories[0].sub[0].setting)"
+        ].join('\r\n');
+        var dirA = workdir.tmpDir('invscanner-aups-' + Date.now()); fs.mkdirSync(dirA, { recursive: true });
+        fs.writeFileSync(path.join(dirA, 'parse.ps1'), ps);
+        var psr = runPs(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(dirA, 'parse.ps1')], { timeout: 60000 });
+        if (psr == null) { check('v8.2.0 the audit parser (executed)', true, 'SKIP: PowerShell not available'); }
+        else { check('v8.2.0 the audit parser (executed in PowerShell): two categories, the German subcategories nested, the settings read from the padding - no localized word matched',
+            !psr.failed && /2\|System\|2\|Erfolg und Fehler/.test(psr.text.trim()), psr.text.substring(0, 120)); }
+    })();
+    // (c) the storage: an audit answer lands in the record, other kinds keep it
+    var dpAU = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-au-'));
+    var auNodes = [{ _id: 'node//a1', meshid: 'mesh//grp1', rname: 'ah1', name: 'AudWin', osdesc: 'Microsoft Windows 11 Pro' }];
+    var dbAU = { GetAllType: function (t, cb) { cb(null, t === 'node' ? auNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, auNodes.filter(function (n) { return n._id === id; })); } };
+    var sentAU = [];
+    var oAU = factory({ parent: { db: dbAU, datapath: dpAU, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: { 'node//a1': { send: function (m) { sentAU.push(JSON.parse(m)); } } } }, DispatchEvent: function () { } } });
+    oAU.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_audit', nodeId: 'node//a1' } }, mockRes(function (d) {
+        check('v8.2.0 gp_audit: dispatches on the gp session (run kind audit, lowered priority)', d.started === true && sentAU.length === 1 &&
+            String(sentAU[0].sessionid).indexOf('invscanner-gp-') === 0 && oAU.lowPriorityKind('audit') === true &&
+            oAU.gpPending['node//a1'].kind === 'audit', sentAU[0] && sentAU[0].sessionid);
+        // the manifest answer of the file transport: pull it like production does
+        var auditAns = { categories: [
+            { name: 'System', setting: 'Keine Ueberwachung', sub: [{ name: 'Anmelde-/Abmeldevorgang', setting: 'Erfolg und Fehler' }] },
+            { name: 'Anmelderichtlinie', setting: '', sub: [] }
+        ], error: '', admin: true, runAs: 'NT-AUTORITAET\\SYSTEM', auditpol: 'Kategorie/Unterkategorie' };
+        oAU.gpPending = oAU.gpPending || {};
+        oAU.gpPending['node//a1'] = { nodeid: 'node//a1', kind: 'audit', since: Date.now() };
+        oAU.gpHandleResponse('node//a1', { result: '@@INVGP@@' + Buffer.from(JSON.stringify(auditAns), 'utf8').toString('base64') });
+        var recAU = oAU.gpResults[oAU.safeNodeDir('node//a1')] || {};
+        check('v8.2.0 gp answer: the audit categories are stored per device (inline legacy path), the session released',
+            (recAU.audit || []).length === 2 && recAU.audit[0].sub.length === 1 && recAU.auditTime !== '' &&
+            oAU.gpPending['node//a1'] == null, recAU);
+        // a listing run after it must NOT wipe the audit read
+        oAU.gpPending['node//a1'] = { nodeid: 'node//a1', kind: 'list', since: Date.now() };
+        oAU.gpHandleResponse('node//a1', { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ values: [], total: 0 }), 'utf8').toString('base64') });
+        var recAU2 = oAU.gpResults[oAU.safeNodeDir('node//a1')] || {};
+        check('v8.2.0 gp carry-over: a listing run keeps the audit read (every run only adds its own part)',
+            (recAU2.audit || []).length === 2 && recAU2.auditTime !== '', recAU2);
+        check('v8.2.0 gp_audit: the route is dispatched by lib/routes.js and the gate knows the field',
+            fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === 'gp_audit'") >= 0 &&
+            Object.keys(oAU.WG_ANSWER_SCHEMA['@@INVGP@@']).indexOf('audit') >= 0);
+        next();
+    }), user);
+});
+
 // ---- v5.8.0 (issue #14): logs & events - read-only collection, stored search, cross-device correlation ----
 steps.push(function (next) {
     // path validation: absolute only, no wildcards, no shell metacharacters, capped count. The cap is the

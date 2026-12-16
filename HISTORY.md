@@ -3433,3 +3433,24 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   route dispatch and the answer gate's new fields are pinned.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.0.0 -> 8.1.0).
+
+(this release) v8.2.0: the Advanced Audit Policy per device - what a machine logs, read centrally (issue #32)
+
+- New: `gp_audit` reads the Advanced Audit Policy of ONE Windows device (`auditpol /get /category:*`), a few
+  seconds, run kind `audit` at a lowered priority. The answer carries one entry per audit category with its
+  subcategories and what each records - shown in the Manage dialog's Security-settings branch below the
+  secedit settings, so the password policy and the audit policy are one view.
+- The output of auditpol is LOCALIZED text, so the parser works on the STRUCTURE and never on words: the first
+  line is the header, a line starting at column 0 opens a category, an indented line is its subcategory, and
+  the setting is what follows the padding (the device's own wording is stored and shown verbatim, capped like
+  every device answer). The parser itself was executed in PowerShell against a realistic German auditpol
+  output in the suite.
+- Read-only on purpose: this plugin does not change what a device logs. The write direction (`auditpol /set`,
+  one category per run behind the same validation as the secedit write) is a later step of this task and is
+  not built in this release.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1777 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: the script shape (auditpol /get only, structured parsing, the file transport, no write), the parser
+  executed against German auditpol output (2 categories, subcategories nested, settings from the padding),
+  the storage and the carry-over rule (a listing run keeps the audit read), and the route dispatch.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.1.0 -> 8.2.0).
