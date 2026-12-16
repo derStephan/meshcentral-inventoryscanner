@@ -99,6 +99,8 @@
                         { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] },
                         { key: 'gptree', label: 'Policy editor (the whole policy tree)', help: 'bk.gptree', fit: win, online: true, why: 'the policy editor is a Windows facility' },
                         { key: 'pbaseline', label: 'Policy baseline (the "GPO")', help: 'bk.pbaseline', fit: win, online: true, why: 'a baseline writes group policies, and group policy is a Windows facility' },
+                        { key: 'peexport', label: 'Policy export (backup)', help: 'bk.peexport', fit: win, online: false, why: 'the export reads what the server already stored' },
+                        { key: 'peimport', label: 'Policy import (restore)', help: 'bk.peimport', fit: win, online: false, why: 'the import stores a baseline; it writes nothing to any device' },
                         { key: 'fwapply', label: 'Firewall baseline (apply)', help: 'bk.fwapply', fit: win, online: true, why: 'the firewall baseline writes group policies, and group policy is a Windows facility' }
                     ]
                 },
@@ -228,6 +230,17 @@
                     + '<div id="bkPbRegister" style="margin-top:10px"></div>';
             } else if (key === 'fwapply') {
                 extra = '<div id="bkFwState" class="hint">loading the firewall baseline...</div>';
+            } else if (key === 'peexport') {
+                extra = '<div class="hint">Exports the policy configuration of the FIRST selected device (its configured values under the two roots) and/or a stored baseline as one JSON file - the "GPO backup". The file carries a version marker; secrets and inventory are never part of it.</div>'
+                    + '<div class="mbar"><button class="small" data-bkact="pbexportdevice" data-help="bk.pbexport">Export the policy values of the first selected device</button>'
+                    + (pbState.baselines.length > 0 ? '<button class="small" data-bkact="pbexportbaseline" data-help="bk.pbexport">Export a baseline</button>' : '')
+                    + '</div><div id="bkPbExportOut" class="hint"></div>';
+            } else if (key === 'peimport') {
+                extra = '<div class="hint">Imports a policy export: every entry is validated against the policy catalogue and stored as a NEW baseline. The import writes NOTHING to any device - applying is the separate, acknowledged step through the Policy baseline register.</div>'
+                    + '<div class="mbar"><textarea class="pe-importjson" rows="5" style="min-width:420px;font-family:monospace;font-size:11px;" placeholder="paste the policy export JSON here"></textarea></div>'
+                    + '<div class="mbar"><input id="bkPbImportName" type="text" class="filter-input" style="min-width:200px" placeholder="baseline name (optional, default: Imported YYYY-MM-DD)">'
+                    + '<button class="small" data-bkact="pbimport" data-help="bk.pbimport">Import as baseline</button></div>'
+                    + '<div id="bkPbImportOut" class="hint"></div>';
             } else if (key === 'gpset') {                extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
                     + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
                     + '<input id="bkGpPath" type="text" class="filter-input" style="min-width:330px" placeholder="SOFTWARE\\Policies\\Microsoft\\Windows\\..." data-help="bk.gppath">'
@@ -360,6 +373,8 @@
                 case 'gptree': return 'Shows the whole policy tree of one device - every policy it reports, grouped by its categories - and writes one value of one policy to the selected devices that report it. A policy is writable only where the device declares it, so the editor shows what a domain policy editor shows, and writes only where the device has the key. Devices that do not report the policy are skipped with the reason. One value per run, and each change names the value it replaced in the group-policy log.';
                 case 'pbaseline': return 'A stored set of expected policy values - the plugin\'s GPO. Save a set of policies with the values they should have, CHECK it across the selected devices (expected vs current per device, with the location, no device traffic), and APPLY it to the selection: one run per device through the same validated chain as every policy write, so the blocklist and the per-device resolution of issue #28 apply automatically. A device a baseline entry cannot reach is skipped with the reason, and the drift closes as the read-backs come in.';
                 case 'fwapply': return 'Writes the curated Windows Firewall recommendations to every selected online Windows device, one run per device: the firewall stays on and loud, the inbound exceptions a workstation does not need stay closed. Every recommendation is validated against the device\'s own definitions by the group-policy engine, and the blocklist of issue #28 is enforced. A recommendation with a caveat in its own text may not fit every fleet - read it before applying.';
+                case 'peexport': return 'Reads the stored policy configuration and answers it as one JSON object - the policy values the device reported under the two roots, with the policy name from the catalogue where one declares the value. The export carries a version marker and never contains a secret or inventory data. Save the file; importing it on another server creates a baseline from it.';
+                case 'peimport': return 'Validates a policy export against the policy catalogue and stores the usable entries as a NEW baseline. The import writes nothing to any device: applying the baseline is the separate, acknowledged step through the Policy baseline register. One unusable entry does not refuse the whole import - the usable entries are stored and the skipped count is reported.';
                 case 'srtest': return 'Asks every selected online Windows device whether the programs you name would be allowed to run. The AppLocker verdict is the device\'s own (Test-AppLockerPolicy, with the matching rule named); the software restriction verdict is computed from its rules and is an indication, not a guarantee. Each answer is stored per device and shown in its Manage dialog, in the Test restrictions branch. Nothing is changed. Slow by nature - the first AppLocker test of a session takes about 43 seconds on a device.';
             case 'srset': return 'Writes ONE restriction rule to every selected online Windows device, one run per device. Choose the kind of rule, fill the fields it needs, and the run asks for an explicit acknowledgement naming the number of devices. EVERY device still checks the candidate against its own agent executable before applying anything, and refuses a rule that would block it - a bulk run is not a way around that guard. Offline, non-Windows and busy devices are reported as skipped, never queued. AppLocker is an allow list: as soon as a collection enforces, every program no rule allows is blocked, so an Allow rule for the agent or for Windows usually has to exist first.';
             case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
@@ -926,6 +941,59 @@
             }).catch(function (e) { showMsg('bkMsg', e.message, false); });
         }
 
+        /** @brief Export the policy values of the first selected device (the "GPO backup", v8.5.0). */
+        function pbExportDevice() {
+            var sel = dpSelection('bkTargetBody');
+            var first = (sel.nodeIds && sel.nodeIds[0]) || '';
+            if (!first) { showMsg('bkMsg', 'Tick at least one device - the export reads the first selected device\'s stored listing.', false); return; }
+            post('pe_export', { nodeId: first }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                var out = $('bkPbExportOut');
+                if (out) {
+                    out.innerHTML = 'Exported ' + esc(String(d.entries || []).length) + ' policy value(s) of ' + esc(String(first).split('/').pop()) + ' - copy the JSON below into a file:';
+                    var ta = document.createElement('textarea');
+                    ta.style.cssText = 'min-width:420px;height:140px;font-family:monospace;font-size:11px;width:100%';
+                    ta.value = JSON.stringify(d, null, 2);
+                    out.appendChild(ta);
+                }
+                showMsg('bkMsg', 'Policy export ready - copy the JSON into a file.', true);
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Export a stored baseline as the JSON (v8.5.0). */
+        function pbExportBaseline() {
+            if (!pbState.selected) { showMsg('bkMsg', 'Choose a baseline first.', false); return; }
+            post('pe_export', { baselineId: pbState.selected }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                var out = $('bkPbExportOut');
+                if (out) {
+                    var bn = (d.baselines && d.baselines[0] && d.baselines[0].name) || pbState.selected;
+                    out.innerHTML = 'Exported the baseline "' + esc(String(bn)) + '" - copy the JSON below into a file:';
+                    var ta = document.createElement('textarea');
+                    ta.style.cssText = 'min-width:420px;height:140px;font-family:monospace;font-size:11px;width:100%';
+                    ta.value = JSON.stringify(d, null, 2);
+                    out.appendChild(ta);
+                }
+                showMsg('bkMsg', 'Baseline export ready.', true);
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Import a pasted policy export as a new baseline (v8.5.0). */
+        function pbImport() {
+            var host = $('bkPane');
+            var ta = host ? host.querySelector('.pe-importjson') : null;
+            var payload = ta ? ta.value.trim() : '';
+            if (!payload) { showMsg('bkMsg', 'Paste the policy export JSON first.', false); return; }
+            var name = (($('bkPbImportName') || {}).value || '').trim();
+            post('pe_import', { payload: payload, name: name }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                var out = $('bkPbImportOut');
+                if (out) { out.textContent = 'Stored ' + d.imported + ' usable entr(ies) as the baseline "' + d.name + '" (skipped: ' + d.skipped + '). Applying is the separate, acknowledged step in the Policy baseline register.'; }
+                showMsg('bkMsg', 'Import stored ' + d.imported + ' entr(ies) as the baseline "' + d.name + '". Nothing was sent to any device.', true);
+                pbLoadBaselines();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
         /** @brief The firewall baseline (v8.4.0, issue #34): the curated recommendations, ticked and applied. */
         var fwState = { loaded: false, table: null, error: '' };
 
@@ -1019,6 +1087,9 @@
             else if (act === 'pbsave') { pbSaveBaseline(); }
             else if (act === 'pbaddentry') { pbAddEntryRow(); }
             else if (act === 'pbcheck') { pbCheckBaseline(); }
+            else if (act === 'pbexportdevice') { pbExportDevice(); }
+            else if (act === 'pbexportbaseline') { pbExportBaseline(); }
+            else if (act === 'pbimport') { pbImport(); }
             else if (act === 'pbapply') {
                 var selB = dpSelection('bkTargetBody');
                 var idsB = selB.nodeIds || [];

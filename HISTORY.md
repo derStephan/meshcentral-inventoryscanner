@@ -3504,3 +3504,23 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1783 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.3.0 -> 8.4.0).
+
+(this release) v8.5.0: policy export and import - backup and disaster recovery of the "GPO" (issue #35)
+
+- New: Devices > Bulk operations > Group policy > **Policy export** and **Policy import** - the backup and
+  disaster-recovery pair for the central policy configuration. The export answers the policy values a device
+  has configured under the two roots (with the policy name from the catalogue where one declares the value)
+  and/or a stored baseline's entries, as one JSON object with the version marker `invscannerPolicyExport: 1`.
+  NEVER exported: secrets, inventory, event data - the export is the "GPO", not the machine.
+- The import validates the payload and stores the usable entries as a NEW baseline (at most 20, the same cap
+  as every run) - one unusable entry does not refuse the whole import, the usable ones are stored and the
+  skipped count is reported. The import writes NOTHING to any device: applying the baseline is the admin's
+  separate, acknowledged step through the Policy baseline register (which carries every gate of issue #28).
+  A file without the version marker is refused, so a wrong file cannot look like a valid import.
+- The bulk pane has the two new options (Policy export, Policy import) as read-only operations that need no
+  device to be online: the export reads what the server already stored, and the import stores a definition.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1787 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: the export round-trips as a new baseline, the version marker refuses a wrong file, and the import adds
+  no device traffic (the sent count stays where it was).
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.4.0 -> 8.5.0).

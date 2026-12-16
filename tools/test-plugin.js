@@ -5133,7 +5133,26 @@ steps.push(function (next) {
                         oPB.gpHandleResponse('node//pb1', { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ results: [{ op: 'set', target: 'x', ok: true, error: '' }] }), 'utf8').toString('base64') });
                         check('v8.3.0 pb routes: all five are dispatched by lib/routes.js',
                             ['pb_list', 'pb_save', 'pb_delete', 'pb_check', 'pb_apply'].every(function (a) { return fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === '" + a + "'") >= 0; }));
-                        next();
+                        // v8.5.0 (issue #35): the policy export + import
+                        var sentBeforeImport = sentPB.length;
+                        oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pe_export', nodeId: 'node//pb1' } }, mockRes(function (ex) {
+                            check('v8.5.0 pe_export: the policy values of the device come back as an export with the version marker and the catalogue-joined policy name',
+                                ex.invscannerPolicyExport === 1 && (ex.entries || []).length === 1 &&
+                                ex.entries[0].valueName === 'NoDesktop' && ex.entries[0].policy === 'NoDesktop' &&
+                                ex.entries[0].value === '1' && ex.createdBy !== '', ex);
+                            oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pe_import', payload: JSON.stringify(ex), name: 'Imported test' } }, mockRes(function (im) {
+                                check('v8.5.0 pe_import: the export round-trips as a NEW baseline and the import adds NO device traffic (the sent count stays where it was before the import)',
+                                    im.stored === true && im.imported === 1 && im.name === 'Imported test' && sentPB.length === sentBeforeImport, im);
+                                var dIM = oPB.peBaselineLoad();
+                                check('v8.5.0 pe_import: the imported baseline is in the store with its entries',
+                                    dIM.baselines[im.id] != null && dIM.baselines[im.id].entries.length === 1 &&
+                                    dIM.baselines[im.id].entries[0].policy === 'NoDesktop', im.id);
+                                oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pe_import', payload: '{"notAPolicyExport":true}' } }, mockRes(function (bad) {
+                                    check('v8.5.0 pe_import: a file without the version marker is refused', !!bad.error && /marker/.test(bad.error), bad);
+                                    next();
+                                }), user);
+                            }), user);
+                        }), user);
                     }), user);
                 }), user);
             }), user);
