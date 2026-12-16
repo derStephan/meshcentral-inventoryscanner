@@ -3324,3 +3324,17 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   file without the value and a non-PReg file stay untouched byte for byte, and the backup is kept.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.50 -> 7.3.51).
+
+(this release) v7.3.52: the policy tree highlights the branches where something is set - per device and in bulk
+
+- New: the policy editor tree marks every branch that deviates from the default - a policy value exists on the
+  device where the editor would otherwise show "not configured". A category with own values shows "N set" in
+  amber next to its policy count; a PARENT branch and the two scope roots (Computer/User Configuration and
+  Administrative Templates) show a dot when a subcategory below them holds a set policy - the count travels up
+  the tree, so the eye finds the branch without opening every folder. One renderer serves the device dialog
+  AND the bulk window (gpeditHtml, prefix "bk"), so both views get it from the same change.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1743 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 328 PASS.
+  New: a category with a set value shows "1 set", its parent branch and both roots of that scope show exactly
+  one dot each, and a scope without values stays unmarked.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.51 -> 7.3.52).

@@ -2065,16 +2065,19 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.51) - read this first in a new session
+## Open work (as of v7.3.52) - read this first in a new session
 
+- Tree highlighting (v7.3.52): the policy editor tree (device dialog AND bulk window, one shared renderer,
+  gpeditHtml) marks the branches where something deviates from the default - a policy value exists on the
+  device. A category with own values shows "N set" in amber, a parent branch and the scope roots show a dot
+  when a subcategory holds one (the count travels up the tree). NOT yet seen in the browser with real devices.
 - Policy editor, read = VALUES + ONE collect run + FILE PULL, and since v7.3.50 EVERY read answer travels that way
   (values listing, ADMX search, RSOP, secedit; the write answers stay inline). The transport (lib/winget.js,
   wgFilePull*) pulls the answer file in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete
-  answer over. A whole-tree answer in ONE message (~1.9 MB) pinned meshagent.exe at 100% CPU for 7+ minutes and
-  never arrived (measured in the field) - that is an agent transport limit, not a server setting. MEASURED IN THE
-  FIELD (2026-12-15): the tree read works end to end - 3568 policies in 385 categories, the pull takes about two
-  minutes. The values answer of the same device (216 values, several hundred KB) was lost as ONE inline message
-  the same day - which is why v7.3.50 moved every read onto the file transport. NOT yet re-tested after v7.3.50.
+  answer over. MEASURED IN THE FIELD (2026-12-15): the tree read works end to end - 3568 policies in 385
+  categories, the pull takes about two minutes. The values answer of the same device (216 values, several
+  hundred KB) was lost as ONE inline message the same day - which is why v7.3.50 moved every read onto the file
+  transport. NOT yet re-tested after v7.3.50.
 - Editor status poll (v7.3.50): gpedPoll no longer ends on a failed request - a 502 behind the proxy (measured in
   the field while a read was running) now retries every 5 s and says so; a success or a closed dialog ends the loop.
 - The device-states load says its retry message ONCE (v7.3.51): during a busy phase behind the proxy the same
@@ -2099,5 +2102,5 @@ list, the feature list, the panel-structure counts and the testing counts.
   (v7.3.45). Measured in the field 2026-12-15: gpupdate exit 0 in 10.7 s, a reboot pending reported.
 - Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
 - Device log and Idle priority: not yet verified on the PC.
-- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1743 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 327 PASS.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1743 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 328 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

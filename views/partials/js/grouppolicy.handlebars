@@ -385,18 +385,49 @@
             var chosen = pols.filter(function (p) { return p.name === sel.policy; })[0] || pols[0] || null;
 
             var isOpen = function (key) { return open[key] !== false; };
-            var branch = function (key, label, depth, bold) {
+            var branch = function (key, label, depth, bold, mark) {
                 var o = isOpen(key);
                 return '<div' + act('toggle', ' data-key="' + esc(key) + '" data-gpedopen="' + (o ? '1' : '0') + '"')
                     + ' style="cursor:pointer;padding:2px 4px 2px ' + (4 + depth * 16) + 'px;white-space:nowrap">'
                     + '<span style="display:inline-block;width:14px">' + (o ? '&#9662;' : '&#9656;') + '</span>'
-                    + (bold ? '<b>' + esc(label) + '</b>' : esc(label)) + '</div>';
+                    + (bold ? '<b>' + esc(label) + '</b>' : esc(label)) + (mark || '') + '</div>';
+            };
+            // v7.3.52: highlight the branches where something deviates from the default - a policy value EXISTS on
+            // the device ("set"), where the editor would otherwise show "not configured". The count travels UP the
+            // tree: a parent category is marked when one of its subcategories holds a set policy, so the eye finds
+            // the branch without opening every folder. Own values show as "N set", an inherited one as a dot.
+            var setOwn = {}, setAll = {}, scopeSet = {};
+            scopes.forEach(function (s) {
+                var total = 0;
+                (s.part.folders || []).forEach(function (f) {
+                    var n = 0;
+                    (f.policies || []).forEach(function (p) { if (p.current) { n = n + 1; } });
+                    setOwn[s.key + '|' + f.name] = n;
+                    setAll[s.key + '|' + f.name] = n;
+                    total = total + n;
+                });
+                scopeSet[s.key] = total;
+            });
+            scopes.forEach(function (s) {
+                (s.part.folders || []).forEach(function (f) {
+                    var own = setOwn[s.key + '|' + f.name];
+                    if (!own) { return; }
+                    (f.path || []).forEach(function (a) { setAll[s.key + '|' + a.name] = setAll[s.key + '|' + a.name] + own; });
+                });
+            });
+            var setDot = ' <span style="color:#a15c00" title="a policy is set below this branch">&#9679;</span>';
+            var setMark = function (key) {
+                var own = setOwn[key] || 0, all = setAll[key] || 0;
+                if (own > 0) {
+                    return ' <b style="color:#a15c00" title="' + own + ' of the policies in this category are set on this device (a value exists) - the rest are not configured">' + own + ' set</b>';
+                }
+                return all > 0 ? setDot : '';
             };
             var left = '';
             scopes.forEach(function (s) {
-                left += branch(s.key, s.label, 0, true);
+                left += branch(s.key, s.label, 0, true, scopeSet[s.key] > 0 ? setDot : '');
                 if (!isOpen(s.key)) { return; }
-                left += branch(s.key + '|AT', 'Administrative Templates', 1, false);
+                left += branch(s.key + '|AT', 'Administrative Templates', 1, false, scopeSet[s.key] > 0 ? setDot : '');
                 if (!isOpen(s.key + '|AT')) { return; }
                 (s.part.folders || []).forEach(function (f) {
                     var key = s.key + '|' + f.name;
@@ -416,7 +447,7 @@
                     var arrow = hasKids ? ('<span' + act('toggle', ' data-key="' + esc(s.key + '|' + f.name) + '" data-gpedopen="' + (isOpen(s.key + '|' + f.name) ? '1' : '0') + '"') + ' style="display:inline-block;width:14px">' + (isOpen(s.key + '|' + f.name) ? '&#9662;' : '&#9656;') + '</span>') : '<span style="display:inline-block;width:14px"></span>';
                     left += '<div style="padding:2px 4px 2px ' + indent + 'px;white-space:nowrap;' + (on ? 'background:#cfe0f7;' : '') + '">'
                         + arrow + '<span' + act('folder', ' data-key="' + esc(key) + '"') + ' style="cursor:pointer">'
-                        + esc(f.display || f.name) + '</span> <span class="hint">(' + esc(String(f.count || 0)) + ')</span></div>';
+                        + esc(f.display || f.name) + '</span> <span class="hint">(' + esc(String(f.count || 0)) + ')</span>' + setMark(key) + '</div>';
                 });
             });
 

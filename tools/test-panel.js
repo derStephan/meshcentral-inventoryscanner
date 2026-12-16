@@ -3120,6 +3120,18 @@ try {
         const roForm = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [{ name: 'X', display: 'X', path: [], depth: 0, count: 1, time: '', policies: [{ name: 'Ro', display: 'Nicht schreibbar', pclass: 'User', key: 'k', writable: false, current: null, types: [], values: [{ id: 'b', kind: 'boolean', valueName: 'Ro', implied: false, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }] }] }, user: { label: 'User Configuration', folders: [] } }, { folder: 'computer|X', policy: 'Ro', state: '', open: {} }, 'dev:node//x');
         check('v7.3.18 a setting that cannot be written keeps its form, disabled, with the reason - it is not hidden',
             roForm.indexOf('data-gpedstate=') >= 0 && roForm.indexOf('disabled') >= 0 && roForm.indexOf('cannot be written here') >= 0);
+        // v7.3.52: the tree highlights the branches where something deviates from the default - a policy value
+        // EXISTS on the device. One renderer serves the device dialog AND the bulk window, so both get it.
+        const setWin = inv.gpeditHtml({ computer: { label: 'Computer Configuration', folders: [
+            { name: 'WindowsComponents', display: 'Windows-Komponenten', path: [], depth: 0, count: 0, time: '', policies: [] },
+            { name: 'AutoPlay', display: 'AutoPlay-Richtlinien', path: [{ name: 'WindowsComponents' }], depth: 1, count: 1, time: '', policies: [{ name: 'NoAutorun', display: 'AutoPlay', pclass: 'Both', key: 'k', writable: true, current: { valueName: 'NoAutoRun', value: '2', kind: 'dword' }, types: [], values: [] }] }
+        ] }, user: { label: 'User Configuration', folders: [
+            { name: 'Desktop', display: 'Desktop', path: [], depth: 0, count: 1, time: '', policies: [{ name: 'NoDesktop', display: 'Desktop icons', pclass: 'User', key: 'k', writable: true, current: null, types: [], values: [] }] }
+        ] } }, { folder: 'computer|AutoPlay', policy: '', state: '', open: {} }, 'bk');
+        check('v7.3.52 the tree marks a category with a set policy ("1 set"), marks its PARENT branch and both roots of that scope with a dot (the count travels up), and leaves the scope without values unmarked',
+            setWin.indexOf('AutoPlay-Richtlinien') >= 0 && (setWin.match(/1 set/g) || []).length === 1 &&
+            (setWin.match(/&#9679;/g) || []).length === 3 &&
+            setWin.indexOf('Windows-Komponenten') >= 0, setWin.substring(0, 200));
         // v7.3.23: the account branch shows what the device answered for the LAST changes - a refusal names its reason
         const luRes = inv.dlBrUsers({ data: { time: '2026-12-09T08:00:00Z', listTime: '2026-12-09T08:00:00Z', users: [], profiles: [], results: [{ op: 'add', target: 'testhive', ok: false, error: 'The password does not meet the password policy requirements.' }] } }, { platform: 'windows', online: true, id: 'node//p1' }, 'node//p1');
         check('v7.3.23 accounts: the last changes of the device are listed, and a refused account creation shows the reason the device gave',
