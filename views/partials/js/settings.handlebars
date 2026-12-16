@@ -119,11 +119,14 @@
         }
 
         function doSaveSettings(msgId) {
-            // v7.5.0: ONE Save for the whole page. The enforcement section (its own card) is saved FIRST - its
-            // confirmations and refusals run before the settings POST, and only when something in it changed
-            // (peDirty), so an unrelated settings save never re-asks the ON-confirmation.
+            // v8.5.1: ONE Save for the whole page. The enforcement section is saved FIRST when it changed - but a
+            // REFUSAL does not block the regular settings save any more: the settings are saved anyway, and the
+            // enforcement refusal is reported separately, so the admin can fix it without losing the other fields.
             if (typeof peSaveCore === 'function' && typeof peDirty === 'function' && peDirty()) {
-                peSaveCore(function (ok) { if (ok) { doSaveSettingsPost(msgId); } else { showMsg(msgId, 'Nothing saved: the enforcement section refused the change (see its message above).', false); } });
+                peSaveCore(function (ok) {
+                    if (!ok) { showMsg(msgId, 'The enforcement section was NOT saved (see its message above) - the other settings are saved below.', false); }
+                    doSaveSettingsPost(msgId);
+                });
                 return;
             }
             doSaveSettingsPost(msgId);

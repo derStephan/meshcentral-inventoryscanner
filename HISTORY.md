@@ -3524,3 +3524,20 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   no device traffic (the sent count stays where it was).
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.4.0 -> 8.5.0).
+
+(this release) v8.5.1: two defects the v8.5.0 Settings restructure introduced - the page bleed and the save gate
+
+- Fix (HTML): the setcard restructure of v8.5.0 left ONE extra closing </div> in settings.handlebars, which
+  closed the tab-content div too early. Everything after it (the device-groups table, the enforcement card,
+  the server logs, the Save button) was OUTSIDE the Settings tab and appeared on every other page - the
+  device list and the software list both carried the Settings content above them (measured in the field).
+  The nesting is fixed: one open and one close per setcard, the tab-content wraps all of them.
+- Fix (logic): the ONE Save button on the Settings page saves the enforcement section first when it changed,
+  and an enforcement REFUSAL (e.g. "enable on connect" ticked but no definition saved) blocked the regular
+  settings save - the other fields were not stored. The save now ALWAYS stores the regular settings; an
+  enforcement refusal is reported separately ("The enforcement section was NOT saved (see its message above)
+  - the other settings are saved below."), so the admin can fix the enforcement problem without losing the
+  other fields.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1787 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.0 -> 8.5.1).

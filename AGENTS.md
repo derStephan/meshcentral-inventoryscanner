@@ -2080,14 +2080,19 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v8.5.0) - read this first in a new session
+## Open work (as of v8.5.1) - read this first in a new session
 
+- v8.5.1 fixes two defects the v8.5.0 Settings restructure introduced (measured in the field): (1) an EXTRA
+  closing </div> in settings.handlebars closed the tab-content div too early, so the Settings content
+  (device groups, enforcement, server logs, Save) bled into EVERY other tab - the HTML nesting is fixed and
+  the setcard structure is one open/one close per card; (2) doSaveSettings no longer BLOCKS the regular
+  settings save when the enforcement section refuses - the settings are saved anyway and the enforcement
+  refusal is reported separately ("the enforcement section was NOT saved (see its message above) - the other
+  settings are saved below").
 - The AD-replacement roadmap lives in issue #30 with five sub-issues. ALL FIVE DONE: #31 (v8.1.0, local group
   membership), #32 (v8.2.0, audit policy read), #33 (v8.3.0, the policy baseline - the "GPO"), #34 (v8.4.0,
   the firewall baseline), #35 (v8.5.0, policy export/import). All NOT yet field-verified on real devices -
   the next field round covers the whole roadmap.
 - The group-policy editor (issues #20, #25, #27) is COMPLETE and field-verified end to end (2026-12-16).
-- Settings > General is FOUR cards with ONE Save; the two Diagnostics log branches are buttons with a merged
-  chronological "Show all" read.
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1787 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.
