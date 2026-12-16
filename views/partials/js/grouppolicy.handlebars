@@ -529,7 +529,18 @@
                 } else {
                     status.innerHTML = '<span class="hint">' + esc((d && d.note) || 'Not read yet - press the read button.') + '</span>';
                 }
-            }).catch(function (e) { status.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
+            }).catch(function (e) {
+                // v7.3.50: a failed status poll (a 502 behind the proxy, measured) must NOT end the polling - the
+                // read keeps running on the server, so the poll retries and says so; a success (or a closed dialog)
+                // ends the loop, and 600 polls bound even a running read
+                var em = esc(String((e && e.message) || e));
+                if (n < 600) {
+                    status.innerHTML = '<span class="hint">The status could not be loaded (' + em + ') - trying again...</span>';
+                    setTimeout(function () { gpedPoll(id, n + 1); }, 5000);
+                } else {
+                    status.innerHTML = '<span style="color:#a33">' + em + '</span>';
+                }
+            });
         }
         /** @brief Draw the policy window of ONE device from the stored tree. The scroll positions survive the redraw. */
         function gpedRedraw(id) {

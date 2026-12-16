@@ -5129,9 +5129,11 @@ steps.push(function (next) {
         'shares list': obj.shBuildLinuxListScript(),
         'shares apply': obj.shBuildLinuxApplyScript([{ op: 'grant', name: 'data', client: '10.0.0.5', right: 'ro' }])
     };
-    var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0; });
+    // v7.3.50: a script of the file answer transport answers with a MANIFEST instead of an encoded payload - both
+    // forms are legitimate (the manifest is a few dozen bytes), a bare answer emission is not
+    var badWin = Object.keys(winScripts).filter(function (k) { return winScripts[k].indexOf('ToBase64String') < 0 && winScripts[k].indexOf('wgAnswerFile') < 0; });
     var badLin = Object.keys(linScripts).filter(function (k) { return linScripts[k].indexOf('| base64') < 0; });
-    check('v5.8.1 EVERY generated script encodes its answer (27 PowerShell + 13 shell builders checked)',
+    check('v5.8.1 EVERY generated script encodes its answer or answers through the file transport (27 PowerShell + 13 shell builders checked)',
         badWin.length === 0 && badLin.length === 0, 'plain: ' + badWin.concat(badLin).join(', '));
     // The stronger form of the same rule, line by line: EVERY line of EVERY script that emits a marker must carry
     // the encoding. A SECOND answer path inside a script (the devreset "launch failed" catch, the deploy early
@@ -5143,6 +5145,11 @@ steps.push(function (next) {
         String(s).split(String.fromCharCode(10)).forEach(function (line) {
             if (!MARKERS.some(function (m) { return line.indexOf(m) >= 0; })) { return; }
             if (line.indexOf('ToBase64String') >= 0 || line.indexOf('| base64') >= 0) { return; }
+            // v7.3.50: the manifest emission of the file answer transport is the second legitimate form
+            if (line.indexOf('ConvertTo-Json -Compress -InputObject @{ wgAnswerFile') >= 0) { return; }
+            // v7.3.50: the manifest writer's own early exit is a fixed ASCII error literal with no device text in
+            // it - the same documented class as winget's {"winget":false} above, and one definition in the transport
+            if (line.indexOf('no protected folder for the answer file on this device') >= 0) { return; }
             if (line.indexOf('{"winget":false}') >= 0) { return; }     // the documented static ASCII early exit
             plainLines.push(k + ': ' + line.substring(0, 70));
         });
@@ -7014,7 +7021,9 @@ steps.push(function (next) {
         ['Set-ItemProperty', 'New-ItemProperty', 'Remove-ItemProperty', 'Remove-Item', 'New-Item ', 'reg add', 'reg delete',
             'reg load', 'LoadKey', 'gpupdate', 'gpresult', 'Restart-Computer', 'shutdown', 'Set-Acl', 'icacls']
             .every(function (t) { return gpBody(gList).indexOf(t) < 0; }) && gList.indexOf(obj.GP_MARKER) >= 0 &&
-        /ToBase64String/.test(gList));
+        // v7.3.50: the answer travels as a FILE (manifest) - the values of a managed device are several hundred KB
+        // and one message that size never arrived intact (measured in the field)
+        gList.indexOf('wgAnswerFile') >= 0 && gList.indexOf('$invAnsJson = (') < 0);
     check('v6.4.0 gp list: reads both hives under both roots, the local policy files, the domain state and the event log',
         gList.indexOf('HKLM:\\SOFTWARE\\Policies') >= 0 && gList.indexOf('HKCU:\\SOFTWARE\\Policies') >= 0 &&
         gList.indexOf('CurrentVersion\\Policies') >= 0 && gList.indexOf('Registry.pol') >= 0 &&
@@ -11507,6 +11516,51 @@ steps.push(function (next) {
         }
         check('v7.3.43 the file pull verifies the manifest SHA-256 - a damaged answer fails the pull and never reaches the engine',
             failNote != null && /SHA-256/.test(failNote) && oPE.wgFilePull[idF] == null, String(failNote));
+    })();
+    (function () {
+        // v7.3.50: EVERY read answer now travels as a file manifest - the values answer of a managed device is
+        // several hundred KB and ONE message that size never arrived intact (measured in the field: the device
+        // wrote 216 values, the server stored none of them). A list manifest is pulled like the tree's, and a
+        // FAILED pull carries the values of the last good listing forward instead of erasing them.
+        check('v7.3.50 the read scripts answer through the file transport: list, admx, gpo and secedit emit the manifest, none emits an inline payload any more',
+            ['gpBuildListScript', 'gpBuildAdmxScript', 'gpBuildGpoScript', 'gpBuildSecurityScript'].every(function (f) {
+                var s = String(oPE[f](f === 'gpBuildAdmxScript' ? 'telemetry' : undefined) || '');
+                return s.indexOf('wgAnswerFile') >= 0 && s.indexOf('$invAnsJson = (') < 0;
+            }));
+        var idL = 'node//listpull';
+        var sentL = [], savedL = oPE.gpDispatch;
+        oPE.gpDispatch = function (nodeid, script, kind) { sentL.push(kind); return { started: true }; };
+        var listObj = { values: [{ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V', kind: 'DWord', value: '1' }], total: 1, machine: 1, user: 0, admxFiles: 224, admxPolicies: 3560 };
+        var listBuf = Buffer.from(JSON.stringify(listObj), 'utf8');
+        var listSha = require('crypto').createHash('sha256').update(listBuf).digest('hex');
+        oPE.gpPending = oPE.gpPending || {};
+        oPE.gpPending[idL] = { nodeid: idL, kind: 'list', since: Date.now() };
+        oPE.gpHandleResponse(idL, { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ wgAnswerFile: 'C:\\protected\\invscanner-answer.json', size: listBuf.length, sha256: listSha }), 'utf8').toString('base64') });
+        var guardL = 0;
+        while (oPE.wgFilePull[idL] && guardL++ < 100) {
+            var pL = oPE.wgFilePull[idL];
+            var nextL = -1;
+            for (var li = 0; li < Math.ceil(pL.size / pL.chunkBytes); li++) { if (pL.got[li] == null) { nextL = li; break; } }
+            if (nextL < 0) { break; }
+            var offL = nextL * pL.chunkBytes;
+            oPE.gpPending[idL] = { nodeid: idL, kind: 'chunk', since: Date.now() };
+            oPE.gpHandleResponse(idL, { result: '@@INVGP@@' + listBuf.slice(offL, Math.min(offL + pL.chunkBytes, listBuf.length)).toString('base64') });
+        }
+        var recL = (oPE.gpResults || {})[oPE.safeNodeDir(idL)] || {};
+        check('v7.3.50 a list manifest is pulled in chunk runs and the COMPLETE values answer is stored',
+            sentL.filter(function (k) { return k === 'chunk'; }).length >= 1 && oPE.wgFilePull[idL] == null &&
+            (recL.values || []).length === 1 && recL.total === 1 && recL.admxPolicies === 3560 && !!recL.listTime,
+            'sent=' + sentL.join(',') + ' values=' + (recL.values || []).length);
+        var idF2 = 'node//listfail';
+        oPE.gpResults[oPE.safeNodeDir(idF2)] = { values: [{ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Keep', name: 'K', kind: 'DWord', value: '2' }], total: 1, listTime: '2026-12-14T10:00:00Z' };
+        oPE.gpPending[idF2] = { nodeid: idF2, kind: 'list', since: Date.now() };
+        oPE.gpHandleResponse(idF2, { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ wgAnswerFile: 'C:\\protected\\invscanner-answer.json', size: 100, sha256: 'deadbeef' }), 'utf8').toString('base64') });
+        oPE.wgFilePullFail(idF2, 'the device went away mid-pull');
+        var recF2 = (oPE.gpResults || {})[oPE.safeNodeDir(idF2)] || {};
+        check('v7.3.50 a FAILED list pull reports the reason and KEEPS the values of the last good listing',
+            /answer pull failed/.test(String(recF2.error || '')) && (recF2.values || []).length === 1 &&
+            recF2.values[0].name === 'K' && oPE.wgFilePull[idF2] == null, String(recF2.error || ''));
+        oPE.gpDispatch = savedL;
     })();
     (function () {
         // v7.3.37: a policy without <elements> reports ONE boolean element on the device (gpBuildAdmxScript synthesizes it),

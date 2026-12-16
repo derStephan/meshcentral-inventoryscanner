@@ -3274,3 +3274,27 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   from this plugin's code; Firefox blocks the attempt either way, so nothing is loaded or sent.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.48 -> 7.3.49).
+
+(this release) v7.3.50: every group-policy read answer travels through the file transport - the values answer survives the agent message limit
+
+- Fix: the values listing (gpBuildListScript, kind 'list') answered a managed device's several-hundred-KB listing in
+  ONE inline message, which the agent transport does not carry (measured in the field on 2026-12-15: the device wrote
+  216 policy values and answered, the server stored none of them - the same limit class that made the whole-tree read
+  fail before v7.3.43). The listing now writes its answer to a file in the device's protected folder and answers with
+  the tiny manifest; the transport (lib/winget.js, wgFilePull*) pulls it in sequential 64 KB chunk runs, verifies the
+  SHA-256 and deletes the device file. The ADMX search (gpBuildAdmxScript), the RSOP read (gpBuildGpoScript) and the
+  secedit read (gpBuildSecurityScript) answer through the same file transport now, so every read is size-independent;
+  the small write answers (apply, update, secwrite) stay inline on purpose.
+- gpHandleResponse gained a generic manifest branch: any read kind that answers with a manifest starts the pull, and
+  the storing moved into obj.gpStoreAnswer so the pull's onDone uses exactly the path the inline answer used
+  (carry-over, category browse store, read-all values chain, log, event). A failed pull stores the reason AND keeps
+  the values of the last good listing - a listing that never arrived must not erase them (the carry-over in
+  gpStoreAnswer now also covers a failed list run, same rule as the run watchdog).
+- The policy editor's status poll (gpedPoll, Manage dialog) no longer ends on a failed request: a 502 behind the
+  proxy (measured in the field while a read was running) shows "trying again..." and retries every 5 s; a success or
+  a closed dialog ends the loop, and 600 polls bound a running read.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1740 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 327 PASS.
+  New: the four read scripts emit the manifest and no inline payload any more; a list manifest is pulled in chunk
+  runs and the complete values answer is stored; a failed list pull reports the reason and keeps the previous values.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.49 -> 7.3.50).
