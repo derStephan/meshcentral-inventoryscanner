@@ -704,11 +704,12 @@
                 post('sr_get', { nodeId: id }).catch(function () { return {}; }),
                 post('pr_get', { nodeId: id }).catch(function () { return {}; }),
                 post('ic_status', { nodeId: id }).catch(function () { return {}; }),
-                post('pv_get', { nodeId: id }).catch(function () { return {}; })
+                post('pv_get', { nodeId: id }).catch(function () { return {}; }),
+                post('fw_get', { nodeId: id }).catch(function () { return {}; })
             ]).then(function (rr) {
                 var d = rr[0];
                 if (d.error) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><h4>Not available</h4><span style="color:#a33">' + esc(d.error) + '</span></div>'; } return; }
-                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {}, ic: rr[11] || {}, pv: rr[12] || {} };
+                var dlg = { id: id, row: dlApp.byId[id] || { id: id }, d: d, lu: rr[1] || {}, sy: rr[2] || {}, net: rr[3] || {}, tsk: rr[4] || {}, sta: rr[5] || {}, svc: rr[6] || {}, sh: rr[7] || {}, gp: rr[8] || {}, sr: rr[9] || {}, pr: rr[10] || {}, ic: rr[11] || {}, pv: rr[12] || {}, fw: rr[13] || {} };
                 dlApp.details[id] = dlg;
                 if (dlApp.modalId === id) { dlApp.dlg = dlg; dlPaintHead(); dlSelectBranch(dlApp.branch); }
             }).catch(function (e) { if (dlApp.modalId === id && $('dlPane')) { $('dlPane').innerHTML = '<div class="msec wide"><span style="color:#a33">' + esc(e.message) + '</span></div>'; } });
@@ -786,7 +787,7 @@
                 case 'software': return dlBrSoftware(d);
                 case 'devlogs': return dlBrDevLogs(dev);
                 case 'collections': return icPane(dev, dlg.ic || {});
-                case 'privacy': return pvPane(dev, dlg.pv || {});
+                case 'privacy': return pvPane(dev, dlg.pv || {}) + fwPane(dev, dlg.fw || {});
                 case 'winget': return dlBrWinget(d, dev, id);
                 case 'osupd': return dlBrOs(d, dev, id);
                 case 'wurepair': return dlBrWu(d, dev, id);

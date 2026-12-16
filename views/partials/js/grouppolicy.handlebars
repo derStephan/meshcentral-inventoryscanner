@@ -241,7 +241,46 @@
             return h + '</div>';
         }
         /**
-         * @brief Branch two: the group policy objects this device applies, from `gpresult /x`. A slow read of its
+         * @brief The firewall baseline card (v8.4.0, issue #34): the curated Windows Firewall recommendations
+         * joined to what this device has now, from stored data only. Same honesty rule as the privacy rows.
+         */
+        function fwPane(dev, fw) {
+            var d = fw && fw.data;
+            var id = esc(dev.id);
+            var h = '<div class="msec wide"><h4>Firewall baseline</h4>' + gpOfflineNote(dev);
+            h += '<div class="hint">The curated Windows Firewall recommendations (the firewall stays on and loud, the inbound exceptions a workstation does not need stay closed) beside what this device has now. Apply is in the bulk register, per selection.</div>';
+            if (!d || !d.loaded) {
+                h += '<div class="hint" style="color:#a33">' + esc(String((d && d.tableError) || 'the firewall table is not loaded')) + '</div></div>';
+                return h;
+            }
+            if (!d.windows) {
+                h += '<div class="hint">the firewall baseline is a Windows facility.</div></div>';
+                return h;
+            }
+            if (!d.listed) {
+                h += '<div class="hint">This device has never been listed - read its policy values first (Group policy &gt; Policy values), then this card can say what the device has.</div></div>';
+                return h;
+            }
+            var rows = d.rows || [];
+            var counts = { recommended: 0, differs: 0, 'not-set': 0 };
+            rows.forEach(function (r) { if (counts[r.state] != null) { counts[r.state] = counts[r.state] + 1; } });
+            h += '<div class="hint">read ' + esc(fmtLocal(d.listTime || '')) + ' · recommended: ' + esc(String(counts.recommended)) + ' · differs: ' + esc(String(counts.differs)) + ' · not set: ' + esc(String(counts['not-set'])) + '</div>';
+            h += '<div class="mlist" style="max-height:none"><table style="font-size:11px"><thead><tr>'
+                + '<th style="cursor:default">Recommendation</th><th style="cursor:default">State</th><th style="cursor:default">Now</th></tr></thead><tbody>';
+            rows.forEach(function (r) {
+                var color = (r.state === 'recommended') ? '#1d7a3a' : (r.state === 'differs' ? '#a57b00' : '#a33');
+                h += '<tr><td><b title="' + esc(String(r.note || '')) + '">' + esc(String(r.id)) + '</b>'
+                    + (r.caveat ? ' <span class="hint" style="color:#a57b00" title="' + esc(String(r.caveat)) + '">!</span>' : '') + '</td>'
+                    + '<td><span style="color:' + color + ';font-weight:bold">' + esc(r.state) + '</span></td>'
+                    + '<td class="hint">' + esc(String(r.current || '')) + '</td></tr>';
+            });
+            h += '</tbody></table></div>';
+            h += '<div class="hint" style="margin-top:4px">Applying the firewall baseline to SEVERAL devices is under Devices &gt; Bulk operations &gt; Firewall baseline.</div>';
+            return h + '</div>';
+        }
+
+        /**
+         * @brief The group policy objects this device applies, from `gpresult /x`. A slow read of its
          * own (45-84 s measured on a domain member), so it is a button and never automatic - and it needs rights
          * the agent may not have, which the answer then says instead of showing an empty list.
          */

@@ -83,6 +83,8 @@
             'bk.pbaseline': ['Policy baseline', 'Opens the policy baseline register - the plugin\'s GPO: a stored, named set of expected policy values, checked across the fleet and applied through the same validated chain as every policy write.'],
             'bk.pbpick': ['Choose a baseline', 'The stored baselines. Checking shows the drift per device, applying writes the values.'],
             'bk.pbnew': ['New baseline', 'Creates a new baseline: a name and up to 20 entries of policy name + value name + expected value. Every entry is validated against the policy catalogue on save - one unusable entry refuses the whole save.'],
+            'bk.fwapply': ['Apply the firewall recommendations', 'Writes the ticked firewall recommendations to every selected online Windows device, one run per device, through the same validated chain as every policy write. A recommendation with a caveat may not fit every fleet.'],
+            'bk.fwentry': ['Firewall recommendation', 'Tick or untick one recommendation. The name is the policy the device reports (hover for the reason); the caveat, when there is one, is the situation where the recommendation may not fit the fleet.'],
             'bk.pbedit': ['Edit', 'Opens the stored baseline for editing. Changing the definition changes nothing on any device until you apply it.'],
             'bk.pbdel': ['Delete', 'Deletes the baseline definition. Nothing on any device is changed.'],
             'bk.pbreload': ['Reload', 'Re-reads the stored baselines and discards the editor\'s content.'],

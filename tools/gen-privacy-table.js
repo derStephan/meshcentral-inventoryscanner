@@ -576,7 +576,11 @@ function main() {
     }
     const inv = readPolicyDefinitions(dir, lang);
     const privacy = inv.policies.filter(isPrivacy);
-    const machineWritable = privacy.filter(function (p) { return (p.cls === 'Machine' || p.cls === 'Both') && p.writableRoot; });
+    // v8.4.0 (issue #34): --all widens the JSON inventory to EVERY machine-writable policy - the firewall
+    // generator reuses this reader and needs the WindowsFirewall policies, which the privacy filter excludes
+    const machineWritable = (has('all')
+        ? inv.policies.filter(function (p) { return (p.cls === 'Machine' || p.cls === 'Both') && p.writableRoot; })
+        : privacy.filter(function (p) { return (p.cls === 'Machine' || p.cls === 'Both') && p.writableRoot; }));
 
     let win = null;
     if (winutilFile) {
@@ -601,7 +605,8 @@ function main() {
                 policies: inv.policies.length,
                 privacy: privacy.length,
                 machineWritable: machineWritable.length,
-                unresolved: inv.unresolved
+                unresolved: inv.unresolved,
+                all: has('all')
             },
             winutil: win ? { stats: win.stats, repairedControlChars: win.repaired } : null,
             categories: Object.keys(byCat).sort().map(function (k) { return { category: k, policies: byCat[k] }; }),

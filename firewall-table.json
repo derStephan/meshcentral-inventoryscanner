@@ -1,0 +1,241 @@
+{
+  "generated": "2026-12-16",
+  "source": {
+    "type": "gen-firewall-table",
+    "admxDir": "C:\\WINDOWS\\PolicyDefinitions",
+    "admlLanguages": [],
+    "seed": "firewall-recommendations.json"
+  },
+  "coverage": {
+    "policies": 3568,
+    "firewall": 29,
+    "recommended": 10
+  },
+  "license": "the recommendation texts are this repository's own work",
+  "entries": [
+    {
+      "id": "WF_EnableFirewall_Name_1",
+      "policyName": "WF_EnableFirewall_Name_1",
+      "valueName": "EnableFirewall",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "1",
+      "group": "Firewall on",
+      "note": "Keeps the firewall of the DOMAIN profile enabled - the profile that applies when the device is on the company network. (The policy value 1 = enabled, 0 = disabled.)",
+      "caveat": ""
+    },
+    {
+      "id": "WF_EnableFirewall_Name_2",
+      "policyName": "WF_EnableFirewall_Name_2",
+      "valueName": "EnableFirewall",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "1",
+      "group": "Firewall on",
+      "note": "Keeps the firewall of the STANDARD (private/public) profile enabled - the profile that applies at home or on a foreign network.",
+      "caveat": ""
+    },
+    {
+      "id": "WF_Notifications_Name_1",
+      "policyName": "WF_Notifications_Name_1",
+      "valueName": "DisableNotifications",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "0",
+      "group": "Firewall on",
+      "note": "Keeps the block notification ON for the domain profile. This policy is INVERTED (DisableNotifications): 0 = notifications are NOT disabled, 1 = they are - the value 0 is what keeps the user informed when a program is blocked.",
+      "caveat": ""
+    },
+    {
+      "id": "WF_Notifications_Name_2",
+      "policyName": "WF_Notifications_Name_2",
+      "valueName": "DisableNotifications",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "0",
+      "group": "Firewall on",
+      "note": "Keeps the block notification ON for the standard profile (the same inverted policy as the domain one).",
+      "caveat": ""
+    },
+    {
+      "id": "WF_Logging_Name_1",
+      "policyName": "WF_Logging_Name_1",
+      "valueName": "LogDroppedPackets",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\DomainProfile\\Logging",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "1",
+      "group": "Logging",
+      "note": "The domain profile logs dropped packets, so a blocked program can be traced to a rule.",
+      "caveat": "The log file grows; watch its size limit on busy machines."
+    },
+    {
+      "id": "WF_Logging_Name_2",
+      "policyName": "WF_Logging_Name_2",
+      "valueName": "LogDroppedPackets",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile\\Logging",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "1",
+      "group": "Logging",
+      "note": "The standard profile logs dropped packets.",
+      "caveat": "The log file grows; watch its size limit on busy machines."
+    },
+    {
+      "id": "WF_FileAndPrint_Name_2",
+      "policyName": "WF_FileAndPrint_Name_2",
+      "valueName": "Enabled",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile\\Services\\FileAndPrint",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "string",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "0",
+      "group": "Reduce the surface",
+      "note": "File and printer sharing is NOT an inbound exception of the standard (private/public) profile - a workstation does not serve files, so the exception stays closed.",
+      "caveat": "A device that intentionally shares files or printers on a foreign network needs this value 1 - decide per fleet."
+    },
+    {
+      "id": "WF_RemoteDesktop_Name_2",
+      "policyName": "WF_RemoteDesktop_Name_2",
+      "valueName": "Enabled",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile\\Services\\RemoteDesktop",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "string",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "0",
+      "group": "Reduce the surface",
+      "note": "Remote Desktop is not an inbound exception of the standard profile by policy - the surface shrinks and an RDP rule a user clicked in is not silently re-opened.",
+      "caveat": "A device that must be reachable by RDP on foreign networks needs this value 1 - decide per fleet, and prefer the domain profile for managed access."
+    },
+    {
+      "id": "WF_RemoteAdmin_Name_2",
+      "policyName": "WF_RemoteAdmin_Name_2",
+      "valueName": "Enabled",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile\\RemoteAdminSettings",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "string",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "0",
+      "group": "Reduce the surface",
+      "note": "Remote firewall administration (RPC to the firewall) is not an inbound exception of the standard profile - the firewall is managed centrally through this plugin, not through an open RPC port on a foreign network.",
+      "caveat": "Managing the local firewall remotely THROUGH Windows tools needs this value 1; this plugin does not."
+    },
+    {
+      "id": "WF_UnicastResponseToMulticast_Name_2",
+      "policyName": "WF_UnicastResponseToMulticast_Name_2",
+      "valueName": "DisableUnicastResponsesToMulticastBroadcast",
+      "admxFile": "WindowsFirewall.admx",
+      "categoryRef": "WindowsFirewall",
+      "key": "SOFTWARE\\Policies\\Microsoft\\WindowsFirewall\\StandardProfile",
+      "root": "SOFTWARE\\Policies",
+      "scope": "Machine",
+      "gpType": "dword",
+      "allowedValues": [
+        "0",
+        "1"
+      ],
+      "recommend": "1",
+      "group": "Reduce the surface",
+      "note": "The standard profile does not answer multicast/broadcast with unicast responses - a small enumeration surface no workstation needs. This policy is INVERTED (DisableUnicastResponses...): 1 = responses disabled, which is the recommended state.",
+      "caveat": ""
+    }
+  ],
+  "excluded": [
+    {
+      "policy": "WF_OpenPorts_Name_1",
+      "reason": "pre-defined port exceptions of the domain profile - a fleet decides these itself; a blanket recommendation could close a needed port or open a dangerous one"
+    },
+    {
+      "policy": "WF_OpenPorts_Name_2",
+      "reason": "pre-defined port exceptions of the standard profile - same as above, per fleet"
+    },
+    {
+      "policy": "WF_OpenPortsLocal_Name_1",
+      "reason": "locally-defined port exceptions - the admin decides per device; a policy here would freeze what the admin can click"
+    },
+    {
+      "policy": "WF_AllowedPrograms_Name_1",
+      "reason": "pre-defined allowed programs - per fleet"
+    },
+    {
+      "policy": "WF_AllowedProgramsLocal_Name_1",
+      "reason": "locally-defined allowed programs - the admin decides per device"
+    },
+    {
+      "policy": "WF_EnableShield_Name_1",
+      "reason": "applies the firewall in shielded mode (block ALL inbound, allow no exceptions) - a decision for a high-security fleet, never a blanket default, because it cuts every exception at once"
+    },
+    {
+      "policy": "WF_IcmpSettings_Name_1",
+      "reason": "ICMP settings (ping, router advertisement) - a fleet that monitors by ping needs them on; a fleet that does not wants them off - per fleet"
+    },
+    {
+      "policy": "WF_UniversalPlugAndPlay_Name_2",
+      "reason": "UPnP framework termination is a good hardening step, but it can break consumer-grade NAT traversal a home-office device may need - per fleet"
+    }
+  ]
+}
