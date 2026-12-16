@@ -5069,10 +5069,10 @@ steps.push(function (next) {
 steps.push(function (next) {
     // (a) the payload reader itself: base64 of the UTF-8 JSON is byte-exact, plain JSON still parses
     var dcom = 'Durch die Berechtigungseinstellungen f\u00fcr "Anwendungsspezifisch" wird dem Benutzer "SOCRAMETRICS\\herrmann" unter der Adresse "LocalHost (unter Verwendung von LRPC)" keine Berechtigung vom Typ "Lokal Aktivierung" erteilt.';
-    var enc = obj.SY_MARKER + Buffer.from(JSON.stringify({ msg: dcom }), 'utf8').toString('base64') + String.fromCharCode(13, 10);
+    var enc = obj.SY_MARKER + Buffer.from(JSON.stringify({ events: [{ msg: dcom }] }), 'utf8').toString('base64') + String.fromCharCode(13, 10);
     var got = obj.wgPayloadFromTextB64('Transcript noise' + enc, obj.SY_MARKER) || {};
-    check('v5.8.1 payload reader: a base64 payload decodes byte-exact (the reported Umlaute survive a code page)',
-        got.msg === dcom && got.msg.indexOf('f\u00fcr') >= 0 && got.msg.indexOf('LRPC') >= 0, got.msg && got.msg.substring(0, 60));
+    check('v5.8.1 payload reader: a base64 payload decodes byte-exact (the reported Umlaute survive a code page) - and the answer gate leaves a schema field untouched',
+        got.events && got.events[0] && got.events[0].msg === dcom && got.events[0].msg.indexOf('f\u00fcr') >= 0 && got.events[0].msg.indexOf('LRPC') >= 0, JSON.stringify(got).substring(0, 80));
     check('v5.8.1 payload reader: a plain-JSON payload from an OLDER device script still parses (no forced agent update)',
         (obj.wgPayloadFromTextB64(obj.LU_MARKER + '{"users":[],"profiles":[],"results":[],"error":""}', obj.LU_MARKER) || {}).error === '');
     check('v5.8.1 payload reader: no marker, non-base64 text and truncated base64 all answer null',
@@ -7116,6 +7116,31 @@ steps.push(function (next) {
         typeof obj.gpUserApplyHandler === 'undefined' && typeof obj.hiveMountLines === 'undefined' && typeof obj.gpBuildUserApplyScript === 'undefined');
     check('v7.3.33 user setting: the editor and the privacy branch both use the same user writer, and the removed account route is not in the router',
         fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf('gp_user_apply') < 0 && typeof obj.gpRegPolUserScript === 'function');
+    // v8.0.0, issue #28: the blocklist of the fleet-write boundary - the settings that hand the machine to an
+    // attacker are refused for every SET (device-sourced or admin-typed), REMOVE is always the allowed repair
+    check('v8.0.0 blocklist: AlwaysInstallElevated and the UAC-off values are refused for SET, the healthy values pass, and REMOVE is always allowed',
+        obj.gpBlockHit({ op: 'set', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', value: '1' }) != null &&
+        obj.gpBlockHit({ op: 'set', path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', name: 'EnableLUA', value: 0 }) != null &&
+        obj.gpBlockHit({ op: 'set', path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System', name: 'EnableLUA', value: '1' }) == null &&
+        obj.gpBlockHit({ op: 'set', path: 'SOFTWARE\\Policies\\Microsoft\\Windows Defender', name: 'DisableAntiSpyware', value: 1 }) != null &&
+        obj.gpBlockHit({ op: 'remove', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated' }) == null &&
+        obj.gpBlockHit({ op: 'set', path: 'SOFTWARE\\Policies\\Something', name: 'Else', value: '1' }) == null);
+    check('v8.0.0 blocklist: the sanitized op list refuses a blocked set like any unusable op, and the builder answers a refusal script instead of ever writing one',
+        obj.gpSanitizeOps([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', type: 'dword', value: 1 }]) == null &&
+        (function () {
+            var s = obj.gpBuildApplyScript([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', type: 'dword', value: 1 }]);
+            return s.indexOf('blocked by the server') >= 0 && s.indexOf('New-ItemProperty') < 0 && s.indexOf('Set-ItemProperty') < 0;
+        })());
+    check('v8.0.0 blocklist: gp_apply answers the precise blocklist reason to the admin, not a generic unusable-op error',
+        (function () {
+            var errs = [];
+            var oB2 = obj;
+            var raw = JSON.stringify([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', type: 'dword', value: 1 }]);
+            oB2.handleAdminPostReq({ headers: XHDR, body: { action: 'gp_apply', nodeId: 'node//g1', ops: raw, confirm: 'x' } }, mockRes(function (d) { errs.push(d.error || ''); }), user);
+            return errs.length === 1 && /AlwaysInstallElevated lets a non-administrator/.test(errs[0]), errs.join(' ');
+        })());
+    check('v8.0.0 blocklist: the connect enforcement refuses to SAVE a blocked definition, naming it',
+        obj.policyEnforceValidate([{ hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', type: 'dword', value: '1' }]).error.indexOf('blocklist') >= 0);
     check('v7.3.25 device log: the readable files are a FIXED list, one file per area, and every name is a transcript a script writes',
         Object.keys(obj.CLIENT_LOG_NAMES).length === 13 && Object.keys(obj.CLIENT_LOG_NAMES).every(function (k) { return /^invscanner-[a-z-]+\.log$/.test(obj.CLIENT_LOG_NAMES[k]); }) && obj.CLIENT_LOG_NAMES.localusers === undefined);
     check('v7.3.25 device log: the script opens only the one file of the chosen area, never a name from the request, and caps the answer',
@@ -7142,6 +7167,35 @@ steps.push(function (next) {
             check('v7.5.0 client_log_all: an unknown device is refused', !!d.error && /Unknown device/.test(d.error), d);
         }), user);
         check('v7.5.0 client_log_all: the route is dispatched by lib/routes.js', fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === 'client_log_all'") >= 0);
+        // v8.0.0, issue #28: the answer gate - an unknown field is DROPPED before the engine sees it, the refusal
+        // is counted for the device, five refusals in 24 h hold the device, and the release clears it
+        var payG = oCL.CL_MARKER + Buffer.from(JSON.stringify({ found: true, lines: ['l1'], size: 2, file: 'x.log', truncated: false, InventedField: 'nope' }), 'utf8').toString('base64') + '\n';
+        oCL.clPending['node//cl9'] = { nodeid: 'node//cl9', area: 'printers', kind: 'clientlog', since: Date.now() };
+        oCL.clHandleResponse('node//cl9', { result: payG });
+        var recG = oCL.clResults[oCL.safeNodeDir('node//cl9')] || {};
+        check('v8.0.0 answer gate: a field the engine does not list is DROPPED, the listed fields survive, and the refusal is counted for this device',
+            recG.found === true && Array.isArray(recG.lines) && recG.lines.length === 1 && recG.InventedField === undefined &&
+            oCL.wgGateStore.nodes[oCL.safeNodeDir('node//cl9')] != null, JSON.stringify(recG).substring(0, 140));
+        for (var gi = 0; gi < 4; gi++) { oCL.wgGateCount('node//cl9', { dropped: 1, badKeys: 0, oversized: 0, fields: ['x'] }, 'devlog'); }
+        var holdG = oCL.wgHold('node//cl9');
+        var releasedG = oCL.wgHoldRelease('node//cl9', 'the tester');
+        check('v8.0.0 the hold: five refused answers within 24 hours hold the device for 24 hours, and the admin release clears it',
+            holdG != null && holdG.held === true && holdG.count >= 5 && holdG.until > Date.now() && releasedG === true && oCL.wgHold('node//cl9') == null,
+            holdG);
+        // the automatic path honours the hold: the winget connect queue refuses a held device (and only the
+        // automatic path - the manual dispatch routes never consult the hold)
+        oCL.wgGateCount('node//cl9', { dropped: 1, badKeys: 0, oversized: 0, fields: ['y'] }, 'devlog');
+        var heldQueue = oCL.wgQueueNode('node//cl9', 'connect');
+        oCL.wgHoldRelease('node//cl9', 'the tester');
+        check('v8.0.0 the hold holds the AUTOMATIC winget queue of a held device - a manual run is never blocked (the hold is consulted by sweeps only)',
+            heldQueue === false, heldQueue);
+        // prototype-trap keys inside an answer are removed before any engine sees them (the payload is built as a
+        // RAW string: JSON.stringify would drop a literal __proto__ key instead of writing one)
+        var payP = oCL.CL_MARKER + Buffer.from('{"found":true,"lines":[],"error":"","__proto__":{"evil":true}}', 'utf8').toString('base64') + '\n';
+        var parsedP = oCL.wgPayloadFromTextB64(payP, oCL.CL_MARKER, 'node//cl9');
+        check('v8.0.0 answer gate: a prototype-trap key inside an answer is removed, counted, and never reaches a store',
+            parsedP != null && Object.keys(parsedP).indexOf('__proto__') < 0 && Object.keys(parsedP).indexOf('evil') < 0 &&
+            oCL.wgGateStore.nodes[oCL.safeNodeDir('node//cl9')] != null, Object.keys(parsedP || {}).join(','));
     })();
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
@@ -11696,14 +11750,35 @@ steps.push(function (next) {
         var reg = (treeK.categories.RegionalAndLanguageOptions || { policies: [] }).policies.map(function (p) { return p.name; });
         check('v7.3.31 category answer: a policy lands under ITS OWN category - "Restrict the UI language" is not under Desktop',
             desk.indexOf('LangRestrict') < 0 && desk.indexOf('UiLang') >= 0 && reg.indexOf('LangRestrict') >= 0, JSON.stringify({ desk: desk, reg: reg }));
-    })();    // v7.3.47: copy the machine policy values of ONE device to others - chained runs of at most 20 values per target
+    })();    // v7.3.47/v8.0.0: policy copy - chained runs of at most 20 values per target, planned PER TARGET against
+    // that target's own definitions (issue #28 rule 1), with the blocklist, unknown-value skips and a fresh source
     (function () {
         var idS = 'node//copysrc', idT = 'node//copytgt';
+        // the target's own knowledge: 21 dword definitions under SOFTWARE\Policies\Test, no fixed values (a
+        // definition that states none accepts any value of its kind - the editor's rule)
+        var catPols = [];
+        for (var vi = 0; vi < 21; vi++) {
+            catPols.push({ name: 'V' + vi, display: 'V' + vi, admx: 'admx', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Test', valueNames: ['V' + vi], options: [{ id: '', kind: 'decimal', valueName: 'V' + vi, implied: false, values: [] }] });
+        }
+        oPE.peStoreCategoryCatalogue(idT, 'CopyTest', catPols, '2026-12-16T08:00:00Z');
+        // the source: the 21 values the target declares, plus one value the target does NOT define, plus the
+        // blocklisted AlwaysInstallElevated, plus one HKCU and one binary value (never candidates)
         var valsC = [];
-        for (var vi = 0; vi < 21; vi++) { valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V' + vi, kind: 'DWord', value: String(vi) }); }
+        for (var vi2 = 0; vi2 < 21; vi2++) { valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'V' + vi2, kind: 'DWord', value: String(vi2) }); }
+        valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'NotInTree', kind: 'DWord', value: '5' });
+        valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\Installer', name: 'AlwaysInstallElevated', kind: 'DWord', value: '1' });
         valsC.push({ hive: 'HKCU', path: 'SOFTWARE\\Policies\\Test', name: 'UserVal', kind: 'DWord', value: '9' });
         valsC.push({ hive: 'HKLM', path: 'SOFTWARE\\Policies\\Test', name: 'BinVal', kind: 'Binary', value: 'binary 2 byte(s)' });
-        oPE.gpResults[oPE.safeNodeDir(idS)] = { values: valsC, listTime: '2026-12-15T11:00:00Z' };
+        oPE.gpResults[oPE.safeNodeDir(idS)] = { values: valsC, listTime: new Date(Date.now() - 3600000).toISOString() };
+        // a STALE source is refused first (issue #28 rule 3)
+        var savedGet3 = oPE.db.Get;
+        oPE.db.Get = function (id, cb) { cb(null, [{ _id: id, meshid: 'mesh//grp1', osdesc: 'Microsoft Windows 11 Pro' }]); };
+        var staleOut = null;
+        oPE.gpResults[oPE.safeNodeDir(idS)] = { values: valsC, listTime: new Date(Date.now() - 30 * 3600000).toISOString() };
+        oPE.peCopyStartHandler({ body: { nodeId: idS, nodeIds: idT, riskAck: 'true' } }, { type: function () { return this; }, json: function (o) { staleOut = o; } }, { name: 'tester' });
+        check('v8.0.0 policy copy: a source listing older than 24 hours is refused - a copy spreads what the last read saw, so the picture must be current',
+            staleOut != null && !!staleOut.error && /24 hours/.test(staleOut.error), staleOut);
+        oPE.gpResults[oPE.safeNodeDir(idS)] = { values: valsC, listTime: new Date(Date.now() - 3600000).toISOString() };
         var savedGAT2 = oPE.db.GetAllType;
         oPE.db.GetAllType = function (t, cb) { cb(null, []); };
         var savedGet = oPE.db.Get;
@@ -11727,14 +11802,21 @@ steps.push(function (next) {
         oPE.gpDispatch = savedD2;
         oPE.db.Get = savedGet;
         oPE.db.GetAllType = savedGAT2;
+        oPE.db.Get = savedGet3;
         var cond = {
             started: outC != null && outC.started === 1, values: outC != null && outC.values === 21,
-            runs: outC != null && outC.runs === 2, kinds: outC != null && outC.skippedKinds === 1,
+            blocked: outC != null && outC.blocked === 1, notDefined: outC != null && outC.notDefined === 1,
             runsAfterStart: runsAfterStart === 1, sent: sentK.join(',') === 'copy:copytgt,copy:copytgt,list:copytgt',
             copyGone: oPE.peCopy[idT] == null
         };
-        check('v7.3.47 policy copy: 21 machine values are planned into 2 runs of at most 20, the runs chain per target, per-user and binary values are skipped, and the values are read back when the copy completes',
-            cond.started && cond.values && cond.runs && cond.kinds && cond.runsAfterStart && cond.sent && cond.copyGone, JSON.stringify(cond) + ' / ' + JSON.stringify(outC) + ' / ' + JSON.stringify(sentK));
+        check('v8.0.0 policy copy: values are planned PER TARGET against its own definitions (21 written), the blocklisted value is counted and never written, the value the target does not define is skipped, and the runs chain per target',
+            cond.started && cond.values && cond.blocked && cond.notDefined && cond.runsAfterStart && cond.sent && cond.copyGone, JSON.stringify(cond) + ' / ' + JSON.stringify(outC) + ' / ' + JSON.stringify(sentK));
+        // a device VALUE that becomes a storage KEY (the category name) is refused when it is a prototype trap
+        var idTrap = 'node//cattrap';
+        oPE.peStoreCategoryCatalogue(idTrap, '__proto__', [{ name: 'P', display: 'P', admx: 'a', pclass: 'Machine', key: 'k', valueNames: [], options: [] }], '2026-12-16T09:00:00Z');
+        var trapTree = oPE.peLoadTreeFile(idTrap) || { categories: {} };
+        check('v8.0.0 the storage-key rule: a category name a device answered is never stored under a prototype-trap key',
+            Object.keys(trapTree.categories || {}).indexOf('__proto__') < 0 && Object.keys(trapTree.categories || {}).length === 0, Object.keys(trapTree.categories || {}).join(','));
     })();    // 16. bulk read (v7.2.2): where one policy is set across the selection, from the stored listings only
     oPE.gpResults[oPE.safeNodeDir(PEN)] = { values: [{ path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', value: '0', kind: 'dword', hive: 'hklm' }] };
     oPE.gpResults[oPE.safeNodeDir(PEW)] = { values: [] };

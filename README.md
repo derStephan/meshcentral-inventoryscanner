@@ -326,6 +326,14 @@ The details and the threat models are in [SECURITY.md](SECURITY.md). In short:
   disable its last administrator, not touch an operating-system task, and not change the interface that carries its
   default route without that acknowledgement.
 * **Admin-only everywhere**, and every changing request must come from the plugin's own page.
+* **A device can lie, but its lies stay bounded** (v8.0.0): every device answer passes one allowlist gate (unknown
+  fields are dropped and counted, prototype-trap keys are removed, sizes are bounded); a device that keeps
+  answering outside the list is put on hold - its automatic collections pause, the hold is visible and
+  releasable in the Manage dialog, and a manual action is never blocked. What a device reported never becomes a
+  write to another device unchecked: policy copy is planned per target against each target's own ADMX
+  definitions, and the settings that hand a machine to an attacker (`AlwaysInstallElevated`, UAC off, Defender
+  off) are refused for every SET this plugin writes - device-sourced or admin-typed. Removing them is always
+  allowed.
 * Deployed packages are verified by SHA-256 **on the device** before they run.
 
 ---

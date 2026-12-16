@@ -79,6 +79,14 @@
             } else if (d.heldBy) {
                 b += '<div class="hint">Another task holds this device (<code>' + esc(d.heldBy) + '</code>). A collection waits for it instead of interrupting it: one agent runs one command session at a time.</div>';
             }
+            // v8.0.0, issue #28: the device is on the answer-gate hold - visible here, releasable here. The hold
+            // blocks only the AUTOMATIC collections; every manual Read button of every engine stays usable.
+            if (d.gateHold && d.gateHold.held) {
+                var mins = Math.max(0, Math.round((new Date(d.gateHold.until).getTime() - Date.now()) / 60000));
+                b += '<div style="margin-top:8px;border:1px solid #a33;padding:6px;border-radius:6px"><b style="color:#a33">This device is on hold: its answers to this server were refused ' + esc(String(d.gateHold.count || '')) + ' time(s) in 24 hours, so the automatic collections pause until ' + esc(new Date(d.gateHold.until).toLocaleString()) + ' (' + esc(String(mins)) + ' min).</b>'
+                    + '<div class="hint" style="margin-top:2px">The device keeps its last stored data; the manual Read buttons of the engines are NOT blocked. If this device is compromised, remove it from MeshCentral; if the refusals were a one-off (an agent upgrade, a broken answer), release it here.</div>'
+                    + '<button class="small" style="margin-top:4px" data-icact="releasehold" data-id="' + id + '">Release the hold</button></div>';
+            }
 
             if (!last) {
                 b += '<div class="hint" style="margin-top:8px">This device has never been collected by this automation. Whatever the other branches show came from a <em>Read</em> button of that engine or from a bulk run of it.</div>';
@@ -145,6 +153,14 @@
                 return;
             }
             if (act === 'icrefresh') { dlLoadDlg(id, true); return; }
+            if (act === 'releasehold') {
+                post('ic_release_hold', { nodeId: id }).then(function (d) {
+                    if (d.error) { dlSay(d.error, false); return; }
+                    dlSay(d.released ? 'The hold is released - the automatic collections run on this device again.' : 'The device was not on hold.', true);
+                    dlLoadDlg(id, true);
+                }).catch(function (e) { dlSay(e.message, false); });
+                return;
+            }
         }
 
         /** @brief The bulk pane's live part: what one run would collect, straight from the server, plus what is

@@ -830,6 +830,46 @@ Please report security vulnerabilities by opening an issue.
 
 ---
 
+## The fleet-write boundary (v8.0.0, issue #28)
+
+The plugin steers a whole fleet, so one question is a security question: **what may a device - possibly a
+compromised one - send to the server, and what can its data do to other devices?** Three mechanisms answer it.
+
+**1. The answer gate.** Every device answer passes ONE gate (in the shared decoder): a per-engine schema of the
+top-level fields the server accepts - a field that is not on the list is **dropped, never stored, and counted**;
+prototype-trap keys (`__proto__`, `constructor`, `prototype`) are removed anywhere inside an answer; strings,
+arrays, object key counts and nesting depth are bounded. What was refused is logged per device (field names
+only, never values) and counted. The gate limits the FORM of what is stored - it cannot prove that the CONTENT
+is true, and it does not try to: wrong data stays visible as that device's data.
+
+**2. The hold.** Five refused answers within 24 hours put a device **on hold for 24 hours**: its automatic
+collections are refused (information collection, logs, licenses, the winget connect queue, the collector hooks,
+the gpupdate timer), the device keeps its last stored data, and the hold is visible and releasable in the Manage
+dialog. **A manual action is never blocked** - a compromised device cannot use the hold to hide from its
+administrator.
+
+**3. The fleet-write boundary.** Data a device REPORTED must never become a write to ANOTHER device unchecked:
+* A short **blocklist** refuses every SET of a setting that hands the machine to an attacker -
+  `AlwaysInstallElevated`, UAC off (`EnableLUA = 0`, silent elevation, prompt spoofing), Defender off - whether
+  the value came from a device answer or was typed by an admin, per device or fleet-wide. REMOVE is always
+  allowed: the repair direction stays open. The apply-script builder refuses a blocked op as its last line, so
+  no writer can bypass the list.
+* **Policy copy is planned per target**: a value is written only to a device that defines it in its own ADMX
+  files, and only with a value that definition declares; everything else is skipped with the reason, never
+  written. A compromised source can therefore inject nothing a target has not declared itself. The source's
+  listing must be younger than 24 hours.
+
+**Platform facts (verified against the MeshCentral source, the open question of issue #28):** an authenticated
+agent can send only a fixed set of actions to the server (`msg`/`software` - routed to the plugin and browser
+channels - `coreinfo`, `smbios`, `netinfo`, `sysinfo`, `iplocation`, `log`, `diagnostic`, `ping`/`pong`), and
+every one of them touches only that agent's OWN records or answer channels; an agent cannot call the plugin's
+admin routes, cannot change its group on an existing device record, and cannot redirect the server. There is
+**no per-agent certificate revocation**: deleting a device re-creates its record on the next connect (the node
+identity IS the agent's key pair), so a stolen agent identity is handled by re-installing the agent (new
+identity) - and until then, the mechanisms above bound what its lies can do to the rest of the fleet.
+
+---
+
 ## Audit History
 
 | Date | Auditor | Scope | Result |

@@ -3369,3 +3369,40 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   refuses an unusable section in the page.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.52 -> 7.5.0).
+
+(this release) v8.0.0: the fleet-write boundary - a compromised device can no longer lie its way into other devices (issue #28)
+
+- The answer gate (issue #28): ONE schema per marker of the top-level fields every engine accepts, enforced at
+  the ONE place every answer passes (the shared decoder in lib/winget.js). A field an engine does not list is
+  DROPPED, never stored, and the drop is counted for the device; prototype-trap keys (__proto__, constructor,
+  prototype) are removed anywhere inside an answer - the lost-row class of v6.9.0 is now one rule instead of a
+  fix per engine; strings, arrays, object key counts and nesting depth are bounded. The schemas are derived
+  from the fields the engines actually read, so nothing an engine uses can be lost.
+- The hold (built here by decision, it was "rule only" in the issue): five refused answers within 24 hours put
+  a device on hold for 24 hours - its automatic collections are refused (information collection, logs,
+  licenses, the winget connect queue, the collector hooks, the gpupdate timer), the device keeps its last
+  stored data, the hold is visible in the Manage dialog's Information-collection branch and releasable there
+  with a button (logged with the admin's name). A manual Read button is NEVER blocked: a compromised device
+  cannot use the hold to hide from its administrator.
+- The blocklist of the fleet-write boundary: a SET of a setting that hands the machine to an attacker is
+  refused everywhere this plugin writes policy values - AlwaysInstallElevated, UAC off (EnableLUA = 0, silent
+  elevation, prompt spoofing), Defender off - device-sourced or admin-typed, per device or fleet; REMOVE is
+  always allowed (the repair direction). The refusal names the reason; the apply-script builder refuses a
+  blocked op as its last line, so no future writer can bypass it.
+- Policy copy is planned PER TARGET (issue #28 rule 1): a value is written only to a device that defines it
+  itself, and only with a value the target's own ADMX definition allows - a compromised source can inject
+  nothing a target has not declared itself. The source listing must be younger than 24 hours, and the copy
+  reports what was written, skipped (not defined / value not declared / kind differs) and blocked.
+- The open platform question of issue #28 is answered in the issue with the verified MeshCentral source facts
+  (agents/...): an authenticated agent can only act on its OWN records and answer channels; there is no
+  per-agent certificate revocation - deleting a device re-creates its record on the next connect (with the
+  group the agent claims), so a stolen agent identity must be handled by re-installing the agent (new
+  identity), and the plugin-side boundary of this release is what bounds the damage it can do meanwhile.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1757 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: the gate drops an unknown field and counts it, a prototype-trap key is removed before any store, five
+  refusals hold the device and the release clears it (the held device's automatic winget queue is refused),
+  the blocklist refuses the machine-handover SETs with their reason while the healthy values and REMOVE pass,
+  policy copy plans per target (21 values written, the blocklisted and the undeclared skipped, a stale source
+  refused), and a category name is never stored under a prototype-trap key.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.5.0 -> 8.0.0).
