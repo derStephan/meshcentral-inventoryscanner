@@ -832,14 +832,14 @@ Please report security vulnerabilities by opening an issue.
 
 ## Audit History
 
-| Date | Auditor | Model | Scope | Result |
-|------|---------|-------|-------|--------|
-| 2026-11-06 | AI (opencode) | NVIDIA Nemotron 3 550B A55B | Formal & functional verification (v2.x) | 1 bug fixed, dead code removed |
-| 2026-11-11 | AI (opencode) | Claude Opus 5.5 | Independent full audit of v3.0.0: server, agent scripts, update/uninstall, OWASP Top 10, texts, docs, tests | 17 findings, all fixed in v3.0.1 |
-| 2026-11-13 | GitHub Code Scanning (CodeQL, javascript-typescript) | - | Whole JS tree of v4.2.1 | 1 alert (`js/bad-tag-filter`, tools/check.js) - fixed in v4.2.2 |
-| 2026-11-14 | AI (opencode) | Claude Opus 5.5 | Independent full audit of v4.2.2: server, agents, winget/OS/deploy scripts (Windows + Linux), OWASP Top 10, tests, GitHub Actions, texts, docs | 10 findings + 7 test/CI + 10 text, all fixed in v4.3.0 |
-| 2026-11-14 | Follow-up (Claude Opus 5.5) + GitHub Code Scanning | - | DLL planting next to the deploy installer; CodeQL `js/bad-tag-filter` #3 in tools/check.js | both fixed in v4.3.1 |
-| 2026-11-25 | AI (opencode) | Claude Opus 5.5 | Independent full audit of v5.5.0: server, agent scripts (executed on Windows 11), update/uninstall/delete paths, OWASP Top 10, texts, docs, the test suite itself | 5 functional + 4 security + 2 hardening findings, all fixed in v5.5.1 |
+| Date | Auditor | Scope | Result |
+|------|---------|-------|--------|
+| 2026-11-06 | AI (opencode) | Formal & functional verification (v2.x) | 1 bug fixed, dead code removed |
+| 2026-11-11 | AI (opencode) | Independent full audit of v3.0.0: server, agent scripts, update/uninstall, OWASP Top 10, texts, docs, tests | 17 findings, all fixed in v3.0.1 |
+| 2026-11-13 | GitHub Code Scanning (CodeQL, javascript-typescript) | Whole JS tree of v4.2.1 | 1 alert (`js/bad-tag-filter`, tools/check.js) - fixed in v4.2.2 |
+| 2026-11-14 | AI (opencode) | Independent full audit of v4.2.2: server, agents, winget/OS/deploy scripts (Windows + Linux), OWASP Top 10, tests, GitHub Actions, texts, docs | 10 findings + 7 test/CI + 10 text, all fixed in v4.3.0 |
+| 2026-11-14 | Follow-up (AI, opencode) + GitHub Code Scanning | DLL planting next to the deploy installer; CodeQL `js/bad-tag-filter` #3 in tools/check.js | both fixed in v4.3.1 |
+| 2026-11-25 | AI (opencode) | Independent full audit of v5.5.0: server, agent scripts (executed on Windows 11), update/uninstall/delete paths, OWASP Top 10, texts, docs, the test suite itself | 5 functional + 4 security + 2 hardening findings, all fixed in v5.5.1 |
 
 See [AUDIT.md](AUDIT.md) for the detailed reports in chronological order.
 
@@ -847,8 +847,7 @@ See [AUDIT.md](AUDIT.md) for the detailed reports in chronological order.
 
 ## Transparency Note
 
-This plugin was originally created with the assistance of **Qwen 3.6 27B** and **Qwen 3.8 Flash Next** (AI coding
-assistants). Ongoing development is AI-assisted as well - since v5.6.0 (2026-11-26) by **Qwen 3.8 Max**, all via the
-opencode agent; every release is committed under the name of the model that produced it. The 2026-11-06 audit was
-performed by **NVIDIA Nemotron 3 550B A55B**, the 2026-11-11, 2026-11-14 and
-2026-11-25 audits by **Claude Opus 5.5**, all via the opencode agent.
+This plugin is developed with the assistance of AI coding agents (the opencode agent harness). Which model
+produced which release is recorded where the work is verifiable: every commit is authored under the model's
+name, so the commit history shows who wrote what. The audits listed above are dated; their full reports are
+in [AUDIT.md](AUDIT.md), and the same note is machine-readable in `package.json`.

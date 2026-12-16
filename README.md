@@ -70,7 +70,7 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   the only way back to the machine.
 * **License information** - a curated *license type* for every known product, plus an optional read of the license
   keys and the Microsoft activation state for your software CSV.
-* **Group policy on connect** (v7.1.0) - the one feature that changes devices **without a button press**, and
+* **Group policy on connect** - the one feature that changes devices **without a button press**, and
   therefore the one that is off by default. When an agent of a device group you selected connects, the Windows
   policy values you saved are written to that device, and `gpupdate /force` runs there only after a write that
   succeeded. You choose the groups and the values; at most 20 values; a list with one unusable value is refused
@@ -78,91 +78,46 @@ internally is in [AGENTS.md](AGENTS.md), the security guarantees in [SECURITY.md
   group-policy log. Switching it on asks for confirmation. Settings > General shows the switch and the list.
 * **Asset-management connector** - optionally push your inventory to an external REST system (generic mapping, or
   presets for Jira and Snipe-IT). Off by default; the only feature that ever sends data off the server.
+* **Printers** - see what a device prints through and change it: printers with driver, port, share, state and
+  configuration, every port, every installed driver, and the connections and default printers of the signed-in
+  accounts (Windows and Linux CUPS). Add, change, rename, delete, share or unshare a printer, add or delete a
+  port, write the default configuration - in the device's **Manage** dialog and as two bulk options. Deleting is
+  offered because every field of a printer is captured by one read, so the result names what to create again; a
+  printer with queued jobs is never deleted, a connection to another machine's share is never changed, and
+  **no driver is ever installed** - the form offers the drivers the device reports.
+* **Device templates** - store what a new device should have and push it in one run: packages from the installer
+  library plus configuration in eight areas. Under **Devices > Templates** and as one bulk option. A template is
+  **additive only** (it never deletes, stops or removes anything, and it carries no password), it bypasses no
+  guard - each section runs through the engine that owns it, with that engine's own checks on the device - and
+  every operation it does not allow is listed in the editor **with the reason**. The sections run one at a time
+  per device, and a package that has left the library refuses the whole apply, naming it.
+* **One automation for every collection** - eleven read-only collections (startup programs, services, shared
+  folders, network, scheduled tasks, printers, accounts, logs & events, policy values, restrictions, license
+  keys) can run on a schedule instead of by hand. One interval plus a selection of what that run performs, under
+  **Settings > General**, off by default. A device is collected once per pass, the collections run **one at a
+  time** at a lowered process priority on the device, and each one is executed by the engine that owns it - a
+  scheduled run is indistinguishable from pressing that engine's own Read button. Nothing is ever written on a
+  device.
+* **Everything the device dialog does, flipped** - the by-name views under **Devices > Bulk operations** turn the
+  fleet around: instead of picking devices and then an action, you pick a NAME and get the devices that have it.
+  Eleven listings are grouped this way (accounts, profiles, startup entries, services, tasks, shares, printers,
+  network adapters, routes, policy values, restriction rules), and each row says how many devices reported it,
+  how many are online, and **which facts differ between them** - a name is never the same object twice. A run
+  addresses every device by the identity its own listing reported, goes through the engine that owns the
+  operation (so every device-side guard still runs), and building the view sends nothing to any agent. What is
+  deliberately NOT offered by name is listed in the pane with its reason.
+* **Windows privacy management** - the privacy-relevant group policies of a Windows device, shown as
+  **everything that device's own Administrative Templates define**: browse one of its categories and the pane
+  lists every policy in it with the values its definition declares, what this machine has right now, and a
+  write/remove pair. Beside them, **46 curated recommendations** in five groups mark the plugin's opinion - a
+  researched subset, not a limit. The authority is **the device, not a downloaded tweak list**, so the inventory
+  cannot go stale with a Windows update: a policy a build no longer defines is reported, never written to a
+  guessed path, and a value the definition does not declare cannot be written at all. Writing goes through the
+  group-policy engine, which re-checks the two roots on the device and reports the previous value of every
+  change; *remove* gives a setting back to the Windows default. What the curation decided AGAINST is listed with
+  its reason. Per device, in bulk, and through a device template.
 
 ---
-
-* **Printers** - see what a device prints through and change it: on Windows every printer with its driver,
-port, share, state, queue depth and default configuration, every port, every installed driver, and the
-connections and default printers of the signed-in accounts; on Linux the CUPS queues with their device URI,
-state and options. Add, change, rename, delete, share or unshare a printer, add or delete a port, write the
-default configuration and (on Linux) stop or resume a queue - in the device's **Manage** dialog under
-*Printing*, and as **two** options under **Devices > Bulk operations** (read the printers of many devices,
-write **one** definition to many devices). Deleting is offered because every field of a printer is captured
-by one read, so the result names what to create again; a printer with jobs in its queue is never deleted, a
-connection to another machine's share is never changed (the agent runs as a service, so a user's connection
-and a user's default printer are not its to change), and **no driver is ever installed** - the form offers
-the drivers that device reports. A device without CUPS says so instead of showing an empty list.
-* **Device templates** - store what a new device should have and push it in one run: packages from the
-installer library plus configuration in eight areas (startup programs, services, shared folders, network
-settings, scheduled tasks, printers, group policies, software restrictions). Under **Devices > Templates**, and as one
-option under **Devices > Bulk operations**. A template is **additive only**: it never deletes, stops,
-restarts or removes anything, and it carries no local account and no password - every operation it does not
-allow is listed in the editor **with the reason**, so nothing disappears silently. It bypasses no guard
-either: each section is run by the engine that owns it, with that engine's own checks on the device, and the
-sections run one at a time per device (an agent runs one command session at a time), the slow policy engines
-last. The packages are handed to the deployment engine once every device run has finished, so an installer
-that restarts the machine cannot lose the configuration. A package that has left the library makes the whole
-apply refuse, naming it - a template never silently installs less than it says.
-
-- **One automation for every collection** (v6.8.0): eleven read-only collections - startup programs, services,
-  shared folders, network configuration, scheduled tasks, printers, local accounts, logs & events, group policy
-  values, software restrictions and license keys - can be collected on a schedule instead of by hand. One
-  interval plus a selection of what that run performs, both under **Settings > General**, off by default.
-  A device is collected once per pass and the collections run **one at a time**, because an agent runs one
-  command session at a time and because a collection is background work on somebody else's machine: the
-  cheap engines first, the two Windows policy engines after them, the license read last (18 of the ~26
-  seconds a full collection costs, measured), two devices at a time, and **every read at a lowered process
-  priority on the device**. Each collection is executed by the engine that owns it, so a scheduled run is
-  indistinguishable from pressing that engine's own Read button. A collection that already has its own
-  schedule keeps it - one automation per collection, and the panel says which one is running it. Nothing is
-  ever written on a device, and the six read-only runs that are deliberately not part of a collection
-  (gpresult, the AppLocker test, gpupdate, the Windows Update diagnose, the PC reset check and the core
-  software inventory, which has its own interval) are listed with their reasons in the panel.
-
-- **Everything the device dialog does, flipped** (v6.9.0): under **Devices > Bulk operations** the by-name views
-  turn the fleet around - instead of picking devices and then an action, you pick a NAME and get the devices that
-  have it. Each by-name option sits in the group of the thing it flips (accounts, network, startup, services,
-  shares, printers, policy and restrictions), so there is no separate by-name group to search. "If we have smith on 3 devices, show user smith with its 3
-  devices, and then all the options of the devices tab for user smith on all devices." Eleven listings
-  are grouped this way: local accounts, profile directories, startup entries (the OneDrive case),
-  services, scheduled tasks and cron jobs, shares, printers, network adapters, routes, group-policy
-  values and restriction rules. Each row says how many devices reported that name, how many are online,
-  and **which facts differ between them** - because a name is never the same object twice: `smith` on
-  three machines are three accounts with three SIDs, one startup entry has another path and another
-  bitness on each, one share points at another folder. A run addresses every device by the identity ITS
-  OWN listing reported, never by the name you clicked, and it goes through the engine that owns the
-  operation - so every device-side guard still runs, and a device that trips one reports a refusal
-  instead of stopping the others. Building the view sends nothing to any agent: it reads what the
-  engines already stored, and it says how many devices were never listed at all. An operation that
-  destroys something (deleting an account or a profile, removing a route or a policy value) needs the
-  NAME typed in addition to the acknowledgement. What is deliberately NOT offered by name is listed in
-  the pane with its reason - a share delete, because one name is five different folders; a task `run`,
-  because it starts one program on every device at the same moment; a static address, because it belongs
-  to exactly one machine.
-
-- **Windows privacy management** (v6.10.0, reworked v6.10.1): the privacy-relevant group policies of a Windows
-  device, shown as **everything that device's own Administrative Templates define** - browse one of its
-  categories (the same names `gpedit.msc` uses) and the pane lists every policy in it with the values its own
-  definition declares, what this machine has right now, and a write/remove pair. Beside each policy the plugin
-  has an opinion about, that opinion is marked: **46 curated recommendations** in five groups, each with what it
-  does, which value is advised, and what to watch out for (a value that only works on Enterprise editions, a
-  force-deny that breaks every video call). The recommendations are a researched **subset, not a limit** - the
-  other policies are settable too, and always were through the *Policy values* branch. The authority is
-  **the device, not a downloaded tweak list**, so the inventory cannot go stale
-  with a Windows update: on a real Windows 11 the 224 definition files hold 3560 policies, 98.6 % of their
-  registry keys are under the two roots this plugin may write, and 309 of them are privacy-relevant and
-  machine-scope - including `LetAppsAccessSystemAIModels` and `LetAppsAccessHumanPresence`, which no static list
-  from 2024 contains. A policy a build no longer defines is **reported, never written to a guessed path**, and
-  a value that the definition does not declare cannot be written at all. The coverage line states the gap as ONE
-  number - how many privacy policies this build has against how many this plugin has an opinion about - with the
-  categories nobody curated yet behind a button instead of as a wall of text; they are not blocked, they just
-  have no recommendation attached. Writing goes through the group-policy engine, which re-checks the two
-  roots on the device and reports the previous value of every policy it changes, so each change can be undone -
-  and *remove* gives a setting back to the Windows default, which is not the same as setting it to zero. Per
-  device, in bulk, and through a device template. What the curation decided AGAINST is listed with its reason,
-  including three policies Microsoft documents as deprecated, the list policies that cannot be expressed as one
-  value, four names that do not exist on current builds at all, and one whose name reads like privacy and whose
-  effect is the opposite: hiding the diagnostic-data viewer from the user.
 
 ## How the panel is organised
 
@@ -430,12 +385,11 @@ npm test       # consistency checks + behavioural tests + view render tests
 
 ## Transparency Note
 
-This plugin was originally created with the assistance of **Qwen 3.6 27B**, **Qwen 3.8 Flash Next**, and **Qwen 3.8 Max** (AI coding
-assistants). The 2026-11-06 audit was performed by **NVIDIA Nemotron 3 550B A55B**, the 2026-11-11, 2026-11-14 and
-2026-11-25 audits by **Claude Opus 5.5**, all via the opencode agent. Every release is committed under the name of the
-model that produced it, so the [commit history](https://github.com/derStephan/meshcentral-inventoryscanner/commits/main)
-shows who wrote what. The audit reports are published in full in **[AUDIT.md](AUDIT.md)**; the same note is in
-[SECURITY.md](SECURITY.md) and machine-readable in `package.json`.
+This plugin is developed with the assistance of AI coding agents (the opencode agent harness). Which model
+produced which release is recorded where the work is verifiable: every commit is authored under the model's
+name, so the [commit history](https://github.com/derStephan/meshcentral-inventoryscanner/commits/main) shows
+who wrote what. The audits are dated in [SECURITY.md](SECURITY.md) and published in full in
+**[AUDIT.md](AUDIT.md)**; the same note is machine-readable in `package.json`.
 
 ## License
 

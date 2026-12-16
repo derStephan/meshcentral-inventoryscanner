@@ -3,12 +3,16 @@
 This file contains every audit of the plugin in **chronological order**. Each audit is kept unchanged as it was
 written; later audits refer back to earlier ones instead of rewriting them.
 
-| # | Date | Auditor / model | Plugin version audited | Result |
-|---|------|-----------------|------------------------|--------|
-| 1 | 2026-11-06 | AI (opencode), NVIDIA Nemotron 3 550B A55B | 2.x (pre-3.0) | 1 bug fixed, dead code removed |
-| 2 | 2026-11-11 | AI (opencode), Claude Opus 5.5 | 3.0.0 | 17 findings, all fixed -> **3.0.1** |
-| 3 | 2026-11-14 | AI (opencode), Claude Opus 5.5 | 4.2.2 | 2 high, 4 medium, 4 low + tests/CI/texts, all fixed -> **4.3.0**; 2 follow-up fixes -> **4.3.1** |
-| 4 | 2026-11-25 | AI (opencode), Claude Opus 5.5 | 5.5.0 | 2 high, 5 medium, 6 low + tests/CI/texts/docs, all fixed -> **5.5.1** |
+| # | Date | Auditor | Plugin version audited | Result |
+|---|------|---------|------------------------|--------|
+| 1 | 2026-11-06 | AI (opencode) | 2.x (pre-3.0) | 1 bug fixed, dead code removed |
+| 2 | 2026-11-11 | AI (opencode) | 3.0.0 | 17 findings, all fixed -> **3.0.1** |
+| 3 | 2026-11-14 | AI (opencode) | 4.2.2 | 2 high, 4 medium, 4 low + tests/CI/texts, all fixed -> **4.3.0**; 2 follow-up fixes -> **4.3.1** |
+| 4 | 2026-11-25 | AI (opencode) | 5.5.0 | 2 high, 5 medium, 6 low + tests/CI/texts/docs, all fixed -> **5.5.1** |
+
+Which model produced which release is recorded where the work is verifiable: every commit is authored under
+the model's name (see the commit history). The per-audit reports below are kept unchanged as they were
+written, so they still name the model that performed the audit on its date.
 
 Between audit 1 and audit 2 the plugin grew from ~3,000 to ~4,900 lines (v2.1 - v3.0.0: winget updater with
 per-package update/uninstall, remote CPE table, automatic product matching, driver/firmware category, hot reload).
