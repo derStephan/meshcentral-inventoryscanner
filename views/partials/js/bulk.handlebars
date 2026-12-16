@@ -226,6 +226,7 @@
                     + '<span class="hint">applies what the domain and the local machine define - on a domain member the domain wins.</span></div>';
             } else if (key === 'pbaseline') {
                 extra = '<div id="bkPbState" class="hint">loading the baselines...</div>'
+                    + '<div id="bkPbConnect"></div>'
                     + '<div id="bkPbEditor" style="margin-top:8px"></div>'
                     + '<div id="bkPbRegister" style="margin-top:10px"></div>';
             } else if (key === 'fwapply') {
@@ -371,7 +372,7 @@
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
                 case 'srlist': return 'Runs the READ-ONLY listing on every selected online Windows device and stores one answer per device: the software restriction policy with every rule (level, pattern or hash, description, when it was changed), the AppLocker policy with its rules and enforcement modes, the state of the AppID service that enforces AppLocker, and the recent enforcement events. About two seconds per device. Nothing is changed.';
                 case 'gptree': return 'Shows the whole policy tree of one device - every policy it reports, grouped by its categories - and writes one value of one policy to the selected devices that report it. A policy is writable only where the device declares it, so the editor shows what a domain policy editor shows, and writes only where the device has the key. Devices that do not report the policy are skipped with the reason. One value per run, and each change names the value it replaced in the group-policy log.';
-                case 'pbaseline': return 'A stored set of expected policy values - the plugin\'s GPO. Save a set of policies with the values they should have, CHECK it across the selected devices (expected vs current per device, with the location, no device traffic), and APPLY it to the selection: one run per device through the same validated chain as every policy write, so the blocklist and the per-device resolution of issue #28 apply automatically. A device a baseline entry cannot reach is skipped with the reason, and the drift closes as the read-backs come in.';
+                case 'pbaseline': return 'A stored set of expected policy values - the plugin\'s GPO. Save a set of policies with the values they should have, CHECK it across the selected devices (expected vs current per device, with the location, no device traffic), and APPLY it to the selection: one run per device through the same validated chain as every policy write, so the blocklist and the per-device resolution of issue #28 apply automatically. Since v8.6.0 a baseline can also be ENFORCED ON CONNECT - the standing rule that writes it to every Windows device of the chosen groups whenever its agent connects, the way a domain GPO re-applies itself. A device a baseline entry cannot reach is skipped with the reason, and the drift closes as the read-backs come in.';
                 case 'fwapply': return 'Writes the curated Windows Firewall recommendations to every selected online Windows device, one run per device: the firewall stays on and loud, the inbound exceptions a workstation does not need stay closed. Every recommendation is validated against the device\'s own definitions by the group-policy engine, and the blocklist of issue #28 is enforced. A recommendation with a caveat in its own text may not fit every fleet - read it before applying.';
                 case 'peexport': return 'Reads the stored policy configuration and answers it as one JSON object - the policy values the device reported under the two roots, with the policy name from the catalogue where one declares the value. The export carries a version marker and never contains a secret or inventory data. Save the file; importing it on another server creates a baseline from it.';
                 case 'peimport': return 'Validates a policy export against the policy catalogue and stores the usable entries as a NEW baseline. The import writes nothing to any device: applying the baseline is the separate, acknowledged step through the Policy baseline register. One unusable entry does not refuse the whole import - the usable entries are stored and the skipped count is reported.';
@@ -805,8 +806,9 @@
             }).catch(function (e) { showMsg('bkMsg', e.message, false); });
         }
 
-        /** @brief The policy baseline (v8.3.0, issue #33): the stored expectations, the editor and the register. */
-        var pbState = { baselines: [], selected: '', editing: null, entries: [], check: null, checkId: '' };
+        /** @brief The policy baseline (v8.3.0, issue #33): the stored expectations, the editor and the register.
+         *  Since v8.6.0 the store also answers the connect rule (which baseline is enforced on connect). */
+        var pbState = { baselines: [], selected: '', editing: null, entries: [], check: null, checkId: '', connect: { baselineId: '', meshes: [], desiredOnConnect: false } };
 
         /** @brief Load the stored baselines and paint the editor + register. */
         function pbLoadBaselines() {
@@ -815,6 +817,7 @@
             st.textContent = 'loading...';
             post('pb_list', {}).then(function (d) {
                 pbState.baselines = (d && d.baselines) || [];
+                pbState.connect = (d && d.connect) || { baselineId: '', meshes: [], desiredOnConnect: false };
                 if (pbState.selected && !pbState.baselines.some(function (x) { return x.id === pbState.selected; })) { pbState.selected = ''; }
                 pbPaint();
             }).catch(function (e) { st.textContent = 'Failed to load the baselines: ' + e.message; });
@@ -835,6 +838,22 @@
             st.innerHTML = h;
             var pick = $('bkPbPick');
             if (pick) { pick.addEventListener('change', function () { pbState.selected = pick.value; pbState.check = null; pbPaint(); }); }
+            // the connect rule (v8.6.0): ONE baseline enforced on connect, its device groups, the desired state
+            var enBox = $('bkPbConnect');
+            if (enBox) {
+                var en = pbState.connect || { baselineId: '', meshes: [], desiredOnConnect: false };
+                var enBase = (en.baselineId !== '') ? pbState.baselines.filter(function (x) { return x.id === en.baselineId; })[0] : null;
+                var enH = '<div style="border:1px solid ' + (enBase ? '#1d7a3a' : '#d0d7e2') + ';border-radius:6px;padding:8px;margin-top:8px">';
+                if (enBase) {
+                    enH += '<b style="color:#1d7a3a">Enforced on connect:</b> ' + esc(enBase.name) + ' <span class="hint">for ' + en.meshes.length + ' device group(s) - every Windows device of those groups gets this baseline written when its agent connects (at most once an hour, gpupdate only after a successful write, per-device validation and blocklist as for every apply).</span>'
+                        + ' <button class="small red" data-bkact="pbenforcestop" data-help="bk.pbenforcestop">Stop enforcing</button>';
+                } else {
+                    enH += '<span class="hint">Not enforced on connect. Select a baseline above, tick the LOCATIONS it should cover, then press <b>Enforce on connect</b> - the standing rule follows the group, so a newly installed device of the group is covered from its first connect.</span>'
+                        + (pbState.selected ? ' <button class="small" data-bkact="pbenforce" data-help="bk.pbenforce">Enforce on connect</button>' : '');
+                }
+                enH += '<div style="margin-top:6px"><label><input type="checkbox" data-bkact="pbdesiredchk" data-help="bk.pbdesired"' + (en.desiredOnConnect ? ' checked' : '') + '> also re-apply the values the policy editor wrote on each device (desired state)</label></div></div>';
+                enBox.innerHTML = enH;
+            }
             if (pbState.editing != null) {
                 var e = '<div style="border:1px solid #d0d7e2;border-radius:6px;padding:8px">'
                     + '<div class="mbar"><input id="bkPbName" type="text" class="filter-input" style="min-width:200px" placeholder="baseline name" value="' + esc(pbState.editing.name || '') + '">'
@@ -939,6 +958,50 @@
                 pbState.check = d; pbState.checkId = id;
                 pbPaint();
             }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Enforce the selected baseline on connect (v8.6.0): the scope is the ticked LOCATIONS. */
+        function pbEnforce() {
+            var id = pbState.selected;
+            if (!id) { showMsg('bkMsg', 'Choose a baseline first.', false); return; }
+            var b = pbState.baselines.filter(function (x) { return x.id === id; })[0];
+            if (!b) { return; }
+            var sel = dpSelection('bkTargetBody');
+            var meshes = sel.meshIds || [];
+            if (!meshes.length) { showMsg('bkMsg', 'Tick at least one LOCATION first - the standing rule follows the device groups, not the devices of today.', false); return; }
+            if (!window.confirm('Enforce "' + b.name + '" on connect?' + String.fromCharCode(10) + String.fromCharCode(10) + 'Every Windows device of the ' + meshes.length + ' ticked location(s) gets this baseline written whenever its agent connects - without a button press. At most once an hour per device, gpupdate only after a successful write, per-device validation and the blocklist as for every apply.')) { return; }
+            post('pb_enforce', { baselineId: id, meshes: meshes.join(','), desiredOnConnect: (pbState.connect && pbState.connect.desiredOnConnect) ? 'true' : 'false' }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                pbState.connect = d.connect;
+                showMsg('bkMsg', 'Enforced on connect: "' + b.name + '" for ' + ((d.connect || {}).meshes || []).length + ' group(s).', true);
+                pbPaint();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Stop the connect enforcement (nothing is written on connect any more). */
+        function pbEnforceStop() {
+            post('pb_enforce', { baselineId: '', meshes: '', desiredOnConnect: 'false' }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                pbState.connect = d.connect;
+                showMsg('bkMsg', 'The connect enforcement is stopped.', true);
+                pbPaint();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief The desired-state switch of the connect rule (the checkbox in the enforcement box). */
+        function pbDesiredChk(el) {
+            var on = !!el.checked;
+            var c = pbState.connect || { baselineId: '', meshes: [] };
+            if (on && c.baselineId === '' && (!c.meshes || c.meshes.length === 0)) {
+                el.checked = false;
+                showMsg('bkMsg', 'Enforce a baseline first - the desired state runs inside the same connect rule and needs its group scope.', false);
+                return;
+            }
+            post('pb_enforce', { baselineId: c.baselineId || '', meshes: (c.meshes || []).join(','), desiredOnConnect: on ? 'true' : 'false' }).then(function (d) {
+                if (d.error) { el.checked = !on; showMsg('bkMsg', d.error, false); return; }
+                pbState.connect = d.connect;
+                showMsg('bkMsg', on ? 'The values the policy editor wrote re-apply on connect.' : 'The desired state no longer re-applies on connect.', true);
+            }).catch(function (e) { el.checked = !on; showMsg('bkMsg', e.message, false); });
         }
 
         /** @brief Export the policy values of the first selected device (the "GPO backup", v8.5.0). */
@@ -1087,6 +1150,9 @@
             else if (act === 'pbsave') { pbSaveBaseline(); }
             else if (act === 'pbaddentry') { pbAddEntryRow(); }
             else if (act === 'pbcheck') { pbCheckBaseline(); }
+            else if (act === 'pbenforce') { pbEnforce(); }
+            else if (act === 'pbenforcestop') { pbEnforceStop(); }
+            else if (act === 'pbdesiredchk') { pbDesiredChk(b); }
             else if (act === 'pbexportdevice') { pbExportDevice(); }
             else if (act === 'pbexportbaseline') { pbExportBaseline(); }
             else if (act === 'pbimport') { pbImport(); }

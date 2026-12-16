@@ -28,7 +28,6 @@
         function setBool(id, val) { var el = $(id); if (el) { el.checked = (val === true || val === 'true'); } }
 
         function loadSettings() {
-            if (typeof peLoad === 'function') { peLoad(); }
             post('get_settings', {}).then(function (data) {
                 if (data.error) { showMsg('settingsMsg', data.error, false); return; }
                 var s = data.settings || {}, src = data.sources || {};
@@ -119,16 +118,8 @@
         }
 
         function doSaveSettings(msgId) {
-            // v8.5.1: ONE Save for the whole page. The enforcement section is saved FIRST when it changed - but a
-            // REFUSAL does not block the regular settings save any more: the settings are saved anyway, and the
-            // enforcement refusal is reported separately, so the admin can fix it without losing the other fields.
-            if (typeof peSaveCore === 'function' && typeof peDirty === 'function' && peDirty()) {
-                peSaveCore(function (ok) {
-                    if (!ok) { showMsg(msgId, 'The enforcement section was NOT saved (see its message above) - the other settings are saved below.', false); }
-                    doSaveSettingsPost(msgId);
-                });
-                return;
-            }
+            // v8.6.0: the connect-enforcement card is gone - its rule lives with the policy baselines
+            // (Bulk operations > Policy baseline), so the page save is the plain settings save again.
             doSaveSettingsPost(msgId);
         }
 

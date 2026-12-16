@@ -3541,3 +3541,31 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
 - Tests: tools/check.js 440 PASS, tools/test-plugin.js 1787 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.0 -> 8.5.1).
+
+(this release) v8.6.0: the connect enforcement lives with the policy baselines - the settings card is gone
+
+- Moved: the "Group policy on connect" settings card (the v7.1.0 standing rule that wrote a saved list of
+  policy definitions to a device whenever its agent connected) is REMOVED from Settings > General. Its rule
+  now lives where the same kind of expectation already lives: Bulk operations > Policy baseline. One baseline
+  can be ENFORCED ON CONNECT (new route `pb_enforce`, the register shows the enforced baseline, its device
+  groups and a Stop button) - the plugin's GPO is now also the plugin's standing GPO rule, in one place.
+- The connect run (`gpoOnConnect`) writes the enforced baseline PER DEVICE through `peWriteFor` - the same
+  validated chain as a baseline apply: an entry the device does not define or declare is skipped with a log
+  line (a device that was never read gets NOTHING until its first policy listing, never a guessed path), the
+  blocklist of issue #28 is enforced by the engine itself, gpupdate follows only a successful write, at most
+  one run per device per hour, and the scope is the device GROUP (a newly installed device of the group is
+  covered from its first connect).
+- The old definition list migrates ONCE (`peBaselineMigrateConnect`): its definitions become a baseline named
+  "Migrated connect enforcement" where the policy catalogue can validate them (the rest is counted in the
+  note, never guessed), the groups and the desired-state switch carry over, the legacy section is switched
+  off and the migrated rule is persisted - an upgrade never silently loses a standing rule.
+- Cleanup: routes `pe_get`/`pe_save` and the `policyEnforce` handlers removed; the Settings page is THREE
+  cards with ONE plain Save again (the v8.5.1 save-gate fix is obsolete with the card gone); the two
+  gpoenforce partials deleted; the panel fixture regenerated (341 ids, 300 help texts).
+- Baseline hardening: `peBaselineCheckEntry` also runs the blocklist of issue #28 at SAVE time, so a baseline
+  that stores a refused SET cannot exist.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1789 PASS + 11 SKIP (new: the connect rule off/on/
+  groups/platform/gap/gpupdate, per-device honesty, pb_enforce, the delete-stops-the-rule rule, the migration
+  round trip), tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.1 -> 8.6.0).

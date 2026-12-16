@@ -47,6 +47,7 @@
   "bkDtState",
   "bkDtSummary",
   "bkDtTemplate",
+  "bkFwState",
   "bkGpHive",
   "bkGpName",
   "bkGpPath",
@@ -61,6 +62,17 @@
   "bkMsg",
   "bkOsRef",
   "bkPane",
+  "bkPbConnect",
+  "bkPbEditor",
+  "bkPbExportOut",
+  "bkPbImportName",
+  "bkPbImportOut",
+  "bkPbName",
+  "bkPbNote",
+  "bkPbPick",
+  "bkPbRegister",
+  "bkPbRows",
+  "bkPbState",
   "bkPrCollate",
   "bkPrColor",
   "bkPrComment",
@@ -207,18 +219,6 @@
   "osLifecycleInfo",
   "osMsg",
   "pageTitle",
-  "peAddBtn",
-  "peDesired",
-  "peEnabled",
-  "peForce",
-  "peGroups",
-  "peMsg",
-  "peNewHive",
-  "peNewName",
-  "peNewPath",
-  "peNewType",
-  "peNewValue",
-  "peRows",
   "pvGapBody",
   "pvNotByBody",
   "refreshLicLogBtn",
@@ -420,18 +420,6 @@
   {
    "head": "What the notify threshold does: after every scan the plugin notifies all site ad",
    "len": 774
-  },
-  {
-   "head": "Off by default. When an agent of a selected device group connects, the Windows p",
-   "len": 1129
-  },
-  {
-   "head": "Device groups that are enforced - none selected means nothing runs:",
-   "len": 67
-  },
-  {
-   "head": "Definitions written on connect (at most 20; the whole list is refused if one is ",
-   "len": 222
   },
   {
    "head": "These logs are written by the plugin on the server . Each line records what the ",
@@ -718,6 +706,18 @@
    "len": 250
   },
   {
+   "head": "Group membership is read and changed on Windows devices here. A Linux device rep",
+   "len": 160
+  },
+  {
+   "head": "never read - no group data of this device is stored yet.",
+   "len": 56
+  },
+  {
+   "head": "Every change asks for the device name. The device itself refuses to touch the ac",
+   "len": 205
+  },
+  {
    "head": "' + (li.enabled ? 'collection enabled' : 'collection is off (Software &gt; Licen",
    "len": 571
   },
@@ -774,6 +774,18 @@
    "len": 121
   },
   {
+   "head": "loading the firewall baseline...",
+   "len": 32
+  },
+  {
+   "head": "Exports the policy configuration of the FIRST selected device (its configured va",
+   "len": 246
+  },
+  {
+   "head": "Imports a policy export: every entry is validated against the policy catalogue a",
+   "len": 232
+  },
+  {
    "head": "The path must be under SOFTWARE\\\\Policies or SOFTWARE\\\\Microsoft\\\\Windows\\\\Curre",
    "len": 481
   },
@@ -828,6 +840,26 @@
   {
    "head": "Policy tree of ' + esc(first.split('/').pop()) + more + '.",
    "len": 58
+  },
+  {
+   "head": "Choose a baseline above or create one. An entry is saved once and can then be ch",
+   "len": 117
+  },
+  {
+   "head": "' + esc(r.location || '') + '",
+   "len": 29
+  },
+  {
+   "head": "' + c.entries + ' entr(ies) across ' + (c.rows || []).length + ' device(s) - com",
+   "len": 409
+  },
+  {
+   "head": "\"not defined\" means the device does not report that policy - it cannot be writte",
+   "len": 128
+  },
+  {
+   "head": "' + es.length + ' recommendation(s), generated ' + esc(fwState.table.generated |",
+   "len": 240
   },
   {
    "head": "' + esc(BN_BRANCH_NOTE[item.key] || '') + '",
@@ -1088,6 +1120,42 @@
   {
    "head": "' + esc(sec) + ' (' + keys.length + ')",
    "len": 38
+  },
+  {
+   "head": "the audit policy has not been read yet.",
+   "len": 39
+  },
+  {
+   "head": "' + esc(String(d.auditpol || 'no category was answered')) + '",
+   "len": 61
+  },
+  {
+   "head": "read ' + esc(fmtLocal(d.auditTime || '')) + ' · the names are the device\\'s own ",
+   "len": 100
+  },
+  {
+   "head": "The curated Windows Firewall recommendations (the firewall stays on and loud, th",
+   "len": 220
+  },
+  {
+   "head": "' + esc(String((d && d.tableError) || 'the firewall table is not loaded')) + '",
+   "len": 78
+  },
+  {
+   "head": "the firewall baseline is a Windows facility.",
+   "len": 44
+  },
+  {
+   "head": "This device has never been listed - read its policy values first (Group policy &",
+   "len": 143
+  },
+  {
+   "head": "read ' + esc(fmtLocal(d.listTime || '')) + ' · recommended: ' + esc(String(count",
+   "len": 196
+  },
+  {
+   "head": "Applying the firewall baseline to SEVERAL devices is under Devices &gt; Bulk ope",
+   "len": 111
   },
   {
    "head": "read ' + esc(fmtLocal(d.gpoTime)) + ' &middot; report of ' + esc(d.gpoReadTime |",
@@ -1360,6 +1428,10 @@
   {
    "head": "Another task holds this device ( ' + esc(d.heldBy) + ' ). A collection waits for",
    "len": 157
+  },
+  {
+   "head": "The device keeps its last stored data; the manual Read buttons of the engines ar",
+   "len": 238
   },
   {
    "head": "This device has never been collected by this automation. Whatever the other bran",

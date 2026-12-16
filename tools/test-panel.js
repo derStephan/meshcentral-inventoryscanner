@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSaveCore', 'peDirty', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp', 'dlBrUsers', 'dlMergeServerLogs', 'dlClientRuns', 'dlMergeClientLogs',
+const EXPORTS = ['pbEnforce', 'pbEnforceStop', 'pbDesiredChk', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp', 'dlBrUsers', 'dlMergeServerLogs', 'dlClientRuns', 'dlMergeClientLogs',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -3000,40 +3000,8 @@ try {
 
 // ---------- 10. group policy on connect: the settings area, executed (v7.1.0, lib/gpoeditor.js) ----------
 try {
-    inv.peApp.groups = [{ id: 'mesh//grp1', name: 'HQ' }, { id: 'mesh//grp2', name: 'Lab' }];
-    inv.peApp.cfg = { enabled: true, meshes: ['mesh//grp2'], forceUpdate: true,
-        entries: [{ hive: 'hklm', path: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', name: 'AllowTelemetry', type: 'dword', value: '0' }] };
-    inv.peRender();
-    check('v7.1.0 the settings area shows the saved switch, the selected group ticked, and the definition in its row',
-        lookup('peEnabled') && lookup('peEnabled').checked === true && lookup('peRows') && lookup('peRows').innerHTML.indexOf('AllowTelemetry') >= 0 &&
-        lookup('peGroups') && lookup('peGroups').innerHTML.indexOf('value="mesh//grp2" checked') >= 0 && lookup('peGroups').innerHTML.indexOf('value="mesh//grp1" checked') < 0);
-    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, entries: [] };
-    inv.peRender();
-    check('v7.1.0 with nothing saved the area says plainly that no definition exists, and the switch stays off',
-        lookup('peEnabled').checked === false && lookup('peRows').innerHTML.indexOf('No definition saved') >= 0);
-    if (lookup('peNewPath')) { lookup('peNewPath').value = 'SOFTWARE\\Policies\\Microsoft\\Windows\\X'; }
-    if (lookup('peNewName')) { lookup('peNewName').value = 'Y'; }
-    if (lookup('peNewValue')) { lookup('peNewValue').value = '1'; }
-    inv.peAdd();
-    check('v7.1.0 adding a definition puts it in the list in the page and says it is not stored until the page Save',
-        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('press the page Save button') >= 0);
-    if (lookup('peNewPath')) { lookup('peNewPath').value = ''; }
-    inv.peAdd();
-    check('v7.1.0 a definition without a path or a value name is refused in the page, before the server is asked',
-        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('needs a path and a value name') >= 0);
-    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, entries: [] };
-    inv.peRender();
-    if (lookup('peEnabled')) { lookup('peEnabled').checked = true; }
-    inv.peSaveCore(function () { });
-    check('v7.1.0 switching the enforcement ON with no group selected is refused in the page - nothing is sent',
-        lookup('peMsg').textContent.indexOf('Select at least one device group') >= 0);
-    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, desiredOnConnect: false, entries: [] };
-    inv.peApp.savedEntries = '[]';
-    inv.peRender();
-    if (lookup('peEnabled')) { lookup('peEnabled').checked = false; }
-    check('v7.5.0 the enforcement section is written by the page Save only when it changed: an unchanged section is not dirty, a flipped switch is',
-        inv.peDirty() === false && (function () { if (lookup('peEnabled')) { lookup('peEnabled').checked = true; } return inv.peDirty() === true; })());
-try {
+    // v8.6.0: the connect-enforcement settings card is GONE - its rule lives with the policy baselines
+    // (Bulk operations > Policy baseline), so this section has no page area of its own any more.
     const treeHtml = inv.gpTreeHtml({
         computer: { label: 'Computer Configuration', folders: [{ name: 'DataCollection', count: 1, time: '2026-12-04T10:00:00Z', policies: [
             { name: 'AllowTelemetry', display: 'Allow Telemetry', pclass: 'Machine', key: 'SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection', values: [{ valueName: 'AllowTelemetry', values: [{ label: 'Off', value: '0' }] }], writable: true }
@@ -3044,7 +3012,7 @@ try {
         treeHtml.indexOf('Computer Configuration') >= 0 && treeHtml.indexOf('User Configuration') >= 0 && treeHtml.indexOf('Administrative Templates') >= 0 &&
         treeHtml.indexOf('DataCollection') >= 0 && treeHtml.indexOf('Allow Telemetry') >= 0);
     check('v7.2.3 a writable policy says yes in the tree, and a device that was never read says so instead of showing an empty tree',
-        treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);} catch (e) { check('v7.1.0 policy tree rendering', false, String((e && e.message) || e)); }
+        treeHtml.indexOf('>yes<') >= 0 && inv.gpTreeHtml(null).indexOf('has not been read yet') >= 0);
     // v7.3.3: the policy editor of ONE device is one read-and-show action, a write area and a list - nothing else
     try {
         const edHtml = inv.gpEditorPane({ id: 'node//dev1', online: true }, { data: null });
