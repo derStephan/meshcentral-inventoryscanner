@@ -3298,3 +3298,29 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   runs and the complete values answer is stored; a failed list pull reports the reason and keeps the previous values.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.49 -> 7.3.50).
+
+(this release) v7.3.51: a machine policy value that the local policy file holds survives the editor now - the file entry is synced with every write
+
+- Fix: removing (or changing) a machine value that the device's local policy file holds did not stick. The file
+  (%SystemRoot%\System32\GroupPolicy\Machine\Registry.pol, what the Windows Group Policy Editor writes for
+  "Computer Configuration") is re-applied at EVERY policy refresh, so the editor's "Not configured" was undone by
+  the next refresh - measured in the field: NoDesktop was removed (the read-back showed it gone), the next
+  gpupdate /force restored it, and the desktop stayed hidden. The device's 172-byte Machine Registry.pol holds
+  exactly one entry whose byte arithmetic matches that value - the file was the source, not the domain.
+- The machine apply now syncs the file: for every machine operation the device checks whether Machine
+  Registry.pol holds the key and value name, and if it does, drops the entry (on a remove) or replaces it with
+  the new value (on a set) - the same MS-GPREG edit the user-scope writer performs, with the backup, the read-back
+  check and the restore on failure. The file is touched ONLY when it really holds the value: a value the plugin
+  authored (no file entry) behaves exactly as before. The sync never throws - every outcome lands in the result
+  note ("its entry was removed too, so a policy refresh no longer restores it" / a warning when the file could
+  not be updated). A domain GPO is a different source: it overwrites a local value at the next refresh and must
+  be removed in the domain - the result note says so as before.
+- The device-states load says its retry message ONCE: during a busy phase behind the proxy the same "Failed to
+  load device states: HTTP 502 - retrying in 10 s" toast repeated every 10 seconds (measured in the field). The
+  retry itself is the fix; consecutive failures stay quiet until a load succeeds again.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1743 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 327 PASS.
+  New: the sync scriptblock is shared, gated on machine ops and never throws; and it is EXECUTED in PowerShell
+  against fabricated policy files - a remove drops the entry (the 172-byte case), a set replaces the value, a
+  file without the value and a non-PReg file stay untouched byte for byte, and the backup is kept.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.50 -> 7.3.51).

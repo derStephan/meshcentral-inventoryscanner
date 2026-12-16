@@ -11563,6 +11563,62 @@ steps.push(function (next) {
         oPE.gpDispatch = savedL;
     })();
     (function () {
+        // v7.3.51: a machine value the LOCAL policy file holds (Machine\Registry.pol, what gpedit.msc writes for
+        // "Computer Configuration") is re-written from that file at EVERY policy refresh - measured in the field:
+        // the editor's "Not configured" on NoDesktop was undone by the next refresh and the desktop stayed hidden,
+        // and the device's 172-byte Machine Registry.pol holds exactly one entry whose byte arithmetic matches
+        // that value. The machine apply now syncs the file entry the same way it writes the registry value.
+        var apSet = oPE.gpBuildApplyScript([{ op: 'set', hive: 'hklm', path: 'SOFTWARE\\Policies\\X', name: 'Y', type: 'dword', value: 1 }]);
+        check('v7.3.51 the machine apply syncs the local policy file: a shared scriptblock, gated on machine ops, backing the file up and reporting instead of throwing',
+            typeof oPE.gpRegPolSyncPsLines === 'function' &&
+            apSet.indexOf('$invPolSync = {') >= 0 && apSet.indexOf('GroupPolicy\\Machine\\Registry.pol') >= 0 &&
+            apSet.indexOf("$invHive -eq 'hklm')) { $invSyncNote") >= 0 &&
+            apSet.indexOf('.invscanner-bak') >= 0 && apSet.indexOf('keeps its old entry') >= 0 &&
+            oPE.gpRegPolSyncPsLines().join('\n').indexOf('PReg') >= 0);
+        check('v7.3.51 the sync repairs the file ONLY when it holds the value - a plugin-authored value (no file entry) behaves exactly as before, and the sync never throws',
+            (function () {
+                var lines = oPE.gpRegPolSyncPsLines().join('\n');
+                return lines.indexOf("if ($invPolHit -eq $null) { return '' }") >= 0 &&
+                    lines.indexOf("if ($invPolBad) { return '' }") >= 0 &&
+                    lines.indexOf("catch { return ('the local policy file could not be checked: '") >= 0;
+            })());
+        // EXECUTED in PowerShell against fabricated policy files in the scratch directory - never the real one
+        var sdir = workdir.tmpDir('invscanner-gppol-' + Date.now()); fs.mkdirSync(sdir, { recursive: true });
+        var ps = [
+            "$ErrorActionPreference = 'Stop'",
+            '$sb = {',
+            oPE.gpRegPolSyncPsLines().join('\n'),
+            '}',
+            "function New-Pol([string]$path, [string]$key, [string]$name, [uint32]$ptype, [byte[]]$pdata) { $enc = [Text.Encoding]::Unicode; $o = New-Object System.Collections.Generic.List[byte]; $o.AddRange([Text.Encoding]::ASCII.GetBytes('PReg')); $o.AddRange([BitConverter]::GetBytes([uint32]1)); $o.AddRange([byte[]]@(0x5B, 0)); $o.AddRange($enc.GetBytes($key + [char]0)); $o.AddRange([byte[]]@(0x3B, 0)); $o.AddRange($enc.GetBytes($name + [char]0)); $o.AddRange([byte[]]@(0x3B, 0)); $o.AddRange([BitConverter]::GetBytes($ptype)); $o.AddRange([byte[]]@(0x3B, 0)); $o.AddRange([BitConverter]::GetBytes([uint32]$pdata.Length)); $o.AddRange([byte[]]@(0x3B, 0)); $o.AddRange([byte[]]$pdata); $o.AddRange([byte[]]@(0x5D, 0)); [IO.File]::WriteAllBytes($path, $o.ToArray()) }",
+            "$d = '" + sdir.replace(/'/g, "''") + "'",
+            "$f1 = Join-Path $d 'remove.pol'; New-Pol $f1 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' 'NoDesktop' 4 ([BitConverter]::GetBytes([uint32]1))",
+            "$r1 = & $sb @{ op = 'remove'; path = 'Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer'; name = 'NoDesktop'; type = 'dword'; value = '' } $f1",
+            "$s1 = (Get-Item -LiteralPath $f1).Length; $bak1 = Test-Path -LiteralPath ($f1 + '.invscanner-bak')",
+            "$f2 = Join-Path $d 'set.pol'; New-Pol $f2 'Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer' 'NoDesktop' 4 ([BitConverter]::GetBytes([uint32]1))",
+            "$r2 = & $sb @{ op = 'set'; path = 'Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer'; name = 'NoDesktop'; type = 'dword'; value = '0' } $f2",
+            "$b2 = [IO.File]::ReadAllBytes($f2); $v2 = [BitConverter]::ToUInt32($b2, $b2.Length - 6)",
+            "$f3 = Join-Path $d 'other.pol'; New-Pol $f3 'SOFTWARE\\Policies\\Other' 'X' 4 ([BitConverter]::GetBytes([uint32]7)); $n3 = ([IO.File]::ReadAllBytes($f3)).Length",
+            "$r3 = & $sb @{ op = 'remove'; path = 'SOFTWARE\\Policies\\Other'; name = 'Y' } $f3; $n3b = ([IO.File]::ReadAllBytes($f3)).Length",
+            "$f4 = Join-Path $d 'junk.pol'; [IO.File]::WriteAllBytes($f4, [Text.Encoding]::ASCII.GetBytes('not a policy file at all'))",
+            "$r4 = & $sb @{ op = 'remove'; path = 'SOFTWARE\\Policies\\X'; name = 'Y' } $f4; $n4 = ([IO.File]::ReadAllBytes($f4)).Length",
+            "Write-Output ('R1=[' + $r1 + ']|S1=' + $s1 + '|BAK1=' + $bak1 + '|R2=[' + $r2 + ']|V2=' + $v2 + '|R3=[' + $r3 + ']|N3=' + $n3 + '/' + $n3b + '|R4=[' + $r4 + ']|N4=' + $n4)"
+        ].join('\n');
+        var psFile = path.join(sdir, 'sync-test.ps1');
+        fs.writeFileSync(psFile, ps);
+        var psr = runPs(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile], { timeout: 120000 });
+        if (psr == null) {
+            check('v7.3.51 the machine Registry.pol sync (executed in PowerShell)', true, 'SKIP: PowerShell not available');
+        } else {
+            var t = psr.failed ? '' : psr.text;
+            check('v7.3.51 the machine Registry.pol sync (executed in PowerShell): a remove drops the file entry (the 172-byte case), a set replaces it, a file without the value and a non-PReg file stay untouched, and every run answers a note instead of throwing',
+                !psr.failed &&
+                /entry was removed too/.test(t) && /S1=8\b/.test(t) && /BAK1=True/.test(t) &&
+                /entry was updated to the new value/.test(t) && /V2=0\b/.test(t) &&
+                /R3=\[\]/.test(t) && /N3=84\/84/.test(t) &&
+                /R4=\[\]/.test(t) && /N4=24\b/.test(t), psr.failed ? psr.text : t.substring(0, 300));
+        }
+    })();
+    (function () {
         // v7.3.37: a policy without <elements> reports ONE boolean element on the device (gpBuildAdmxScript synthesizes it),
         // so the editor offers Not configured / Enabled / Disabled and the write is validated like every other policy
         check('v7.3.37 the category read script synthesizes the boolean element of a plain on/off policy',

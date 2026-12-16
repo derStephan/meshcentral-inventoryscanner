@@ -21,7 +21,7 @@
         var dlApp = {
             devices: [], byId: {}, sortKey: 'device', sortDir: 1, filter: '',
             modalId: '', branch: 'overview', group: 'device', details: {}, events: {}, dlg: null,
-            drMinBuild: 0, osCurrent: null
+            drMinBuild: 0, osCurrent: null, stateLoadFailed: false
         };
         var dlPollTimer = null;
 
@@ -243,6 +243,7 @@
                 });
                 var arr = Object.keys(byId).map(function (k) { return byId[k]; });
                 dlApp.byId = byId; dlApp.devices = arr;
+                dlApp.stateLoadFailed = false;
                 var cur = (rs[0] && rs[0].current) || {};
                 var ref = [];
                 ref.push(cur.windows11 ? ('Windows 11 ' + cur.windows11) : ('Windows 11: unknown (' + (cur.windows11Reason || 'no data') + ')'));
@@ -253,8 +254,10 @@
                 dlPollIfBusy();
             }).catch(function (e) {
                 // a failed merge (a 502 behind a proxy, a busy moment) keeps the LAST states and retries shortly -
-                // it must not look like every device went offline
-                showMsg('dlMsg', 'Failed to load device states: ' + e.message + ' - retrying in 10 s', false);
+                // it must not look like every device went offline. v7.3.51: the message shows ONCE, not on every
+                // retry - during a busy phase the same toast every 10 seconds was the error itself (measured).
+                if (!dlApp.stateLoadFailed) { showMsg('dlMsg', 'Failed to load device states: ' + e.message + ' - retrying in 10 s', false); }
+                dlApp.stateLoadFailed = true;
                 if (dlPollTimer != null) { clearTimeout(dlPollTimer); }
                 dlPollTimer = setTimeout(loadDeviceList, 10000);
             });
