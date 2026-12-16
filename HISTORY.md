@@ -3406,3 +3406,30 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   refused), and a category name is never stored under a prototype-trap key.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.5.0 -> 8.0.0).
+
+(this release) v8.1.0: local group membership per device - the AD answer to "who is admin here", as issue #31
+
+- New: the local-users engine owns group membership (issue #31, the first task of the AD-replacement roadmap
+  in issue #30). `lg_list` reads every local group of ONE Windows device with its members as SIDs, every local
+  account as an add candidate, and the SID the agent itself runs as; `lg_apply` adds or removes a member SID
+  in a group SID. Both live in the same session family, marker and store file as the account engine, so the
+  busy checks, the status merge and the panel branch carry over without a second channel.
+- Guards, checked server-side against the stored listing AND again on the device: the account the agent runs
+  as is never touched, the built-in administrator's (RID 500) membership is never changed, and removing the
+  last enabled administrator is refused - the device simulates the removal and keeps counting what keeps
+  access: another enabled local user, a domain account, or a nested group. Members are identified by SID only
+  (names are labels); the listing is the contract, so an unknown group, an unknown member, a non-member
+  remove and an unknown add are refused before anything is dispatched. Every change needs the device name
+  typed (re-checked server-side).
+- The Manage dialog's Local accounts branch gained the Group membership card: groups with their members and
+  the agent's own account marked, an add form built from the device's own listing (two selects - no free
+  text), and a remove button per member. A groups read never degrades the account listing (its own lighter
+  user shape is stored beside it), and an apply never wipes either.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1771 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: the read is SID-based and read-only; the apply script carries the three guards and its ops travel
+  base64 (no caller text in the outer script); the PowerShell parser accepts both; the dispatch, the answer
+  storage (with the account-listing survival), the sanitizer matrix (unknown group/member, non-member remove,
+  unknown add, the agent SID, the built-in admin, the last-administrator guard), the typed-name gate, the
+  route dispatch and the answer gate's new fields are pinned.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.0.0 -> 8.1.0).

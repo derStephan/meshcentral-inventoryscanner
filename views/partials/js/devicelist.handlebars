@@ -1017,7 +1017,62 @@
                     + '<div class="mbar"><button class="small red" data-dlact="ludelprof" data-id="' + id + '" data-name="' + esc(dev.given || dev.host || '') + '" data-help="lu.delprofiles">Delete ticked profiles permanently</button></div>';
                 b += '<div class="hint" style="margin-top:6px">Setting one administrator password on SEVERAL devices at once is under Devices &gt; Bulk operations. The device itself refuses to disable, delete or rename its last enabled administrator, and never touches the built-in one except to set its password.</div>';
             }
-            return dlCard('Local accounts &amp; profiles', b);
+            return dlCard('Local accounts &amp; profiles', b) + dlBrGroups(lu, dev, id);
+        }
+
+        /**
+         * @brief The group-membership card (v8.1.0, issue #31): every local group with its members as SIDs, the
+         * agent's own SID marked, an add form (group select + member select, both from the device's own listing -
+         * no free text) and a remove button per member. Every change needs the device name typed; the server
+         * re-checks it and the device re-checks the guards (the agent's own account, the built-in administrator,
+         * the last enabled administrator).
+         */
+        function dlBrGroups(lu, dev, id) {
+            var luD = (lu && lu.data) || null;
+            var g = (luD && luD.groups) || null;
+            var gu = (luD && luD.groupUsers) || [];
+            var sidTail = function (s) { var t = String(s || '').split('-'); return t.length ? t[t.length - 1] : String(s || ''); };
+            var b = '';
+            if (String(dev.platform || '') !== 'windows') {
+                b = '<div class="hint">Group membership is read and changed on Windows devices here. A Linux device reports its admin groups (sudo/wheel/admin) as the account flags in the card above.</div>';
+                return dlCard('Group membership', b);
+            }
+            if (g == null) {
+                b = '<div class="hint">never read - no group data of this device is stored yet.</div>'
+                    + '<div class="mbar"><button class="rowbtn act" data-dlact="lglist" data-id="' + id + '" data-help="lg.list"' + dlDis() + '>Read the groups now</button></div>';
+                return dlCard('Group membership', b);
+            }
+            var adminCount = g.filter(function (x) { return x.admin; }).length;
+            b = '<div class="mbar" style="margin:0 0 4px 0"><span class="hint">read ' + esc(fmtLocal(luD.groupsTime || luD.time || '')) + ' · ' + g.length + ' group(s), ' + adminCount + ' administrator group(s)</span>'
+                + '<button class="rowbtn" data-dlact="lglist" data-id="' + id + '" data-help="lg.list"' + dlDis() + '>Read again</button></div>';
+            b += '<div class="mlist" style="max-height:none">' + (g.length ? g.map(function (grp) {
+                var h = '<div style="padding:4px 0;border-bottom:1px solid #eef2f7"><b>' + esc(grp.name) + '</b> '
+                    + (grp.admin ? '<span class="badge badge-custom">administrators</span>' : '')
+                    + ' <span class="hint">' + esc(String(grp.members || []).length + ' member(s) · ' + sidTail(grp.sid)) + '</span></div>';
+                h += '<div class="mlist" style="margin:0 0 4px 12px">' + ((grp.members || []).length ? grp.members.map(function (m) {
+                    var isAgent = (luD.agentSid && String(luD.agentSid) === String(m.sid));
+                    var short = String(m.name || ''); var pos = short.lastIndexOf('\\'); if (pos >= 0) { short = short.substring(pos + 1); }
+                    return '<div style="padding:2px 0">' + (m['class'] === 'Group' ? '<span class="hint">group</span> ' : '')
+                        + '<b title="' + esc(String(m.sid)) + '">' + esc(short) + '</b>'
+                        + ' <span class="hint" title="' + esc(String(m.sid)) + '">' + esc(String(m.source || '')) + '</span>'
+                        + (isAgent ? ' <span class="badge badge-builtin" title="' + esc(String(luD.agentSid || '')) + '">this agent runs as this account</span>' : '')
+                        + '<span class="mbar" style="margin:0">'
+                        + '<button class="small red" data-dlact="lgremove" data-id="' + id + '" data-gsid="' + esc(String(grp.sid)) + '" data-msid="' + esc(String(m.sid)) + '" data-mname="' + esc(short) + '" data-gname="' + esc(String(grp.name)) + '" data-help="lg.remove"' + dlDis() + '>remove from group</button>'
+                        + '</span></div>';
+                }).join('') : '<span class="hint">no member reported</span>') + '</div>';
+                return h;
+            }).join('') : '<span class="hint">no groups reported</span>') + '</div>';
+            var cand = gu.filter(function (u) { return !u.builtin; });
+            b += '<div class="mbar" style="margin-top:8px"><span class="hint">add:</span>'
+                + '<select class="dlg-group filter-select" style="max-width:170px" data-help="lg.group">'
+                + g.map(function (grp) { return '<option value="' + esc(String(grp.sid)) + '">' + esc(grp.name) + '</option>'; }).join('') + '</select>'
+                + '<select class="dlg-member filter-select" style="max-width:190px" data-help="lg.member">'
+                + cand.map(function (u) { return '<option value="' + esc(String(u.sid)) + '">' + esc(u.name) + (u.enabled ? '' : ' (disabled)') + '</option>'; }).join('')
+                + g.filter(function (grp) { return !grp.admin; }).map(function (grp) { return '<option value="' + esc(String(grp.sid)) + '">[group] ' + esc(grp.name) + '</option>'; }).join('')
+                + '</select>'
+                + '<button class="small" data-dlact="lgadd" data-id="' + id + '" data-help="lg.add"' + dlDis() + '>Add to group</button></div>';
+            b += '<div class="hint" style="margin-top:6px">Every change asks for the device name. The device itself refuses to touch the account this agent runs as, the built-in administrator\'s membership, and removing the last enabled administrator from a group.</div>';
+            return dlCard('Group membership', b);
         }
 
         function dlBrLicense(d, dev, id) {
@@ -1383,6 +1438,37 @@
                 }).catch(function (e) { if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
             }
             else if (act === 'clientlogall') { dlLoadClientLogAll(id); }
+            // ---- group membership (v8.1.0, issue #31) ----
+            else if (act === 'lglist') {
+                post('lg_list', { nodeId: id }).then(function (r) {
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('Reading the groups of this device - a few seconds...', true);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 3000);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 8000);
+                }).catch(function (e) { dlSay(e.message, false); });
+            }
+            else if (act === 'lgadd' || act === 'lgremove') {
+                var dlg = dlApp.dlg || {};
+                var dName = (dlg.row && (dlg.row.given || dlg.row.host)) ? String(dlg.row.given || dlg.row.host) : id.split('/').pop();
+                var ops = [];
+                if (act === 'lgadd') {
+                    var scopeL = dlScopeOf(b);
+                    var gsel = scopeL ? scopeL.querySelector('.dlg-group') : null;
+                    var msel = scopeL ? scopeL.querySelector('.dlg-member') : null;
+                    if (!gsel || !msel || !gsel.value || !msel.value) { dlSay('Nothing changed: choose a group and a member first.', false); return; }
+                    ops.push({ op: 'add', groupSid: gsel.value, memberSid: msel.value });
+                } else {
+                    ops.push({ op: 'remove', groupSid: b.getAttribute('data-gsid') || '', memberSid: b.getAttribute('data-msid') || '' });
+                }
+                var typedL = String(window.prompt('To change group membership on this device, type its name (' + dName + '):', '') || '').trim();
+                if (typedL.toLowerCase() !== dName.toLowerCase()) { dlSay('Not changed: the device name was not typed exactly.', false); return; }
+                post('lg_apply', { nodeId: id, ops: JSON.stringify(ops), confirm: typedL }).then(function (r) {
+                    if (r.error) { dlSay(r.error, false); return; }
+                    dlSay('The change was sent to the device - its answer appears in a moment.', true);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 3000);
+                    setTimeout(function () { if (dlApp.modalId === id) { dlLoadDlg(id, true); } }, 9000);
+                }).catch(function (e) { dlSay(e.message, false); });
+            }
             // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {

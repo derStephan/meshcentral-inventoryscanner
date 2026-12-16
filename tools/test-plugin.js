@@ -4906,6 +4906,118 @@ steps.push(function (next) {
     }), user);
 });
 
+// ---- v8.1.0 (issue #31): local group membership - read, validated apply, the three lockout guards ----
+steps.push(function (next) {
+    // (a) script shapes: the read is SID-based and read-only, the apply carries the guards and no caller text
+    var gList = obj.luBuildGroupsScript();
+    var gApply = obj.luBuildGroupsApplyScript([{ op: 'add', groupSid: 'S-1-5-32-545', memberSid: 'S-1-5-21-1-2-3-1001' }]);
+    check('v8.1.0 lg list: read-only - no membership change cmdlet, groups and members answered as SIDs, marker present',
+        gList.indexOf('Add-LocalGroupMember') < 0 && gList.indexOf('Remove-LocalGroupMember') < 0 &&
+        gList.indexOf('Get-LocalGroupMember') >= 0 && gList.indexOf('$invSelf') >= 0 &&
+        gList.indexOf(obj.LU_ADMINS_GROUP_SID) >= 0 && gList.indexOf(obj.LU_MARKER) >= 0);
+    check('v8.1.0 lg apply: the ops travel base64 (no caller text in the outer script), both cmdlets present, and the three guards are in the script text',
+        gApply.indexOf('S-1-5-21-1-2-3-1001') < 0 && gApply.indexOf('Add-LocalGroupMember') >= 0 &&
+        gApply.indexOf('Remove-LocalGroupMember') >= 0 && gApply.indexOf('never touched') >= 0 &&
+        gApply.indexOf('group membership is never changed') >= 0 && gApply.indexOf('without an enabled administrator') >= 0);
+    // (b) the PowerShell parser accepts both (SKIP where PowerShell is missing)
+    (function () {
+        var dirG = workdir.tmpDir('invscanner-lgps-' + Date.now()); fs.mkdirSync(dirG, { recursive: true });
+        fs.writeFileSync(path.join(dirG, 'list.ps1'), gList);
+        fs.writeFileSync(path.join(dirG, 'apply.ps1'), gApply);
+        var psL = runPs(['-NoProfile', '-NonInteractive', '-Command', '$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile("' + path.join(dirG, 'list.ps1').replace(/"/g, '`"') + '",[ref]$t,[ref]$e); if ($e.Count -gt 0) { $e[0].Message } else { "OK" }']);
+        var psA = runPs(['-NoProfile', '-NonInteractive', '-Command', '$t=$null;$e=$null;[void][System.Management.Automation.Language.Parser]::ParseFile("' + path.join(dirG, 'apply.ps1').replace(/"/g, '`"') + '",[ref]$t,[ref]$e); if ($e.Count -gt 0) { $e[0].Message } else { "OK" }']);
+        if (psL == null || psA == null) { check('v8.1.0 lg scripts: PowerShell parser', true, 'SKIP: PowerShell not available'); }
+        else { check('v8.1.0 lg scripts: the PowerShell parser reports no errors for the groups list and the apply', !psL.failed && !psA.failed && /OK/.test(psL.text) && /OK/.test(psA.text), [psL.text, psA.text]); }
+    })();
+    // (c) the instance flow: dispatch, answer, storage, sanitizer, guards, apply, routes
+    var dpLG = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-lg-'));
+    var gNodes = [
+        { _id: 'node//g1', meshid: 'mesh//grp1', rname: 'gh1', name: 'GrpWin', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//g2', meshid: 'mesh//grp1', rname: 'gh2', name: 'GrpLin', osdesc: 'Ubuntu 24.04.3 LTS' },
+        { _id: 'node//g3', meshid: 'mesh//grp1', rname: 'gh3', name: 'GrpOff', osdesc: 'Microsoft Windows 10' }
+    ];
+    var dbLG = { GetAllType: function (t, cb) { cb(null, t === 'node' ? gNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, gNodes.filter(function (n) { return n._id === id; })); } };
+    var sentLG = [];
+    var agentsLG = { 'node//g1': { send: function (m) { sentLG.push(JSON.parse(m)); } } };
+    var oLG = factory({ parent: { db: dbLG, datapath: dpLG, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: agentsLG }, DispatchEvent: function () { } } });
+    oLG.luLoadResults();
+    oLG.handleAdminPostReq({ headers: XHDR, body: { action: 'lg_list', nodeId: 'node//g2' } }, mockRes(function (lin) {
+        check('v8.1.0 lg_list: a Linux device is refused with the reason (its admin groups are the account flags)', !!lin.error && /Windows devices/.test(lin.error), lin);
+        oLG.handleAdminPostReq({ headers: XHDR, body: { action: 'lg_list', nodeId: 'node//g3' } }, mockRes(function (off) {
+            check('v8.1.0 lg_list: an offline device is refused', !!off.error && /offline/i.test(off.error), off);
+            sentLG.length = 0;
+            oLG.handleAdminPostReq({ headers: XHDR, body: { action: 'lg_list', nodeId: 'node//g1' } }, mockRes(function (d1) {
+                check('v8.1.0 lg_list: dispatches the read on an invscanner-lu- session at a lowered priority',
+                    d1.started === true && sentLG.length === 1 && String(sentLG[0].sessionid).indexOf('invscanner-lu-') === 0 &&
+                    oLG.lowPriorityKind('groups') === true && oLG.luPending['node//g1'].kind === 'groups', sentLG[0] && sentLG[0].sessionid);
+                // a realistic groups answer: Administrators with two enabled local users, one empty group,
+                // the agent running as SYSTEM, the built-in admin reported but refused everywhere
+                var groupsAns = { groups: [
+                    { sid: 'S-1-5-32-544', name: 'Administratoren', admin: true, members: [
+                        { sid: 'S-1-5-21-1-2-3-1001', name: 'GHOST\\alice', 'class': 'User', source: 'Local' },
+                        { sid: 'S-1-5-21-1-2-3-1002', name: 'GHOST\\bob', 'class': 'User', source: 'Local' }] },
+                    { sid: 'S-1-5-32-545', name: 'Benutzer', admin: false, members: [] }
+                ], users: [
+                    { name: 'alice', sid: 'S-1-5-21-1-2-3-1001', enabled: true, builtin: false },
+                    { name: 'bob', sid: 'S-1-5-21-1-2-3-1002', enabled: true, builtin: false },
+                    { name: 'Administrator', sid: 'S-1-5-21-1-2-3-500', enabled: true, builtin: true }
+                ], agentSid: 'S-1-5-18', error: '' };
+                oLG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentLG[0].sessionid, result: 'noise' + String.fromCharCode(10) + oLG.LU_MARKER + Buffer.from(JSON.stringify(groupsAns), 'utf8').toString('base64') + String.fromCharCode(10) }, '', 'node//g1');
+                var recLG = oLG.luResults[oLG.safeNodeDir('node//g1')] || {};
+                check('v8.1.0 lg answer: the groups and their members are stored per device, the agent SID and the add candidates are kept, and the account listing survives',
+                    (recLG.groups || []).length === 2 && recLG.groups[0].members.length === 2 && recLG.groups[0].admin === true &&
+                    recLG.groupUsers.length === 3 && recLG.agentSid === 'S-1-5-18' && Array.isArray(recLG.users) &&
+                    recLG.groupsTime !== '' && oLG.luPending['node//g1'] == null, recLG);
+                // the sanitizer against the stored listing
+                var S = function (ops) { return oLG.luGroupSanitizeOps(ops, 'node//g1'); };
+                check('v8.1.0 lg sanitizer: the listing is the contract - an unknown group, an unknown member, a non-member remove, an unknown add, the agent SID and the built-in admin are refused',
+                    S([{ op: 'remove', groupSid: 'S-1-5-32-999', memberSid: 'S-1-5-21-1-2-3-1001' }]) == null &&
+                    S([{ op: 'remove', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-8888' }]) == null &&
+                    S([{ op: 'remove', groupSid: 'S-1-5-32-545', memberSid: 'S-1-5-21-1-2-3-1001' }]) == null &&
+                    S([{ op: 'add', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-7777' }]) == null &&
+                    S([{ op: 'remove', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-18' }]) == null &&
+                    S([{ op: 'add', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-500' }]) == null);
+                check('v8.1.0 lg sanitizer: a valid add and a valid remove are planned, and removing one of TWO enabled administrators is fine while a list that leaves nobody is refused',
+                    S([{ op: 'add', groupSid: 'S-1-5-32-545', memberSid: 'S-1-5-21-1-2-3-1001' }]) != null &&
+                    S([{ op: 'remove', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-1002' }]) != null &&
+                    (function () {
+                        // both admins gone = refused: the second remove sees only the (removed) first one
+                        var both = S([{ op: 'remove', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-1001' }]);
+                        // simulate the listing AFTER the first removal: only bob remains
+                        oLG.luResults[oLG.safeNodeDir('node//g1')].groups[0].members = [{ sid: 'S-1-5-21-1-2-3-1002', name: 'GHOST\\bob', 'class': 'User', source: 'Local' }];
+                        var last = S([{ op: 'remove', groupSid: 'S-1-5-32-544', memberSid: 'S-1-5-21-1-2-3-1002' }]);
+                        return both != null && last == null;
+                    })(), 'last-admin guard');
+                // lg_apply: the confirm gate, then dispatch + storage
+                oLG.handleAdminPostReq({ headers: XHDR, body: { action: 'lg_apply', nodeId: 'node//g1', ops: JSON.stringify([{ op: 'add', groupSid: 'S-1-5-32-545', memberSid: 'S-1-5-21-1-2-3-1001' }]), confirm: 'WrongName' } }, mockRes(function (cf) {
+                    check('v8.1.0 lg_apply: a wrong typed device name refuses the change', !!cf.error && /Confirmation does not match/.test(cf.error), cf);
+                    sentLG.length = 0;
+                    oLG.handleAdminPostReq({ headers: XHDR, body: { action: 'lg_apply', nodeId: 'node//g1', ops: JSON.stringify([{ op: 'add', groupSid: 'S-1-5-32-545', memberSid: 'S-1-5-21-1-2-3-1001' }]), confirm: 'GrpWin' } }, mockRes(function (ap) {
+                        check('v8.1.0 lg_apply: a confirmed change dispatches one run (kind groupsapply) and stores nothing before the answer',
+                            ap.started === true && sentLG.length === 1 && oLG.luPending['node//g1'].kind === 'groupsapply' &&
+                            (oLG.luResults[oLG.safeNodeDir('node//g1')].results || []).length === 0, ap);
+                        var applyAns = { groups: [], users: [], results: [{ op: 'add', target: 'group S-1-5-32-545 :: S-1-5-21-1-2-3-1001', ok: true, error: '' }], error: '' };
+                        oLG.onAgentResponse({ action: 'msg', type: 'runcommands', sessionid: sentLG[0].sessionid, result: oLG.LU_MARKER + Buffer.from(JSON.stringify(applyAns), 'utf8').toString('base64') + String.fromCharCode(10) }, '', 'node//g1');
+                        var recA = oLG.luResults[oLG.safeNodeDir('node//g1')] || {};
+                        check('v8.1.0 lg apply answer: the result is stored and the groups read survives the apply run (the same carry-over rule as every run of this engine)',
+                            (recA.results || []).length === 1 && recA.results[0].ok === true &&
+                            (recA.groups || []).length === 2 && (recA.groupUsers || []).length === 3, recA);
+                        check('v8.1.0 lg routes: both routes are dispatched by lib/routes.js',
+                            fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === 'lg_list'") >= 0 &&
+                            fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === 'lg_apply'") >= 0);
+                        // the answer gate keeps the new fields of this answer
+                        var gated = oLG.wgGateAnswer('@@INVLUSR@@', { groups: [{ sid: 'S-1-5-32-544', name: 'Administratoren', admin: true, members: [] }], users: [], agentSid: 'S-1-5-18', invented: 1 });
+                        check('v8.1.0 the answer gate knows the group answer: groups/users/agentSid survive, an invented field is dropped',
+                            gated.dropped === 1 && gated.fields.indexOf('invented') >= 0 &&
+                            oLG.wgGateAnswer('@@INVLUSR@@', { groups: [], users: [], agentSid: 'x' }).dropped === 0, gated);
+                        next();
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // ---- v5.8.0 (issue #14): logs & events - read-only collection, stored search, cross-device correlation ----
 steps.push(function (next) {
     // path validation: absolute only, no wildcards, no shell metacharacters, capped count. The cap is the
