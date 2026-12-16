@@ -2245,7 +2245,8 @@ try {
     bt.forEach(function (g) { g.items.forEach(function (i) { bkeys.push(i.key); }); });
     const want = ['appupdates', 'osupdate', 'osupgrade', 'troubleshoot', 'users', 'setpw', 'netlist', 'tsklist', 'stalist', 'svclist', 'shlist', 'srlist', 'srtest', 'srset', 'prlist', 'prset', 'gplist', 'gpset', 'gpforce', 'licenses', 'syslogs', 'asset'];
     const lost = want.filter(function (k) { return bkeys.indexOf(k) < 0; });
-    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups)', lost.length === 0 && bkeys.length === 35 && bt.length === 15, lost);
+    check('the bulk tree still offers every former batch operation plus the read of every engine (' + bkeys.length + ' in ' + bt.length + ' groups) - the floor grows when a new fleet option arrives (v8.3.0: the policy baseline)',
+        lost.length === 0 && bkeys.length >= 35 && bt.length === 15, lost);
 
     // ---------- v6.6.0 (issue #22): the Templates sub-tab - a stored definition, additive only, applied through
     //           the engines that own it. The pane renderers are executed here, because a renderer that reads a

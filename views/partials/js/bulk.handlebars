@@ -97,7 +97,8 @@
                         { key: 'gpset', label: 'Set one policy value', help: 'bk.gpset', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'gpforce', label: 'Refresh policy (gpupdate)', help: 'bk.gpforce', fit: win, online: true, why: 'group policy is a Windows facility' },
                         { key: 'bnpolicy', label: 'Policy values & restriction rules by name', help: 'bk.bnpolicy', fit: win, online: false, why: '', bn: ['policies', 'restrictions'] },
-                        { key: 'gptree', label: 'Policy editor (the whole policy tree)', help: 'bk.gptree', fit: win, online: true, why: 'the policy editor is a Windows facility' }
+                        { key: 'gptree', label: 'Policy editor (the whole policy tree)', help: 'bk.gptree', fit: win, online: true, why: 'the policy editor is a Windows facility' },
+                        { key: 'pbaseline', label: 'Policy baseline (the "GPO")', help: 'bk.pbaseline', fit: win, online: true, why: 'a baseline writes group policies, and group policy is a Windows facility' }
                     ]
                 },
                 {
@@ -220,8 +221,11 @@
                     + '<div class="hint" style="margin-top:6px">A setting is written to every selected device that reports it. Devices that do not are listed as skipped with the reason.</div>'
                     + '<div class="mbar" style="margin-top:6px"><button class="small" data-bkact="gptreeforce" data-help="bk.gpforce">Run gpupdate /force on every selected device now (about 75 s each)</button>'
                     + '<span class="hint">applies what the domain and the local machine define - on a domain member the domain wins.</span></div>';
-            } else if (key === 'gpset') {
-                extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
+            } else if (key === 'pbaseline') {
+                extra = '<div id="bkPbState" class="hint">loading the baselines...</div>'
+                    + '<div id="bkPbEditor" style="margin-top:8px"></div>'
+                    + '<div id="bkPbRegister" style="margin-top:10px"></div>';
+            } else if (key === 'gpset') {                extra = '<div class="mbar"><span class="hint">One definition for every selected device:</span>'
                     + '<select id="bkGpHive" class="filter-select" data-help="bk.gphive"><option value="hklm">HKLM (this device)</option><option value="hkcu">HKCU (the account the agent runs as)</option></select>'
                     + '<input id="bkGpPath" type="text" class="filter-input" style="min-width:330px" placeholder="SOFTWARE\\Policies\\Microsoft\\Windows\\..." data-help="bk.gppath">'
                     + '<input id="bkGpName" type="text" class="filter-input" style="min-width:170px" placeholder="value name" data-help="bk.gpname">'
@@ -319,6 +323,7 @@
             if (key === 'icall') { icFillBulk(); }
             if (key === 'pvset') { pvFillBulk(); }
             if (key === 'dtapply') { dtFillBulkSelect(); }
+            if (key === 'pbaseline') { pbLoadBaselines(); }
             var ref = $('bkOsRef');
             if (ref) {
                 var cur = (osApp.status && osApp.status.current) || {};
@@ -349,6 +354,7 @@
                 case 'svclist': return 'Runs the READ-ONLY listing of the services (Windows service control manager) or the systemd service units (Linux) with their state, start type, account and program. Starting, stopping, enabling, disabling, creating or changing a service is per device in the Manage dialog - stopping the wrong one can take a machine out of service.';
                 case 'srlist': return 'Runs the READ-ONLY listing on every selected online Windows device and stores one answer per device: the software restriction policy with every rule (level, pattern or hash, description, when it was changed), the AppLocker policy with its rules and enforcement modes, the state of the AppID service that enforces AppLocker, and the recent enforcement events. About two seconds per device. Nothing is changed.';
                 case 'gptree': return 'Shows the whole policy tree of one device - every policy it reports, grouped by its categories - and writes one value of one policy to the selected devices that report it. A policy is writable only where the device declares it, so the editor shows what a domain policy editor shows, and writes only where the device has the key. Devices that do not report the policy are skipped with the reason. One value per run, and each change names the value it replaced in the group-policy log.';
+                case 'pbaseline': return 'A stored set of expected policy values - the plugin\'s GPO. Save a set of policies with the values they should have, CHECK it across the selected devices (expected vs current per device, with the location, no device traffic), and APPLY it to the selection: one run per device through the same validated chain as every policy write, so the blocklist and the per-device resolution of issue #28 apply automatically. A device a baseline entry cannot reach is skipped with the reason, and the drift closes as the read-backs come in.';
                 case 'srtest': return 'Asks every selected online Windows device whether the programs you name would be allowed to run. The AppLocker verdict is the device\'s own (Test-AppLockerPolicy, with the matching rule named); the software restriction verdict is computed from its rules and is an indication, not a guarantee. Each answer is stored per device and shown in its Manage dialog, in the Test restrictions branch. Nothing is changed. Slow by nature - the first AppLocker test of a session takes about 43 seconds on a device.';
             case 'srset': return 'Writes ONE restriction rule to every selected online Windows device, one run per device. Choose the kind of rule, fill the fields it needs, and the run asks for an explicit acknowledgement naming the number of devices. EVERY device still checks the candidate against its own agent executable before applying anything, and refuses a rule that would block it - a bulk run is not a way around that guard. Offline, non-Windows and busy devices are reported as skipped, never queued. AppLocker is an allow list: as soon as a collection enforces, every program no rule allows is blocked, so an Allow rule for the agent or for Windows usually has to exist first.';
             case 'gplist': return 'Runs the READ-ONLY policy listing on every selected online Windows device and stores one answer per device: every value under the two group-policy roots of HKLM and HKCU with its registry kind, joined to the policy definition of that device which declares it, plus the local policy files, the domain membership and the last policy processing the event log reports. Measured at about 1.4 seconds per device. Nothing is changed.';
@@ -636,6 +642,7 @@
                 showMsg('bkMsg', 'Pick a setting in the policy window above, then press its Apply button. Nothing is written by Run here.', false);
                 return;
             }
+            if (key === 'pbaseline') { showMsg('bkMsg', 'Use the baseline register above: CHECK shows the drift, APPLY writes the baseline to the selected devices.', false); return; }
             if (key === 'srtest') {
                 var tf = (($('bkSrTestFiles') || {}).value || '').trim();
                 if (!tf) { showMsg('bkMsg', 'Name at least one absolute path of a file on the devices.', false); return; }
@@ -777,6 +784,142 @@
             }).catch(function (e) { showMsg('bkMsg', e.message, false); });
         }
 
+        /** @brief The policy baseline (v8.3.0, issue #33): the stored expectations, the editor and the register. */
+        var pbState = { baselines: [], selected: '', editing: null, entries: [], check: null, checkId: '' };
+
+        /** @brief Load the stored baselines and paint the editor + register. */
+        function pbLoadBaselines() {
+            var st = $('bkPbState');
+            if (!st) { return; }
+            st.textContent = 'loading...';
+            post('pb_list', {}).then(function (d) {
+                pbState.baselines = (d && d.baselines) || [];
+                if (pbState.selected && !pbState.baselines.some(function (x) { return x.id === pbState.selected; })) { pbState.selected = ''; }
+                pbPaint();
+            }).catch(function (e) { st.textContent = 'Failed to load the baselines: ' + e.message; });
+        }
+
+        /** @brief Paint the whole pane: the stored baselines, the editor for the one being edited, the register. */
+        function pbPaint() {
+            var st = $('bkPbState'), ed = $('bkPbEditor'), reg = $('bkPbRegister');
+            if (!st) { return; }
+            var h = '<div class="mbar"><span class="hint">' + pbState.baselines.length + ' baseline(s) stored:</span>'
+                + '<select id="bkPbPick" class="filter-select" style="max-width:240px" data-help="bk.pbpick"><option value="">- choose -</option>'
+                + pbState.baselines.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === pbState.selected ? ' selected' : '') + '>' + esc(x.name) + ' (' + x.entries.length + ')</option>'; }).join('')
+                + '</select>'
+                + '<button class="small" data-bkact="pbnew" data-help="bk.pbnew">New baseline</button>'
+                + (pbState.selected ? '<button class="small" data-bkact="pbedit" data-pbid="' + esc(pbState.selected) + '" data-help="bk.pbedit">Edit</button>'
+                    + '<button class="small red" data-bkact="pbdel" data-pbid="' + esc(pbState.selected) + '" data-help="bk.pbdel">Delete</button>' : '')
+                + '<button class="small" data-bkact="pbreload" data-help="bk.pbreload">Reload</button></div>';
+            st.innerHTML = h;
+            var pick = $('bkPbPick');
+            if (pick) { pick.addEventListener('change', function () { pbState.selected = pick.value; pbState.check = null; pbPaint(); }); }
+            if (pbState.editing != null) {
+                var e = '<div style="border:1px solid #d0d7e2;border-radius:6px;padding:8px">'
+                    + '<div class="mbar"><input id="bkPbName" type="text" class="filter-input" style="min-width:200px" placeholder="baseline name" value="' + esc(pbState.editing.name || '') + '">'
+                    + '<input id="bkPbNote" type="text" class="filter-input" style="min-width:260px" placeholder="note (optional)" value="' + esc(pbState.editing.note || '') + '"></div>'
+                    + '<div class="mlist" id="bkPbRows">' + pbEntryRows() + '</div>'
+                    + '<div class="mbar"><button class="small" data-bkact="pbaddentry" data-help="bk.pbaddentry">Add an entry</button>'
+                    + '<button class="small act" data-bkact="pbsave" data-help="bk.pbsave">Save baseline</button>'
+                    + '<button class="small" data-bkact="pbreload" data-help="bk.pbreload">Cancel</button>'
+                    + '<span class="hint">an entry is policy name + value name + expected value (empty = remove); every entry is validated against the policy catalogue on save, and one unusable entry refuses the whole save</span></div></div>';
+                ed.innerHTML = e;
+            } else { ed.innerHTML = '<div class="hint">Choose a baseline above or create one. An entry is saved once and can then be checked and applied to every selection.</div>'; }
+            if (pbState.check && pbState.checkId === pbState.selected) {
+                var c = pbState.check;
+                var rowsH = (c.rows || []).map(function (r) {
+                    var cells = (r.entries || []).map(function (e2) {
+                        var color = (e2.state === 'complies') ? '#1d7a3a' : ((e2.state === 'differs' || e2.state === 'not-set') ? '#a57b00' : '#a33');
+                        return '<div><span style="color:' + color + ';font-weight:bold">' + esc(e2.state) + '</span>'
+                            + (e2.current !== '' ? ' <span class="hint">now: ' + esc(String(e2.current)) + '</span>' : '') + '</div>';
+                    }).join('');
+                    return '<tr><td><b>' + esc(r.name) + '</b><div class="hint">' + esc(r.location || '') + '</div></td><td>' + cells + '</td></tr>';
+                }).join('');
+                reg.innerHTML = '<h4 style="margin-top:10px">Baseline register: ' + esc(c.name) + '</h4>'
+                    + '<div class="hint">' + c.entries + ' entr(ies) across ' + (c.rows || []).length + ' device(s) - complies: ' + esc(String((c.counts || {}).complies || 0)) + ', differs: ' + esc(String((c.counts || {}).differs || 0)) + ', not set: ' + esc(String((c.counts || {})['not-set'] || 0)) + ', not defined: ' + esc(String((c.counts || {})['not-defined'] || 0)) + ', never listed: ' + esc(String((c.counts || {})['never-listed'] || 0)) + '</div>'
+                    + '<div class="table-container" style="max-height:300px;overflow:auto"><table><thead><tr><th style="cursor:default">Device</th><th style="cursor:default">Entries</th></tr></thead><tbody>' + rowsH + '</tbody></table></div>'
+                    + '<div class="hint">"not defined" means the device does not report that policy - it cannot be written there, and the apply skips it with the reason.</div>';
+            } else { reg.innerHTML = ''; }
+        }
+
+        /** @brief The entry rows of the editor (from pbState.entries). */
+        function pbEntryRows() {
+            if (!pbState.entries.length) { return '<div class="hint">no entry yet - add one.</div>'; }
+            return pbState.entries.map(function (e, i) {
+                return '<div class="mbar" style="margin:2px 0"><input type="text" class="filter-input pb-policy" style="min-width:220px" placeholder="policy name (as the device reports it)" value="' + esc(e.policy || '') + '" data-pbi="' + i + '">'
+                    + '<input type="text" class="filter-input pb-vname" style="min-width:150px" placeholder="value name" value="' + esc(e.valueName || '') + '" data-pbi="' + i + '">'
+                    + '<input type="text" class="filter-input pb-value" style="min-width:120px" placeholder="expected value (empty = remove)" value="' + esc(e.value || '') + '" data-pbi="' + i + '">'
+                    + '<button class="small red" data-bkact="pbremoveentry" data-pbi="' + i + '">remove</button></div>';
+            }).join('');
+        }
+
+        /** @brief Read the editor's rows back into pbState.entries (inputs by their data-pbi index). */
+        function pbSyncEntries() {
+            var host = $('bkPbRows');
+            if (!host) { return; }
+            var pols = host.querySelectorAll('.pb-policy'), vns = host.querySelectorAll('.pb-vname'), vals = host.querySelectorAll('.pb-value');
+            for (var i = 0; i < pols.length; i++) {
+                var idx = Number(pols[i].getAttribute('data-pbi') || i);
+                if (pbState.entries[idx]) { pbState.entries[idx].policy = pols[i].value; pbState.entries[idx].valueName = vns[i] ? vns[i].value : ''; pbState.entries[idx].value = vals[i] ? vals[i].value : ''; }
+            }
+        }
+
+        /** @brief Edit an existing baseline (or a new one). */
+        function pbEditBaseline(id) {
+            var b = pbState.baselines.filter(function (x) { return x.id === id; })[0] || null;
+            pbState.selected = id || '';
+            pbState.editing = b ? { id: b.id, name: b.name, note: b.note } : { name: '', note: '' };
+            pbState.entries = (b ? JSON.parse(JSON.stringify(b.entries)) : []).map(function (e) { return { policy: e.policy, valueName: e.valueName, value: e.value }; });
+            pbPaint();
+        }
+
+        /** @brief Save the edited baseline (entries are synced from the inputs first). */
+        function pbSaveBaseline() {
+            pbSyncEntries();
+            var name = (($('bkPbName') || {}).value || '').trim();
+            var note = (($('bkPbNote') || {}).value || '').trim();
+            if (!name) { showMsg('bkMsg', 'Name the baseline first.', false); return; }
+            var clean = pbState.entries.filter(function (e) { return String(e.policy || '').trim() !== ''; });
+            if (!clean.length) { showMsg('bkMsg', 'Add at least one entry.', false); return; }
+            post('pb_save', { id: pbState.editing.id || '', name: name, note: note, entries: JSON.stringify(clean) }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                pbState.selected = d.id; pbState.editing = null; pbState.entries = [];
+                showMsg('bkMsg', 'Baseline "' + d.name + '" saved (' + (d.entries || []).length + ' entr(ies), every entry validated against the policy catalogue).', true);
+                pbLoadBaselines();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Delete a baseline (a definition - no device state is touched). */
+        function pbDeleteBaseline(id) {
+            if (!id) { return; }
+            var b = pbState.baselines.filter(function (x) { return x.id === id; })[0];
+            if (!b) { return; }
+            if (!window.confirm('Delete the baseline "' + b.name + '"? This removes the DEFINITION only - nothing on any device is changed.')) { return; }
+            post('pb_delete', { id: id }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                pbState.selected = ''; pbState.check = null;
+                showMsg('bkMsg', 'Baseline deleted.', true);
+                pbLoadBaselines();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
+        /** @brief Add an empty entry row to the editor. */
+        function pbAddEntryRow() { pbSyncEntries(); pbState.entries.push({ policy: '', valueName: '', value: '' }); pbPaint(); }
+
+        /** @brief The register: check the chosen baseline across the ticked devices (no device traffic). */
+        function pbCheckBaseline() {
+            var sel = dpSelection('bkTargetBody');
+            var ids = sel.nodeIds || [];
+            var id = pbState.selected;
+            if (!id) { showMsg('bkMsg', 'Choose a baseline first.', false); return; }
+            if (!ids.length) { showMsg('bkMsg', 'Tick the devices to check first.', false); return; }
+            post('pb_check', { baselineId: id, nodeIds: ids.join(',') }).then(function (d) {
+                if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                pbState.check = d; pbState.checkId = id;
+                pbPaint();
+            }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+        }
+
         // one delegated handler for the tree and the buttons of the open option
         $('bkPane').addEventListener('click', function (e) {
             var gpx = e.target && e.target.closest ? e.target.closest('[data-gpedact]') : null;
@@ -787,6 +930,7 @@
             while (b && b !== this && !(b.getAttribute && b.getAttribute('data-bkact'))) { b = b.parentNode; }
             if (!b || b === this) { return; }
             var act = b.getAttribute('data-bkact');
+            if (act === 'pbremoveentry') { pbSyncEntries(); pbState.entries.splice(Number(b.getAttribute('data-pbi') || 0), 1); pbPaint(); return; }
             if (act === 'run') { bkRun(bkApp.branch); }
             else if (act === 'refresh') { dpInvalidate(); loadBulkSection(); }
             else if (act === 'gptreeforce') {
@@ -804,6 +948,28 @@
             else if (act === 'fleetupd') { osFleetUpdates(); }
             else if (act === 'fleetupgurgent') { osUpgradeFleet('urgent'); }
             else if (act === 'fleetupgall') { osUpgradeFleet('all'); }
+            else if (act === 'pbreload') { pbLoadBaselines(); }
+            else if (act === 'pbedit') { pbEditBaseline(b.getAttribute('data-pbid') || ''); }
+            else if (act === 'pbnew') { pbEditBaseline(''); }
+            else if (act === 'pbdel') { pbDeleteBaseline(b.getAttribute('data-pbid') || ''); }
+            else if (act === 'pbsave') { pbSaveBaseline(); }
+            else if (act === 'pbaddentry') { pbAddEntryRow(); }
+            else if (act === 'pbcheck') { pbCheckBaseline(); }
+            else if (act === 'pbapply') {
+                var selB = dpSelection('bkTargetBody');
+                var idsB = selB.nodeIds || [];
+                if (!idsB.length) { showMsg('bkMsg', 'Nothing started: tick the devices first.', false); return; }
+                var idB = (bkApp.pbSelected || '');
+                if (!idB) { showMsg('bkMsg', 'Choose a baseline first.', false); return; }
+                if (!window.confirm('Apply the baseline to ' + idsB.length + ' device(s)?' + String.fromCharCode(10) + String.fromCharCode(10) + 'One run per device through the same validated chain as every policy write: an entry the device does not define or does not declare is skipped with the reason, and a blocked setting is never written.')) { return; }
+                post('pb_apply', { baselineId: idB, nodeIds: idsB.join(','), riskAck: 'true' }).then(function (d) {
+                    if (d.error) { showMsg('bkMsg', d.error, false); return; }
+                    var skB = (d.skipped || []).map(function (s) { return String(s.node).split('/').pop() + ' (' + s.reason + ')'; }).join('; ');
+                    showMsg('bkMsg', 'Baseline applied on ' + d.started + ' device(s).' + (skB ? ' Skipped: ' + skB : '') + ' The register below shows the drift closing when the runs have answered.', true);
+                    setTimeout(pbCheckBaseline, 30000);
+                    setTimeout(pbCheckBaseline, 90000);
+                }).catch(function (e) { showMsg('bkMsg', e.message, false); });
+            }
         });
         $('bkTree').addEventListener('click', function (e) {
             var b = e.target;

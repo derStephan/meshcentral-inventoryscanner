@@ -5080,6 +5080,67 @@ steps.push(function (next) {
     }), user);
 });
 
+// ---- v8.3.0 (issue #33): the policy baseline - save, check, apply through the validated chain ----
+steps.push(function (next) {
+    // (a) the store: save validates EVERY entry against the catalogue, one unusable entry refuses the whole save
+    var dpPB = fs.mkdtempSync(path.join(os.tmpdir(), 'invscanner-pb-'));
+    var pbNodes = [
+        { _id: 'node//pb1', meshid: 'mesh//grp1', rname: 'ph1', name: 'PbWin1', osdesc: 'Microsoft Windows 11 Pro' },
+        { _id: 'node//pb2', meshid: 'mesh//grp1', rname: 'ph2', name: 'PbWin2', osdesc: 'Microsoft Windows 11 Pro' }
+    ];
+    var dbPB = { GetAllType: function (t, cb) { cb(null, t === 'node' ? pbNodes.slice() : meshes.slice()); }, Get: function (id, cb) { cb(null, pbNodes.filter(function (n) { return n._id === id; })); } };
+    var sentPB = [];
+    var oPB = factory({ parent: { db: dbPB, datapath: dpPB, debug: function () { }, config: { settings: {} }, webserver: { meshes: { 'mesh//grp1': { name: 'HQ' } }, wsagents: { 'node//pb1': { send: function (m) { sentPB.push(JSON.parse(m)); } }, 'node//pb2': { send: function (m) { sentPB.push(JSON.parse(m)); } } } }, DispatchEvent: function () { } } });
+    // seed the catalogue the way a read-all does (the entry must resolve there)
+    oPB.peStoreAllPolicies('node//pb1', { hits: [
+        { name: 'NoDesktop', display: 'Hide all desktop icons', category: 'Desktop', pclass: 'Both', key: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', valueNames: ['NoDesktop'], options: [{ id: '', kind: 'boolean', valueName: 'NoDesktop', implied: true, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }
+    ], categories: [], categoryDefs: [] }, '2026-12-16T09:00:00Z');
+    oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pb_save', name: 'Office baseline', entries: JSON.stringify([{ policy: 'NoDesktop', valueName: 'NoDesktop', value: '1' }, { policy: 'DoesNotExist', valueName: 'X', value: '1' }]) } }, mockRes(function (bad) {
+        check('v8.3.0 pb_save: one unusable entry refuses the WHOLE save naming it - a half-stored baseline cannot exist',
+            !!bad.error && /Entry 2 \(DoesNotExist\)/.test(bad.error), bad);
+        oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pb_save', name: 'Office baseline', note: 'the desktop stays visible', entries: JSON.stringify([{ policy: 'NoDesktop', valueName: 'NoDesktop', value: '1' }]) } }, mockRes(function (ok) {
+            check('v8.3.0 pb_save: a valid baseline is stored with its entries, creator and date',
+                ok.id != null && ok.entries.length === 1 && ok.entries[0].policy === 'NoDesktop' && ok.createdBy !== '' && ok.created !== '', ok);
+            // (b) the check: the register verdicts per device, no device traffic - a fresh server has listed nothing
+            oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pb_check', baselineId: ok.id, nodeIds: 'node//pb1,node//pb2' } }, mockRes(function (ck) {
+                var r1 = (ck.rows || []).filter(function (r) { return r.node === 'node//pb1'; })[0] || { entries: [] };
+                var r2 = (ck.rows || []).filter(function (r) { return r.node === 'node//pb2'; })[0] || { entries: [] };
+                check('v8.3.0 pb_check: devices that were never listed say "never-listed" (not "not set") - nobody reads an absence as compliance',
+                    r1.entries.length === 1 && r1.entries[0].state === 'never-listed' &&
+                    r2.entries.length === 1 && r2.entries[0].state === 'never-listed', ck);
+                // seed the devices: pb1 has the tree AND the expected value (complies); pb2 is listed but has no tree
+                oPB.peStoreAllPolicies('node//pb1', { hits: [
+                    { name: 'NoDesktop', display: 'Hide all desktop icons', category: 'Desktop', pclass: 'Both', key: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', valueNames: ['NoDesktop'], options: [{ id: '', kind: 'boolean', valueName: 'NoDesktop', implied: true, values: [{ label: 'enabled', value: '1' }, { label: 'disabled', value: '0' }] }] }
+                ], categories: [], categoryDefs: [] }, '2026-12-16T09:30:00Z');
+                oPB.gpResults[oPB.safeNodeDir('node//pb1')] = { values: [{ hive: 'HKLM', path: 'SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer', name: 'NoDesktop', kind: 'DWord', value: '1' }] };
+                oPB.gpResults[oPB.safeNodeDir('node//pb2')] = { values: [] };
+                oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pb_check', baselineId: ok.id, nodeIds: 'node//pb1,node//pb2' } }, mockRes(function (ck2) {
+                    var a1 = (ck2.rows || [])[0] || { entries: [] };
+                    var a2 = (ck2.rows || [])[1] || { entries: [] };
+                    check('v8.3.0 pb_check: a device with the expected value COMPLIES, a listed device without the policy in its tree says "not-defined" - it cannot be written there',
+                        a1.entries.length === 1 && a1.entries[0].state === 'complies' &&
+                        a2.entries.length === 1 && a2.entries[0].state === 'not-defined' &&
+                        (ck2.counts || {}).complies === 1 && (ck2.counts || {})['not-defined'] === 1, ck2);
+                    // (c) the apply: planned per device through pvValidateWrite, the desired state recorded
+                    sentPB.length = 0;
+                    oPB.handleAdminPostReq({ headers: XHDR, body: { action: 'pb_apply', baselineId: ok.id, nodeIds: 'node//pb1', riskAck: 'true' } }, mockRes(function (ap) {
+                        check('v8.3.0 pb_apply: the baseline is written through the same validated chain (one run per device, the desired state recorded so a connect can heal drift)',
+                            ap.started === 1 && sentPB.length === 1 && sentPB[0].sessionid.indexOf('invscanner-gp-') === 0 &&
+                            oPB.peDesiredLoad()['node//pb1'] != null, ap);
+                        // close the run so the next step starts clean
+                        oPB.gpPending = oPB.gpPending || {};
+                        oPB.gpPending['node//pb1'] = { nodeid: 'node//pb1', kind: 'apply', since: Date.now() };
+                        oPB.gpHandleResponse('node//pb1', { result: '@@INVGP@@' + Buffer.from(JSON.stringify({ results: [{ op: 'set', target: 'x', ok: true, error: '' }] }), 'utf8').toString('base64') });
+                        check('v8.3.0 pb routes: all five are dispatched by lib/routes.js',
+                            ['pb_list', 'pb_save', 'pb_delete', 'pb_check', 'pb_apply'].every(function (a) { return fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === '" + a + "'") >= 0; }));
+                        next();
+                    }), user);
+                }), user);
+            }), user);
+        }), user);
+    }), user);
+});
+
 // ---- v5.8.0 (issue #14): logs & events - read-only collection, stored search, cross-device correlation ----
 steps.push(function (next) {
     // path validation: absolute only, no wildcards, no shell metacharacters, capped count. The cap is the

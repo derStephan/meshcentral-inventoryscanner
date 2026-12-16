@@ -3454,3 +3454,29 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   the storage and the carry-over rule (a listing run keeps the audit read), and the route dispatch.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.1.0 -> 8.2.0).
+
+(this release) v8.3.0: the policy baseline - a stored set of expected values, checked across the fleet and applied (issue #33)
+
+- New: Devices > Bulk operations > Group policy > **Policy baseline** - the plugin's GPO. A baseline is a
+  stored, named set of up to 20 expected values (policy name, value name, expected value; an empty value means
+  "remove it again"), stored in `policy-baselines.json` beside the policy catalogue. It is independent of the
+  device it was written on, so it can be applied to any selection later.
+- Save with a contract: every entry is validated against the policy CATALOGUE before anything is stored - the
+  policy must be one a device reported, machine-scope, under the two roots, with a declared value name and an
+  allowed value - and ONE unusable entry refuses the WHOLE save naming it, so a half-stored baseline cannot
+  exist. At most 50 baselines.
+- The register (CHECK): expected vs current per device and per entry, with the location and the counts -
+  complies / differs (the current value shown) / not set / not defined (the device does not report the policy,
+  so it cannot be written there) / never listed (the device was never read - never read as "clean"). NO device
+  traffic: the register reads what the server already stored.
+- APPLY: one run per device through the same validated chain as every policy write - planned per device with
+  `pvValidateWrite` (the device's own definitions decide), the blocklist of issue #28 enforced (a blocked
+  entry is counted and never written), an entry the device does not define or declare skipped with the reason,
+  and the desired state recorded per device so a connect can heal a later drift. The register shows the drift
+  closing when the read-backs arrive.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1783 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: a save with an unusable entry refuses the whole save naming it; the register answers never-listed for
+  unread devices (never read as clean), complies/not-defined for the seeded devices; the apply writes through
+  the validated chain with the desired state recorded; all five routes are dispatched.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.2.0 -> 8.3.0).
