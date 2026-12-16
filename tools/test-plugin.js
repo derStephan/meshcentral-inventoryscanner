@@ -7120,6 +7120,29 @@ steps.push(function (next) {
         Object.keys(obj.CLIENT_LOG_NAMES).length === 13 && Object.keys(obj.CLIENT_LOG_NAMES).every(function (k) { return /^invscanner-[a-z-]+\.log$/.test(obj.CLIENT_LOG_NAMES[k]); }) && obj.CLIENT_LOG_NAMES.localusers === undefined);
     check('v7.3.25 device log: the script opens only the one file of the chosen area, never a name from the request, and caps the answer',
         (function () { var s = obj.clBuildScript('printers'); return s.indexOf('invscanner-printers.log') >= 0 && s.indexOf('-Tail ' + obj.CLIENT_LOG_MAX_LINES) >= 0 && s.indexOf('Remove-Item') < 0 && s.indexOf('Set-Content') < 0 && s.indexOf('Out-File') < 0 && s.indexOf('reg.exe') < 0; })());
+    // v7.5.0: client_log_all - the "Show all areas" read. The poll answers the stored state of EVERY area of the
+    // fixed list plus the running flag; the start reuses clCollectAll (the same runs the collection automation
+    // performs) and refuses offline/busy with the standard reasons.
+    (function () {
+        var clNodes = [{ _id: 'node//cl9', meshid: 'mesh//grp1', rname: 'cl-host', name: 'ClWin', osdesc: 'Microsoft Windows 11 Pro' }];
+        var clDb = { Get: function (id, cb) { cb(null, clNodes.filter(function (x) { return x._id === id; })); }, GetAllType: function (t, cb) { cb(null, t === 'node' ? clNodes.slice() : []); } };
+        var oCL = factory({ parent: { db: clDb, datapath: workdir.tmpDir('invscanner-cl-' + Date.now()), debug: function () { }, config: { settings: {} }, webserver: { meshes: {}, wsagents: {} }, DispatchEvent: function () { } } });
+        oCL.clLoad();
+        oCL.handleAdminPostReq({ headers: XHDR, body: { action: 'client_log_all', nodeId: 'node//cl9', poll: '1' } }, mockRes(function (d) {
+            check('v7.5.0 client_log_all poll: every area of the fixed list is answered with its stored state and the running flag - no device traffic',
+                d.nodeId === 'node//cl9' && d.running === false && d.current === '' &&
+                Object.keys(d.areas || {}).length === Object.keys(oCL.CLIENT_LOG_NAMES).length &&
+                d.areas.grouppolicy != null && d.areas.grouppolicy.found === false && Array.isArray(d.order) && d.order.length === 13, d);
+        }), user);
+        oCL.handleAdminPostReq({ headers: XHDR, body: { action: 'client_log_all', nodeId: 'node//cl9' } }, mockRes(function (d) {
+            check('v7.5.0 client_log_all start: an offline device is refused with the standard reason - nothing is queued',
+                !!d.error && /offline/i.test(d.error), d);
+        }), user);
+        oCL.handleAdminPostReq({ headers: XHDR, body: { action: 'client_log_all', nodeId: 'node//nope' } }, mockRes(function (d) {
+            check('v7.5.0 client_log_all: an unknown device is refused', !!d.error && /Unknown device/.test(d.error), d);
+        }), user);
+        check('v7.5.0 client_log_all: the route is dispatched by lib/routes.js', fs.readFileSync(path.join(obj.pluginDir, 'lib', 'routes.js'), 'utf8').indexOf("action === 'client_log_all'") >= 0);
+    })();
     check('v6.4.0 gp rsop: the report goes into the ACL-protected folder only, and without one the run does not start',
         gGpo.indexOf('$invTDir') >= 0 && gGpo.indexOf('no protected folder for the report') >= 0 &&
         gGpo.indexOf('%TEMP%') < 0 && gGpo.indexOf('$env:TEMP') < 0 && gGpo.indexOf('invgp.xml') >= 0 &&

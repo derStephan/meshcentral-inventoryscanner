@@ -3338,3 +3338,34 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   one dot each, and a scope without values stays unmarked.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.51 -> 7.3.52).
+
+(this release) v7.5.0: the group-policy editor is field-complete - Settings and the device log views cleaned up, issues #26 and #27 closed
+
+- The group-policy editor (issue #27) is verified in the field end to end: the values and the whole tree read
+  through the file transport, the write and its read-back, the machine Registry.pol sync (a value the local
+  policy file holds no longer comes back at every refresh), the tree highlighting per device and in bulk, the
+  fleet register, the desired state on connect and gpupdate all work on a real device.
+- Settings > General is restructured: FOUR cards (scheduled scanning & collection, device groups, group policy
+  on connect, server logs) and ONE Save button. The enforcement card lost its own Save - the page Save writes
+  that section too, but only when it changed (peDirty compares the checkboxes, the group selection and the
+  definition list, which is edited in the page, against a snapshot of the last load/save), so the
+  switch-on confirmation never fires on an unrelated settings save. A change that fails the enforcement
+  validation is reported and nothing of the settings form is sent.
+- The two log branches of the Manage dialog are unified to buttons: "Server logs for this device" lost its
+  drop-down and shows one button per log (21) beside the "only the lines of this device" filter, and both
+  branches gained a "Show all" read. The server logs are fetched per log (no device traffic), filtered to the
+  device and merged into one chronological list, oldest first, capped at the newest 500 lines - a line without
+  a timestamp is a continuation and travels with its predecessor. The device log reads every area in one pass
+  (the new client_log_all route reusing the collection chain, one session at a time, polled until done) and
+  merges the transcript runs by their own start time, each run announced with its area.
+- The offline note and the disabled states of the dialog cards follow the LIVE online state, and an
+  offline->online transition repaints the open branch once: the header no longer said "online" while every
+  card still claimed "offline" (seen in the field). A transition to offline never repaints, so nothing an
+  admin typed is destroyed.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1747 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+  New: the merged log views are chronological across files and areas (continuation lines travel with their
+  predecessor, transcript runs keep banner + answer + end together); client_log_all answers every stored area
+  in the poll and refuses offline/unknown like every route; the enforcement save is dirty-gated and still
+  refuses an unusable section in the page.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (7.3.52 -> 7.5.0).

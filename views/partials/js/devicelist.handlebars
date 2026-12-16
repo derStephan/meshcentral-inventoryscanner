@@ -271,7 +271,13 @@
             if (!id || dlApp.modalId !== id) { dlApp.task = ''; return; }
             post('dev_task', { nodeId: id }).then(function (t) {
                 if (dlApp.modalId !== id) { return; }
+                var was = dlApp.online;
                 dlApp.online = (t && typeof t.online === 'boolean') ? t.online : null;
+                // v7.5.0: the card notes and the disabled states are rendered from the LIVE state, so when the
+                // device comes back while the dialog is open the branch is repainted ONCE - the header said
+                // "online" while the cards still claimed "offline" (seen in the field). Only the offline->online
+                // transition repaints: a transition to offline never destroys what the admin may have typed.
+                if ((was === false) && (dlApp.online === true) && dlApp.branch) { dlSelectBranch(dlApp.branch); }
                 if (t && t.busy) {
                     var when = (t.minutes == null) ? '' : (', started ' + (t.minutes < 1 ? 'less than a minute' : (t.minutes === 1 ? '1 minute' : t.minutes + ' minutes')) + ' ago');
                     dlApp.task = 'running: ' + esc(t.what || 'a task') + esc(when);
@@ -750,17 +756,22 @@
             pane.innerHTML = dlBranchHtml(key);
         }
 
-        /** @brief The head bar of a branch card: title plus the common offline note. */
+        /** @brief The head bar of a branch card: title plus the common offline note. The note follows the LIVE
+         * online state (v7.5.0): dlPollTask updates dlApp.online every five seconds, so a dialog that was opened
+         * while the device was down no longer keeps saying "offline" after it came back - the header said online
+         * while every card still claimed the opposite (seen in the field). */
         function dlCard(title, body, id) {
             var row = (dlApp.dlg && dlApp.dlg.row) || {};
-            var off = row.online ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
+            var online = (dlApp.online != null) ? dlApp.online : row.online;
+            var off = online ? '' : '<div class="moff">This device is <b>offline</b> - what is stored here can be read, every action stays disabled until it reconnects.</div>';
             return '<div class="msec wide"><h4>' + title + '</h4>' + off + body + '</div>';
         }
 
-        /** @brief A disabled-state suffix for the action buttons of one branch. */
+        /** @brief A disabled-state suffix for the action buttons of one branch - the LIVE online state (v7.5.0). */
         function dlDis() {
             var row = (dlApp.dlg && dlApp.dlg.row) || {};
-            return row.online ? '' : ' disabled';
+            var online = (dlApp.online != null) ? dlApp.online : row.online;
+            return online ? '' : ' disabled';
         }
 
         /** @brief Route a branch key to its renderer. */
@@ -1093,37 +1104,115 @@
         function dlBrPluginLogs(dev, id) {
             var h = '<div class="msec wide"><h4>Device log (on the device)</h4>';
             h += '<div class="hint">What the agent printed on THIS device during its runs, one file per area, in a protected folder (beside the agent, or in ProgramData\\InventoryScanner), rotated at 5 MB. Pick an area to read its last lines from the device. Nothing is written on the device by reading it.</div>';
-            h += '<div class="mbar" style="margin-top:6px"><span class="hint">Device log of:</span>';
+            h += '<div class="mbar" style="margin-top:6px;flex-wrap:wrap;gap:4px">';
             var dlogs = [['grouppolicy', 'Group policy'], ['winget', 'Winget'], ['osupdate', 'OS updates'], ['deploy', 'Software deploy'], ['devreset', 'PC reset'], ['wutroubleshoot', 'Windows Update'], ['network', 'Network'], ['tasksched', 'Scheduled tasks'], ['startup', 'Startup programs'], ['services', 'Services'], ['shares', 'Shared folders'], ['printers', 'Printers'], ['softrestrict', 'Restrictions']];
             dlogs.forEach(function (lg) { h += ' <button class="small" data-dlact="clientlog" data-id="' + esc(id) + '" data-area="' + lg[0] + '"' + dlDis() + '>' + esc(lg[1]) + '</button>'; });
+            h += ' <button class="small" data-dlact="clientlogall" data-id="' + esc(id) + '" data-help="dl.plogall"' + dlDis() + '>Show all areas</button>';
             h += '</div>';
             h += '<div id="clogOut-' + esc(id) + '" class="hint" style="margin-top:6px">Choose an area to read its device log.</div>';
             return h + '</div>';
         }
         function dlBrDevLogs(dev) {
             var id = String(dev.id || '');
-            var opts = DL_DEVLOGS.map(function (l) { return '<option value="' + l.type + '">' + esc(l.label) + '</option>'; }).join('');
-            var b = '<div class="mbar"><select class="dl-logtype filter-select" data-help="dl.logtype">' + opts + '</select>'
+            var b = '<div class="mbar" style="flex-wrap:wrap;gap:4px">';
+            DL_DEVLOGS.forEach(function (l) {
+                b += '<button class="small" data-dlact="devlog" data-id="' + esc(id) + '" data-logtype="' + esc(l.type) + '" data-help="dl.logload" title="' + esc(l.label) + '">' + esc(l.label.replace(/\s*\(.*\)\s*$/, '')) + '</button>';
+            });
+            b += '</div>';
+            b += '<div class="mbar" style="margin-top:4px">'
                 + '<label class="dlselall" data-help="dl.logonly"><input type="checkbox" class="dl-logonly" checked> only the lines of this device</label>'
-                + '<button class="rowbtn" data-dlact="devlog" data-id="' + esc(id) + '" data-help="dl.logload">Show log</button>'
+                + '<button class="small" data-dlact="devlogall" data-id="' + esc(id) + '" data-help="dl.logall">Show all logs merged</button>'
                 + '<span class="dl-loginfo hint"></span></div>'
                 + '<pre class="dl-logbox logbox" style="display:none;max-height:420px;overflow:auto;background:#0f1720;color:#cfe3f5;padding:8px;border-radius:6px;font-size:11px;white-space:pre-wrap;">(not loaded yet)</pre>'
                 + '<div class="hint" style="margin-top:6px">These are the plugin\'s own logs on the server. They record what ran and how it ended - never a password, a license key, an event text, a network address or a scheduled command.</div>';
             return dlCard('Logs of this device', b);
         }
 
+        /**
+         * @brief The sort key of a server log line: the plugin's logs start with an ISO UTC timestamp; a line without
+         * one is a continuation of the previous line and inherits its key ('' sorts first - a file's leading noise).
+         */
+        function dlLogKey(s) {
+            var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/.exec(String(s || ''));
+            return m ? (m[1] + m[2] + m[3] + m[4] + m[5] + m[6]) : '';
+        }
+
+        /**
+         * @brief Merge several server logs into one chronological list (v7.5.0, the "Show all" button). Each file's
+         * lines keep their order, the merged rows are sorted by their timestamp key (stable, ties by file order),
+         * localized for display, and capped at the newest 500 rows.
+         * @param {Array} files - [{ lines: [...] }] in the order the logs should tiebreak.
+         * @returns {Array<string>} The merged, localized lines.
+         */
+        function dlMergeServerLogs(files) {
+            var rows = [];
+            files.forEach(function (f) {
+                var last = '';
+                (f.lines || []).forEach(function (l) {
+                    var k = dlLogKey(l);
+                    if (k) { last = k; }
+                    rows.push({ k: k || last, i: rows.length, line: String(l) });
+                });
+            });
+            rows.sort(function (a, b) { return (a.k < b.k ? -1 : (a.k > b.k ? 1 : (a.i - b.i))); });
+            var out = rows.map(function (r) { return localizeLog([r.line])[0]; });
+            return out.length > 500 ? out.slice(-500) : out;
+        }
+
+        /**
+         * @brief The transcript RUNS of one device-log file: a run starts at its "Startzeit:" line (device-local
+         * YYYYMMDDHHMMSS) and holds everything up to the next one, so a run keeps its banner, its answer and its end
+         * together. Lines before the first Startzeit lead the first run; a file without one comes back as one keyless
+         * run that sorts first.
+         */
+        function dlClientRuns(lines) {
+            var runs = [], pre = [], cur = null;
+            (lines || []).forEach(function (l) {
+                var m = /Startzeit: (\d{14})/.exec(String(l));
+                if (m) {
+                    if (cur) { runs.push(cur); }
+                    cur = { k: m[1], lines: pre.concat([String(l)]) };
+                    pre = [];
+                } else if (cur) { cur.lines.push(String(l)); }
+                else { pre.push(String(l)); }
+            });
+            if (cur) { runs.push(cur); }
+            if (pre.length) { runs.push({ k: '', lines: pre }); }
+            return runs;
+        }
+
+        /**
+         * @brief Merge the device-log areas into one chronological list (v7.5.0, "Show all areas"): every area's
+         * transcript runs are pooled and sorted by their own start time; each run is announced with its area so the
+         * interleaving stays readable. Capped at 300 runs (the newest).
+         * @param {Object} areas - { areaName: rec } as the server answers, plus { order: [...] }.
+         * @returns {string} The merged text (already escaped by the caller's esc at render time? no - plain text for a pre).
+         */
+        function dlMergeClientLogs(answer, labelOf) {
+            var runs = [];
+            (answer.order || Object.keys(answer.areas || {})).forEach(function (a) {
+                var rec = (answer.areas || {})[a] || {};
+                if (!rec.found) { return; }
+                dlClientRuns(rec.lines || []).forEach(function (r) { r.area = a; runs.push(r); });
+            });
+            runs.sort(function (a, b) { return (a.k < b.k ? -1 : (a.k > b.k ? 1 : 0)); });
+            if (runs.length > 300) { runs = runs.slice(-300); }
+            var out = [];
+            runs.forEach(function (r) { out.push('--- ' + (labelOf ? labelOf(r.area) : r.area) + ' ---'); out = out.concat(r.lines); });
+            return out.join(String.fromCharCode(10));
+        }
+
         /** @brief Load one plugin log into the branch, optionally filtered to the lines of this device. */
-        function dlLoadDevLog(id) {
+        function dlLoadDevLog(id, logtype) {
             var scope = $('dlPane');
             if (!scope) { return; }
-            var sel = scope.querySelector('.dl-logtype');
             var only = scope.querySelector('.dl-logonly');
             var box = scope.querySelector('.dl-logbox');
             var info = scope.querySelector('.dl-loginfo');
-            if (!sel || !box) { return; }
+            if (!box) { return; }
             box.style.display = '';
             box.textContent = 'loading...';
-            post('get_log', { type: sel.value }).then(function (data) {
+            post('get_log', { type: logtype }).then(function (data) {
                 if (data.error) { box.textContent = data.error; return; }
                 var lines = (data.lines || []).map(function (l) { return localizeLog([l])[0]; });
                 var keep = lines;
@@ -1134,6 +1223,72 @@
                 box.textContent = keep.length ? keep.join(String.fromCharCode(10)) : '(no line matches' + (only && only.checked ? ' this device' : '') + ')';
                 if (info) { info.textContent = keep.length + ' of ' + lines.length + ' line(s) · ' + (data.file || ''); }
             }).catch(function (e) { box.textContent = 'Failed to load the log: ' + e.message; });
+        }
+
+        /**
+         * @brief "Show all logs merged" (v7.5.0): every server log at once, filtered to this device (when the box is
+         * ticked) and merged chronologically - oldest first, at most the newest 500 lines. One read per log, no
+         * device traffic.
+         */
+        function dlLoadDevLogAll(id) {
+            var scope = $('dlPane');
+            if (!scope) { return; }
+            var only = scope.querySelector('.dl-logonly');
+            var box = scope.querySelector('.dl-logbox');
+            var info = scope.querySelector('.dl-loginfo');
+            if (!box) { return; }
+            box.style.display = '';
+            box.textContent = 'loading ' + DL_DEVLOGS.length + ' logs...';
+            var jobs = DL_DEVLOGS.map(function (l) { return post('get_log', { type: l.type }).then(function (d) { return { lines: (d && d.lines) || [] }; }).catch(function () { return { lines: [] }; }); });
+            Promise.all(jobs).then(function (files) {
+                var merged = files;
+                if (only && only.checked) {
+                    var tail = String(id).split('/').pop();
+                    merged = files.map(function (f) {
+                        return { lines: (f.lines || []).filter(function (l) { return String(l).indexOf(id) >= 0 || String(l).indexOf(tail) >= 0; }) };
+                    });
+                }
+                var rows = dlMergeServerLogs(merged);
+                box.textContent = rows.length ? rows.join(String.fromCharCode(10)) : '(no line matches' + (only && only.checked ? ' this device' : '') + ')';
+                if (info) { info.textContent = rows.length + ' line(s), oldest first' + (rows.length >= 500 ? ' (the newest 500 of more)' : ''); }
+            }).catch(function (e) { box.textContent = 'Failed to load the logs: ' + e.message; });
+        }
+
+        /**
+         * @brief "Show all areas" of the device log (v7.5.0): one pass over every area on the device - the same runs
+         * the information-collection automation performs - polled until done, then merged chronologically.
+         */
+        function dlLoadClientLogAll(id) {
+            var clOut = $('clogOut-' + id);
+            if (!clOut) { return; }
+            clOut.innerHTML = '<span class="hint">Reading every device log area - one run after another on the device, this takes about a minute...</span>';
+            post('client_log_all', { nodeId: id }).then(function (r) {
+                if (r.error) { clOut.innerHTML = '<span style="color:#a33">' + esc(r.error) + '</span>'; return; }
+                var tries = 0;
+                var waitAll = function () {
+                    post('client_log_all', { nodeId: id, poll: '1' }).then(function (g) {
+                        if (!clOut) { return; }
+                        if (g.running) {
+                            tries++;
+                            if (tries < 60) {
+                                clOut.innerHTML = '<span class="hint">Reading every device log area' + (g.current ? ' - now: ' + esc(g.current) : '') + '...</span>';
+                                setTimeout(waitAll, 3000);
+                            } else { clOut.innerHTML = '<span style="color:#a33">the device did not finish within about three minutes - the areas read so far are below their own buttons</span>'; }
+                            return;
+                        }
+                        var labels = { grouppolicy: 'Group policy', winget: 'Winget', osupdate: 'OS updates', deploy: 'Software deploy', devreset: 'PC reset', wutroubleshoot: 'Windows Update', network: 'Network', tasksched: 'Scheduled tasks', startup: 'Startup programs', services: 'Services', shares: 'Shared folders', printers: 'Printers', softrestrict: 'Restrictions' };
+                        var text = dlMergeClientLogs(g, function (a) { return labels[a] || a; });
+                        var found = 0;
+                        Object.keys(g.areas || {}).forEach(function (a) { if (g.areas[a] && g.areas[a].found) { found++; } });
+                        clOut.innerHTML = '<div class="hint">' + esc(String(found)) + ' of ' + esc(String((g.order || []).length)) + ' area(s) have a log on the device, merged oldest first</div>'
+                            + '<pre style="white-space:pre-wrap;max-height:340px;overflow:auto;font-size:11px">' + esc(text || 'no device log exists yet on this device') + '</pre>';
+                    }).catch(function (e) {
+                        // the poll must not die on a failed request (a 502 behind a proxy is not a device answer)
+                        tries++; if (tries < 60) { setTimeout(waitAll, 3000); } else if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; }
+                    });
+                };
+                setTimeout(waitAll, 3000);
+            }).catch(function (e) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; });
         }
 
         /** @brief Render stored syslog events as rows; q filters client-side over the stored set of ONE device. */
@@ -1185,7 +1340,8 @@
             var act = b.getAttribute('data-dlact'), id = b.getAttribute('data-id');
             if (act === 'manage') { dlOpenManage(id); }
             else if (act === 'dlrefresh') { dlLoadDlg(id, true); }
-            else if (act === 'devlog') { dlLoadDevLog(id); }
+            else if (act === 'devlog') { dlLoadDevLog(id, b.getAttribute('data-logtype') || ''); }
+            else if (act === 'devlogall') { dlLoadDevLogAll(id); }
             else if (act === 'wgdry') { wgRunOne(id, true); dlPollIfBusy(); }
             else if (act === 'wgrun') { wgRunOne(id, false); dlPollIfBusy(); }
             else if (act === 'wgexcl') { dlToggleExclude(id, true); }
@@ -1226,6 +1382,7 @@
                     setTimeout(waitAnswer, 2000);
                 }).catch(function (e) { if (clOut) { clOut.innerHTML = '<span style="color:#a33">' + esc(e.message) + '</span>'; } });
             }
+            else if (act === 'clientlogall') { dlLoadClientLogAll(id); }
             // ---- read-only listings of the other engines, per device ----
             else if (act === 'lulist' || act === 'sycollect') {
                 post(act === 'lulist' ? 'lu_list' : 'sy_collect', { nodeId: id }).then(function (r) {

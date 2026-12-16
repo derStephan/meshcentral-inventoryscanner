@@ -685,6 +685,8 @@ POST body `action=`:
 | `pv_apply` | `nodeIds` (csv, 1-200), `entries` (csv of policy names from the table, <= GP_MAX_OPS 20), `riskAck` (`true`), `mode` (`recommend` default, or `restore`) | (v6.10.0) writes the recommended value of each named policy - or removes it again - on every selected online Windows device, ONE policy run per device through `gp_bulk_apply`'s own runner. The path, the value name and the value come from the curated table (validated against a real ADMX at generation time), NEVER from the request. A name that is not in the table refuses the whole run naming it; more than GP_MAX_OPS refuses with the reason and says to apply one group at a time; a table the group-policy engine's own sanitizer will not accept refuses the whole fleet, because that is a bug in the table and not something to work around per device. Answers `{started, devices, skipped:[{node,reason}], background:true, mode, ops, groups, note}` |
 | `pv_browse` | `nodeId`, `category` (exactly ONE reference) | (v6.10.1) asks ONE device for every policy of ONE category of its own Administrative Templates: a single category-filtered `gp_admx` run (~3.4 s measured), READ-ONLY at a lowered process priority, storing into the group-policy engine's own record. Refused for a malformed node id, a non-Windows device, an unusable category reference (identifier of 1-120 characters) and for anything but exactly one category; an offline or busy device answers the reason instead of being queued. Answers `{started:true, category}` - the pane re-reads `pv_get` afterwards. This is what makes the branch a view of everything a build defines instead of a view of the curated subset |
 | `pv_set` | `nodeId`, `policy`, `valueName` (optional - required when the policy declares several), `value` (empty = remove), `confirm` (typed device name) | (v6.10.1) writes ONE declared value of ONE browsed policy on ONE device, or removes it again, through `gpBulkRun` - so the group-policy engine re-checks the two roots ON the device and reports the previous value. `pvValidateWrite` resolves everything against that device's stored `admxHits`: an unknown policy is refused naming the browse, a key outside the two roots is refused as read-only, a value name the device did not declare is refused rather than written, and a value the definition does not declare is refused listing the ones it does. `confirm` is re-checked against the device name before anything is dispatched, and `gpSanitizeOps` runs afterwards, so a value that slipped past this gate is still refused by the engine that owns the write. Answers `{started, skipped, background:true, policy, op, value, note}` |
+| `client_log_all` | `nodeId`, optional `poll:'1'` | (v7.5.0) the "Show all areas" read of the device-log branch. WITHOUT the poll flag it starts `clCollectAll` - every area of the fixed `CLIENT_LOG_NAMES` list one after another on the device, one session at a time, exactly the runs the information-collection automation performs; offline/busy answer the standard reasons, never a queue. WITH `poll:'1'` it answers `{nodeId, running, current, areas:{area:storedRec}, order:[...]}` - the stored answer of EVERY area (no device traffic) plus which area is in flight, so the browser polls until `running:false` and renders the merged chronological view. The stored answers are this run's once the poll says done. |
+| `pe_register` | `path`, `name` (the registry key and value name of ONE policy) | (v7.3.46) ONE policy across the fleet: `{rows:[{node,name,location,listed,current:{value,kind,hive},desired:{op,value,time}}], locs:{...}}` - the desired state (set by this server, re-applied on connect when its switch is on) beside the current value per device, each with its location; a device the server never listed and never wrote is not in the register. The bulk policy tree pane renders both registers with a location filter. Field-verified 2026-12-16. |
 | `sw_fleet` | `refresh` (optional '1') | (v4.9.5, issue #8) READ-ONLY fleet index that powers the two unified views: `{devices, software:[{name, version, versions, publisher, deviceCount, vulnerable, cve, maxSeverity, updatable, hasLicense, licenseType}], byDevice:{<nodeId>:{cve, maxSeverity}}, generated}`. Built only from data already on the server (stored software + the report/CSV matcher + winget results + local license maps); sends nothing to any agent and makes no new outbound request. Cached ~60 s so switching between the two views does not re-scan. `licenseType` (v5.6.0) is the curated annotation and is independent of `hasLicense` (a collected VALUE) - a known type never pretends a key was read. |
 | `dev_details` | `nodeId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE device, fetched on demand by the Device list's *Details* button: identity + `hardwareSummary` + the installed programs (each with its curated `licenseType`, v5.6.0) + the FULL `findings` (shaped like the CSV rows) + the `coverage` rows + counts, plus the last run of every engine (`winget.rows`, `os`, `wu`, `rb`, `reset` probe/modes/last) and the license block `{enabled, found, ms, msSummary:{total,licensed,notLicensed,unknown}, msLicenses:[{product,family,channel,channelType,status,statusText,grace,evalEnd}], time, pending}`. Built from `obj.collectNodeInventory` - never a second collection. Contains NO license value and sends NO agent command: `msLicenses` is the Microsoft license METADATA with the partial key deliberately removed on the way out (v5.6.0, pinned by a test). |
 | `sw_details` | `name`, optional `pkgId` | (v5.4.0, issue #9) READ-ONLY everything stored about ONE installed program across the fleet: `devices` (with version, capped 300), `versions`, `cves` (capped 200), `coverage` statuses, `licenseDevices` (a COUNT - never a value), `licenseType` (the curated annotation for that name, v5.6.0) and the `winget` aggregate for that package (ready/ok/failed/skipped + per-device rows + whether it is ignored). Paced walk over `collectNodeInventory`, cached ~60 s per name. |
@@ -904,7 +906,12 @@ ceiling: the tree had 31 options in 15 groups at v6.9.0).
 - Settings tab (LAST nav button since v4.2.0): fetches `get_settings` + `get_locations` on load; each numeric
   field carries a source select
   ("set in plugin settings" / "from config.json" / "built-in default") offering `revert_setting` when overridden;
-  Save posts the full field set, "Reset all" posts `reset=true`. The group table is filled client-side from
+  Save posts the full field set, "Reset all" posts `reset=true`. **Since v7.5.0 the General page is FOUR cards**
+  (scanning & collection, device groups, group policy on connect, server logs) with **ONE Save**: the page's Save
+  button also writes the enforcement section (`pe_save`) - but only when `peDirty()` says it changed (the
+  checkboxes, the group selection, or the definition list, which is edited in the page and compared against a
+  snapshot from the last load/save), so the ON-confirmation never fires on an unrelated settings save; the
+  enforcement card has no Save button of its own any more. The group table is filled client-side from
    `get_locations`; all-checked or none-checked is sent as an empty list = "all groups". Since v4.9.0 the CPE
    table, the NVD update + download log and the license-key config that used to live at the bottom of this tab
    are now sub-panels under Vulnerabilities and Software; they are the SAME fields (ids unchanged), and this
@@ -2065,42 +2072,23 @@ rejected after measuring it. Every release appends one entry there, in the commi
 nothing in this file needs to be updated for a release except the module row, the route contracts, the file
 list, the feature list, the panel-structure counts and the testing counts.
 
-## Open work (as of v7.3.52) - read this first in a new session
+## Open work (as of v7.5.0) - read this first in a new session
 
-- Tree highlighting (v7.3.52): the policy editor tree (device dialog AND bulk window, one shared renderer,
-  gpeditHtml) marks the branches where something deviates from the default - a policy value exists on the
-  device. A category with own values shows "N set" in amber, a parent branch and the scope roots show a dot
-  when a subcategory holds one (the count travels up the tree). NOT yet seen in the browser with real devices.
-- Policy editor, read = VALUES + ONE collect run + FILE PULL, and since v7.3.50 EVERY read answer travels that way
-  (values listing, ADMX search, RSOP, secedit; the write answers stay inline). The transport (lib/winget.js,
-  wgFilePull*) pulls the answer file in sequential 64 KB chunk runs, verifies the SHA-256 and hands the complete
-  answer over. MEASURED IN THE FIELD (2026-12-15): the tree read works end to end - 3568 policies in 385
-  categories, the pull takes about two minutes. The values answer of the same device (216 values, several
-  hundred KB) was lost as ONE inline message the same day - which is why v7.3.50 moved every read onto the file
-  transport. NOT yet re-tested after v7.3.50.
-- Editor status poll (v7.3.50): gpedPoll no longer ends on a failed request - a 502 behind the proxy (measured in
-  the field while a read was running) now retries every 5 s and says so; a success or a closed dialog ends the loop.
-- The device-states load says its retry message ONCE (v7.3.51): during a busy phase behind the proxy the same
-  "Failed to load device states: HTTP 502 - retrying in 10 s" toast repeated every 10 seconds (measured in the
-  field) - the retry itself is the fix, so consecutive failures stay quiet until a load succeeds again.
-- MACHINE Registry.pol sync (v7.3.51): a machine value the local policy file holds is re-written from it at every
-  policy refresh, so the editor's "Not configured" did not stick (measured in the field on NoDesktop: removed,
-  shown as not set, back at 1 after the next refresh - the desktop stayed hidden). The machine apply now drops
-  the file entry on a remove and replaces it on a set, only when the file really holds the value. The domain case
-  is unchanged: a domain GPO overwrites a local value at the next refresh and must be removed in the domain.
-- A FAILED read never erases the values of the last good listing (v7.3.50): the carry-over in gpStoreAnswer covers
-  failed list runs, and a failed pull stores the reason.
-- Policy copy (v7.3.47): the device's Manage dialog, Group policy > Policy editor, "Copy this device's policy values
-  to other devices" - the machine values of the source are written to the ticked devices in chained runs of 20, with
-  a fresh values read per target afterwards. The picker fix of v7.3.48 is CONFIRMED in the field (2026-12-16): the
-  picker lists the devices and locations of the fleet.
-- Fleet register (v7.3.46): pe_register answers ONE policy across the fleet - set-by-this-server (the desired state,
-  re-applied on connect when its switch is on) and the current values per device, each with its location. The bulk
-  policy tree pane shows both registers with a location filter. NOT yet seen in the browser with real devices.
-- Header task: dlPollTask is the single writer (v7.3.43, the flicker is fixed). NOT yet confirmed on the device.
-- gpupdate: the per-device editor has the button (v7.3.41); the bulk policy tree pane has it for the selected devices
-  (v7.3.45). Measured in the field 2026-12-15: gpupdate exit 0 in 10.7 s, a reboot pending reported.
-- Desired state (v7.3.39): re-apply of the editor values on connect, off by default. NOT yet verified on the device.
-- Device log and Idle priority: not yet verified on the PC.
-- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1743 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 328 PASS.
+- ISSUE #26 AND ISSUE #27 WERE CLOSED after the field verification of 2026-12-16 (v7.5.0): all seven open
+  device checks of the group-policy editor were tested by the user and work - the read (values + tree, the
+  file transport), the Registry.pol write AND the machine Registry.pol sync, the tree highlighting (device and
+  bulk), the fleet register, desired state on connect, gpupdate. The group-policy editor feature is COMPLETE.
+- v7.5.0 UI repairs (the last field round): Settings > General is FOUR cards with ONE Save (the enforcement
+  section is written by the page Save only when peDirty() says it changed - checkboxes, group selection, or
+  the definition list against a snapshot); the two Diagnostics log branches are unified to BUTTONS (no
+  drop-down) and each has a "Show all" read: the server logs merge their device lines chronologically
+  client-side (oldest first, newest 500), the device log runs every area in one pass (client_log_all, the
+  clCollectAll chain) and merges the transcript runs by their own start time. The offline note and the
+  disabled states of the dialog cards follow the LIVE online state (dlApp.online), and an offline->online
+  transition repaints the open branch once - the header no longer says "online" while the cards say
+  "offline" (seen in the field).
+- The panel-inventory fixture was REGENERATED in the v7.5.0 commit (peSaveBtn and the log drop-down are gone;
+  the new show-all buttons carry the dl.logall/dl.plogall help keys). Removing an element on purpose means
+  regenerating that fixture in the same commit - that rule held here.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1747 PASS + 11 SKIP, tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 - Working habit: write changes as small node scripts with a counted fixed anchor, never as shell text replacement.

@@ -1,22 +1,22 @@
-<div class="info" style="margin-top:14px">
-    <b>Group policy on connect</b> (v7.1.0). Off by default. When an agent of a selected device group connects, the
-    Windows policy values listed below are written to that device, and <b>only if that write succeeded</b> a
-    <code>gpupdate /force</code> runs there. Each device is handled once per connect, and at most once an hour. Nothing
-    runs on a schedule and nothing reaches a device without a connect. Devices that are not Windows, and devices of groups
-    you did not select, are never touched. Every write names the value it replaced in the group-policy log, so a change
-    can be undone by hand. On a domain member a domain policy overwrites a local value at its next refresh.
+<div class="info" style="margin-top:0">
+    <b>Off by default.</b> When an agent of a selected device group connects, the Windows policy values listed
+    below are written to that device, and <b>only if that write succeeded</b> a <code>gpupdate /force</code> runs
+    there. Each device is handled once per connect, and at most once an hour. Nothing runs on a schedule and
+    nothing reaches a device without a connect. Devices that are not Windows, and devices of groups you did not
+    select, are never touched. Every write names the value it replaced in the group-policy log, so a change can
+    be undone by hand. On a domain member a domain policy overwrites a local value at its next refresh.
     <br><br>
-    <b>Desired state (v7.3.39)</b>: the switch <i>also re-apply the values the policy editor wrote</i> stores what the
-    editor wrote on each device and re-applies it when the device connects - the way a domain GPO re-applies itself at
-    every refresh, so a change made locally on the device does not outlast the next connection. Only the values the
-    editor wrote take part; a value the editor removed ("Not configured") is removed again.
+    <b>Desired state</b>: the switch <i>also re-apply the values the policy editor wrote</i> stores what the
+    editor wrote on each device and re-applies it when the device connects - the way a domain GPO re-applies
+    itself at every refresh, so a change made locally on the device does not outlast the next connection. Only
+    the values the editor wrote take part; a value the editor removed ("Not configured") is removed again.
+    Saving happens with the page's one <b>Save</b> button below - it writes this section only when something
+    here changed.
 </div>
 <div class="controls" style="margin-top:6px">
     <label><input type="checkbox" id="peEnabled" data-help="pe.enabled"> <b>Enforce on connect</b></label>
     <label style="margin-left:14px"><input type="checkbox" id="peForce" checked data-help="pe.force"> force gpupdate after a successful write</label>
     <label style="margin-left:14px"><input type="checkbox" id="peDesired" data-help="pe.desired"> also re-apply the values the policy editor wrote</label>
-    <button id="peSaveBtn" class="small" data-help="pe.save">Save</button>
-    <span id="peMsg" class="hint"></span>
 </div>
 <div class="hint" style="margin:8px 0 4px 0;"><b>Device groups</b> that are enforced - none selected means nothing runs:</div>
 <div id="peGroups" class="hint" style="margin-bottom:8px;" data-help="pe.groups"></div>
@@ -42,3 +42,4 @@
     <input id="peNewValue" type="text" class="filter-input" style="min-width:120px" placeholder="value" data-help="pe.value">
     <button id="peAddBtn" class="small" data-help="pe.add">Add definition</button>
 </div>
+<div id="peMsg" class="hint" style="margin-top:4px"></div>

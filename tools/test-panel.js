@@ -46,7 +46,7 @@ function inlinePartials(text, depth) {
 let code = inlinePartials(block[1], 0).replace(/\{\{shortName\}\}/g, 'inventoryscanner');
 
 // expose the internals to this test: inject right before the IIFE closes
-const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSave', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp', 'dlBrUsers',
+const EXPORTS = ['peApp', 'peRender', 'peAdd', 'peSaveCore', 'peDirty', 'gpTreeHtml', 'gpedPoll', 'gpeditHtml', 'bkSelect', 'bkRun', 'gpWinAct', 'dlTree', 'dlBranchHtml', 'dlSelectBranch', 'dlRenderTree', 'dlCard', 'dlApp', 'dlBrUsers', 'dlMergeServerLogs', 'dlClientRuns', 'dlMergeClientLogs',
     'netIfPane', 'netRoutesPane', 'netWlanPane', 'tskWinPane', 'tskCronPane', 'tskTimersPane',
     'staPane', 'staMutable', 'staState', 'staWhere', 'svcWinPane', 'svcSysdPane', 'svcMayChange', 'svcStateText',
     'shWinPane', 'shNixPane', 'shMayChange', 'shPermCell',
@@ -1868,8 +1868,10 @@ try {
     check('the PC reset branch shows the stored check facts and both reset buttons (the register is gone)',
         !!paneEl && paneEl.innerHTML.indexOf('systemreset ok') >= 0 && paneEl.innerHTML.indexOf('drkeep') >= 0 && paneEl.innerHTML.indexOf('drclean') >= 0);
     inv.dlSelectBranch('devlogs');
-    check('the log branch offers every plugin log (' + inv.DL_DEVLOGS.length + ') and can filter to this device',
-        !!paneEl && paneEl.innerHTML.indexOf('dl-logtype') >= 0 && inv.DL_DEVLOGS.length >= 12 && paneEl.innerHTML.indexOf('only the lines of this device') >= 0,
+    check('the log branch offers every plugin log (' + inv.DL_DEVLOGS.length + ') as a BUTTON plus the merged show-all, and can filter to this device (v7.5.0: no drop-down any more)',
+        !!paneEl && paneEl.innerHTML.indexOf('data-dlact="devlog"') >= 0 && paneEl.innerHTML.indexOf('data-logtype=') >= 0 &&
+        paneEl.innerHTML.indexOf('dl-logtype') < 0 && paneEl.innerHTML.indexOf('Show all logs merged') >= 0 &&
+        inv.DL_DEVLOGS.length >= 12 && paneEl.innerHTML.indexOf('only the lines of this device') >= 0,
         inv.DL_DEVLOGS.length);
     inv.dlSelectBranch('taskswin');
     check('the task branch marks an operating-system task as protected instead of offering buttons for it',
@@ -3012,8 +3014,8 @@ try {
     if (lookup('peNewName')) { lookup('peNewName').value = 'Y'; }
     if (lookup('peNewValue')) { lookup('peNewValue').value = '1'; }
     inv.peAdd();
-    check('v7.1.0 adding a definition puts it in the list in the page and says it is not stored until Save',
-        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('press Save') >= 0);
+    check('v7.1.0 adding a definition puts it in the list in the page and says it is not stored until the page Save',
+        inv.peApp.cfg.entries.length === 1 && lookup('peMsg').textContent.indexOf('press the page Save button') >= 0);
     if (lookup('peNewPath')) { lookup('peNewPath').value = ''; }
     inv.peAdd();
     check('v7.1.0 a definition without a path or a value name is refused in the page, before the server is asked',
@@ -3021,9 +3023,15 @@ try {
     inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, entries: [] };
     inv.peRender();
     if (lookup('peEnabled')) { lookup('peEnabled').checked = true; }
-    inv.peSave();
+    inv.peSaveCore(function () { });
     check('v7.1.0 switching the enforcement ON with no group selected is refused in the page - nothing is sent',
         lookup('peMsg').textContent.indexOf('Select at least one device group') >= 0);
+    inv.peApp.cfg = { enabled: false, meshes: [], forceUpdate: true, desiredOnConnect: false, entries: [] };
+    inv.peApp.savedEntries = '[]';
+    inv.peRender();
+    if (lookup('peEnabled')) { lookup('peEnabled').checked = false; }
+    check('v7.5.0 the enforcement section is written by the page Save only when it changed: an unchanged section is not dirty, a flipped switch is',
+        inv.peDirty() === false && (function () { if (lookup('peEnabled')) { lookup('peEnabled').checked = true; } return inv.peDirty() === true; })());
 try {
     const treeHtml = inv.gpTreeHtml({
         computer: { label: 'Computer Configuration', folders: [{ name: 'DataCollection', count: 1, time: '2026-12-04T10:00:00Z', policies: [
@@ -3132,6 +3140,26 @@ try {
             setWin.indexOf('AutoPlay-Richtlinien') >= 0 && (setWin.match(/1 set/g) || []).length === 1 &&
             (setWin.match(/&#9679;/g) || []).length === 3 &&
             setWin.indexOf('Windows-Komponenten') >= 0, setWin.substring(0, 200));
+        // v7.5.0: the merged log views behind the two "Show all" buttons
+        const m1 = inv.dlMergeServerLogs([
+            { lines: ['2026-12-16T10:00:05.000Z node//a - second log first line'] },
+            { lines: ['2026-12-16T10:00:01.000Z node//a - first', 'continuation line without a time', '2026-12-16T10:00:03.000Z node//a - third'] }
+        ]);
+        check('v7.5.0 the merged server logs are chronological across files, and a continuation line travels with the timestamp of its predecessor',
+            m1.length === 4 && m1[0].indexOf('- first') >= 0 && m1[1].indexOf('continuation line') >= 0 &&
+            m1[2].indexOf('- third') >= 0 && m1[3].indexOf('- second') >= 0, m1.join(' | '));
+        const runsA = inv.dlClientRuns(['*****', 'Start der Aufzeichnung', 'Startzeit: 20261216085000', 'answer line', '*****', 'Ende der Aufzeichnung', 'Endzeit: 20261216085010']);
+        check('v7.5.0 a transcript run keeps its banner, its answer and its end together, and its Startzeit is the sort key',
+            runsA.length === 1 && runsA[0].k === '20261216085000' && runsA[0].lines.length === 7, JSON.stringify(runsA).substring(0, 140));
+        const mergedCL = inv.dlMergeClientLogs({
+            order: ['b', 'a'],
+            areas: {
+                a: { found: true, lines: ['*****', 'Start der Aufzeichnung', 'Startzeit: 20261216085001', 'A-line'] },
+                b: { found: true, lines: ['*****', 'Start der Aufzeichnung', 'Startzeit: 20261216085005', 'B-line'] }
+            }
+        }, function (x) { return String(x).toUpperCase(); });
+        check('v7.5.0 the merged device log is chronological across areas and every run is announced with its area',
+            mergedCL.indexOf('A-line') < mergedCL.indexOf('B-line') && mergedCL.indexOf('--- A ---') >= 0 && mergedCL.indexOf('--- B ---') >= 0, mergedCL);
         // v7.3.23: the account branch shows what the device answered for the LAST changes - a refusal names its reason
         const luRes = inv.dlBrUsers({ data: { time: '2026-12-09T08:00:00Z', listTime: '2026-12-09T08:00:00Z', users: [], profiles: [], results: [{ op: 'add', target: 'testhive', ok: false, error: 'The password does not meet the password policy requirements.' }] } }, { platform: 'windows', online: true, id: 'node//p1' }, 'node//p1');
         check('v7.3.23 accounts: the last changes of the device are listed, and a refused account creation shows the reason the device gave',

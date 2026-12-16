@@ -1,4 +1,5 @@
         <div class="tab-content" id="tab-settings" data-main="settings" data-sub="general">
+            <div class="setcard">
             <h3>Scheduled scanning &amp; collection</h3>
             <div class="info">
                 Values saved here go into <code>scanner-settings.json</code> inside the plugin's data folder and
@@ -113,6 +114,10 @@
                     <div class="hint">Notification becomes a to-do list: findings stay listed as "(severity, open)" until they are rated or flagged. New ones are always reported once as "(severity, new)".</div></div>
             </div>
 
+            </div>
+            </div>
+
+            <div class="setcard">
             <h3>Device groups</h3>
             <div class="hint" style="margin-bottom:6px;">"Scan" unchecked for <b>all</b> groups = scan <b>all</b> groups (an empty selection means all).
                 A per-group threshold overrides the global one for notifications from that group.</div>
@@ -131,7 +136,14 @@
                     <tbody id="groupTableBody"><tr><td colspan="4" style="color:#888">Loading...</td></tr></tbody>
                 </table>
             </div>
+            </div>
 
+            <div class="setcard">
+            <h3>Group policy on connect - the one feature that writes without a button press</h3>
+            {{> panels/gpoenforce }}
+            </div>
+
+            <div class="setcard">
             <h3>Server logs</h3>
             <div class="info">
                 These logs are written by the plugin <strong>on the server</strong>. Each line records what the plugin decided and what a device
@@ -151,11 +163,12 @@
                 <button class="small" data-slog="shares" data-help="set.slog">Shared folders</button>
             </div>
             <div id="serverLogOut" class="hint">Choose a server log to read its last lines.</div>
-            {{> panels/gpoenforce }}
+            </div>
 
             <div class="controls" style="margin-top:16px;">
                 <button id="saveSettingsBtn" data-help="set.save">Save Settings</button>
                 <button id="resetSettingsBtn" class="red" data-help="set.reset">Reset all to config.json</button>
+                <span class="hint">one Save for every section on this page - the enforcement section is written only when something in it changed</span>
             </div>
             <div id="settingsMsg"></div>
         </div>

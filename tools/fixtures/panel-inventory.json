@@ -52,6 +52,8 @@
   "bkGpPath",
   "bkGpType",
   "bkGpValue",
+  "bkGtLoc",
+  "bkGtValues",
   "bkGtWindow",
   "bkGtWindowInner",
   "bkIcList",
@@ -206,6 +208,7 @@
   "osMsg",
   "pageTitle",
   "peAddBtn",
+  "peDesired",
   "peEnabled",
   "peForce",
   "peGroups",
@@ -216,7 +219,6 @@
   "peNewType",
   "peNewValue",
   "peRows",
-  "peSaveBtn",
   "pvGapBody",
   "pvNotByBody",
   "refreshLicLogBtn",
@@ -420,16 +422,8 @@
    "len": 774
   },
   {
-   "head": "These logs are written by the plugin on the server . Each line records what the ",
-   "len": 378
-  },
-  {
-   "head": "Choose a server log to read its last lines.",
-   "len": 43
-  },
-  {
-   "head": "Group policy on connect (v7.1.0). Off by default. When an agent of a selected de",
-   "len": 644
+   "head": "Off by default. When an agent of a selected device group connects, the Windows p",
+   "len": 1129
   },
   {
    "head": "Device groups that are enforced - none selected means nothing runs:",
@@ -438,6 +432,14 @@
   {
    "head": "Definitions written on connect (at most 20; the whole list is refused if one is ",
    "len": 222
+  },
+  {
+   "head": "These logs are written by the plugin on the server . Each line records what the ",
+   "len": 378
+  },
+  {
+   "head": "Choose a server log to read its last lines.",
+   "len": 43
   },
   {
    "head": "Every NVD CVE names the affected software with a technical code, a CPE like cpe:",
@@ -744,6 +746,10 @@
    "len": 177
   },
   {
+   "head": "' + esc(String(found)) + ' of ' + esc(String((g.order || []).length)) + ' area(s",
+   "len": 127
+  },
+  {
    "head": "first 200 matches - use the filter or the search on the Logs &amp; events page f",
    "len": 92
   },
@@ -802,6 +808,22 @@
   {
    "head": "Like the domain policy editor: the policies of this device, by configuration and",
    "len": 139
+  },
+  {
+   "head": "Reading the register of this policy across the fleet (stored data, no device tra",
+   "len": 88
+  },
+  {
+   "head": "The server has not set this policy on any device. Write it below or above, and i",
+   "len": 152
+  },
+  {
+   "head": "These values are re-applied when the device connects (if the desired-state switc",
+   "len": 167
+  },
+  {
+   "head": "' + esc(line || 'no device has ever been listed') + '",
+   "len": 53
   },
   {
    "head": "Policy tree of ' + esc(first.split('/').pop()) + more + '.",
@@ -1018,6 +1040,10 @@
   {
    "head": "The policy definitions of this device, in the group-policy window: folders on th",
    "len": 253
+  },
+  {
+   "head": "The machine policy values of THIS device are written to every ticked device, in ",
+   "len": 283
   },
   {
    "head": "never read - nothing about this device\\'s policies is stored yet.",
