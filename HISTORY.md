@@ -3569,3 +3569,21 @@ Version bumped in config.json, package.json and the inventoryscanner.js file hea
   round trip), tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
 
 Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.1 -> 8.5.2).
+
+(this release) v8.6.1: practical baseline size (100 entries, written in runs of 20) and per-entry device groups
+
+- Limit raised: a baseline may carry up to 100 entries (PB_MAX_ENTRIES, was 20). ONE RUN still carries at
+  most 20 operations - one run is ONE policy session on one device (GP_MAX_OPS, unchanged) - so a baseline
+  over 20 entries is written in SEQUENTIAL runs per device: the ops are split (pbChunkStart/pbDispatchChunk),
+  the next run is dispatched only when the previous one ANSWERED (gpoAfterApply drains the chain), a timed-out
+  run drops the remaining chain (gpTimeout), and the gpupdate verdict of a connect run fires after the LAST run.
+- Per-entry device groups: every baseline entry may name the LOCATIONS it applies to (entry.locations, empty =
+  everywhere the baseline is applied). The bulk editor has a groups field per row (group NAMES, resolved to ids
+  in the page - an unknown name refuses the save), pb_check reports the new "out-of-scope" verdict per device
+  and entry, and both pb_apply and the connect run skip entries scoped to other groups (counted and logged).
+- pb_list answers the group-id -> name map so the editor and the register render scopes by name.
+- Tests: tools/check.js 440 PASS, tools/test-plugin.js 1794 PASS + 11 SKIP (new: the 100 limit, the scope
+  cleanup, peEntryInScope, the connect scope honoured per group, the 45-value chain as 20/20/5 runs with the
+  verdict waiting for the last), tools/test-views.js 257 PASS, tools/test-panel.js 331 PASS.
+
+Version bumped in config.json, package.json and the inventoryscanner.js file header (8.5.2 -> 8.6.1).

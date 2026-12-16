@@ -807,17 +807,21 @@
         }
 
         /** @brief The policy baseline (v8.3.0, issue #33): the stored expectations, the editor and the register.
-         *  Since v8.6.0 the store also answers the connect rule (which baseline is enforced on connect). */
-        var pbState = { baselines: [], selected: '', editing: null, entries: [], check: null, checkId: '', connect: { baselineId: '', meshes: [], desiredOnConnect: false } };
+         *  Since v8.6.0 the store also answers the connect rule (which baseline is enforced on connect); since
+         *  v8.6.1 an entry can be SCOPED to device groups, so the pane keeps the group list and the id->name map. */
+        var pbState = { baselines: [], selected: '', editing: null, entries: [], check: null, checkId: '', connect: { baselineId: '', meshes: [], desiredOnConnect: false }, locs: [], meshNames: {} };
 
         /** @brief Load the stored baselines and paint the editor + register. */
         function pbLoadBaselines() {
             var st = $('bkPbState');
             if (!st) { return; }
             st.textContent = 'loading...';
-            post('pb_list', {}).then(function (d) {
-                pbState.baselines = (d && d.baselines) || [];
-                pbState.connect = (d && d.connect) || { baselineId: '', meshes: [], desiredOnConnect: false };
+            Promise.all([post('pb_list', {}), post('get_locations', {})]).then(function (rs) {
+                var d = rs[0] || {}, l = rs[1] || {};
+                pbState.baselines = d.baselines || [];
+                pbState.connect = d.connect || { baselineId: '', meshes: [], desiredOnConnect: false };
+                pbState.meshNames = d.meshNames || {};
+                pbState.locs = (l.locations || []).map(function (x) { return { id: x.id, name: x.name }; });
                 if (pbState.selected && !pbState.baselines.some(function (x) { return x.id === pbState.selected; })) { pbState.selected = ''; }
                 pbPaint();
             }).catch(function (e) { st.textContent = 'Failed to load the baselines: ' + e.message; });
@@ -862,33 +866,35 @@
                     + '<div class="mbar"><button class="small" data-bkact="pbaddentry" data-help="bk.pbaddentry">Add an entry</button>'
                     + '<button class="small act" data-bkact="pbsave" data-help="bk.pbsave">Save baseline</button>'
                     + '<button class="small" data-bkact="pbreload" data-help="bk.pbreload">Cancel</button>'
-                    + '<span class="hint">an entry is policy name + value name + expected value (empty = remove); every entry is validated against the policy catalogue on save, and one unusable entry refuses the whole save</span></div></div>';
+                    + '<span class="hint">an entry is policy name + value name + expected value (empty = remove) - and, if needed, the GROUPS it applies to (empty = everywhere); every entry is validated against the policy catalogue on save, and one unusable entry refuses the whole save</span></div></div>';
                 ed.innerHTML = e;
             } else { ed.innerHTML = '<div class="hint">Choose a baseline above or create one. An entry is saved once and can then be checked and applied to every selection.</div>'; }
             if (pbState.check && pbState.checkId === pbState.selected) {
                 var c = pbState.check;
                 var rowsH = (c.rows || []).map(function (r) {
                     var cells = (r.entries || []).map(function (e2) {
-                        var color = (e2.state === 'complies') ? '#1d7a3a' : ((e2.state === 'differs' || e2.state === 'not-set') ? '#a57b00' : '#a33');
+                        var color = (e2.state === 'complies') ? '#1d7a3a' : ((e2.state === 'differs' || e2.state === 'not-set') ? '#a57b00' : (e2.state === 'out-of-scope' ? '#888' : '#a33'));
                         return '<div><span style="color:' + color + ';font-weight:bold">' + esc(e2.state) + '</span>'
                             + (e2.current !== '' ? ' <span class="hint">now: ' + esc(String(e2.current)) + '</span>' : '') + '</div>';
                     }).join('');
                     return '<tr><td><b>' + esc(r.name) + '</b><div class="hint">' + esc(r.location || '') + '</div></td><td>' + cells + '</td></tr>';
                 }).join('');
                 reg.innerHTML = '<h4 style="margin-top:10px">Baseline register: ' + esc(c.name) + '</h4>'
-                    + '<div class="hint">' + c.entries + ' entr(ies) across ' + (c.rows || []).length + ' device(s) - complies: ' + esc(String((c.counts || {}).complies || 0)) + ', differs: ' + esc(String((c.counts || {}).differs || 0)) + ', not set: ' + esc(String((c.counts || {})['not-set'] || 0)) + ', not defined: ' + esc(String((c.counts || {})['not-defined'] || 0)) + ', never listed: ' + esc(String((c.counts || {})['never-listed'] || 0)) + '</div>'
+                    + '<div class="hint">' + c.entries + ' entr(ies) across ' + (c.rows || []).length + ' device(s) - complies: ' + esc(String((c.counts || {}).complies || 0)) + ', differs: ' + esc(String((c.counts || {}).differs || 0)) + ', not set: ' + esc(String((c.counts || {})['not-set'] || 0)) + ', not defined: ' + esc(String((c.counts || {})['not-defined'] || 0)) + ', never listed: ' + esc(String((c.counts || {})['never-listed'] || 0)) + (c.counts && c.counts['out-of-scope'] ? ', out of scope: ' + esc(String(c.counts['out-of-scope'])) : '') + '</div>'
                     + '<div class="table-container" style="max-height:300px;overflow:auto"><table><thead><tr><th style="cursor:default">Device</th><th style="cursor:default">Entries</th></tr></thead><tbody>' + rowsH + '</tbody></table></div>'
                     + '<div class="hint">"not defined" means the device does not report that policy - it cannot be written there, and the apply skips it with the reason.</div>';
             } else { reg.innerHTML = ''; }
         }
 
-        /** @brief The entry rows of the editor (from pbState.entries). */
+        /** @brief The entry rows of the editor (from pbState.entries). Since v8.6.1 each row can name the device
+         *  GROUPS the entry applies to (comma separated, empty = everywhere the baseline is applied). */
         function pbEntryRows() {
             if (!pbState.entries.length) { return '<div class="hint">no entry yet - add one.</div>'; }
             return pbState.entries.map(function (e, i) {
-                return '<div class="mbar" style="margin:2px 0"><input type="text" class="filter-input pb-policy" style="min-width:220px" placeholder="policy name (as the device reports it)" value="' + esc(e.policy || '') + '" data-pbi="' + i + '">'
-                    + '<input type="text" class="filter-input pb-vname" style="min-width:150px" placeholder="value name" value="' + esc(e.valueName || '') + '" data-pbi="' + i + '">'
-                    + '<input type="text" class="filter-input pb-value" style="min-width:120px" placeholder="expected value (empty = remove)" value="' + esc(e.value || '') + '" data-pbi="' + i + '">'
+                return '<div class="mbar" style="margin:2px 0"><input type="text" class="filter-input pb-policy" style="min-width:200px" placeholder="policy name (as the device reports it)" value="' + esc(e.policy || '') + '" data-pbi="' + i + '">'
+                    + '<input type="text" class="filter-input pb-vname" style="min-width:140px" placeholder="value name" value="' + esc(e.valueName || '') + '" data-pbi="' + i + '">'
+                    + '<input type="text" class="filter-input pb-value" style="min-width:110px" placeholder="expected value (empty = remove)" value="' + esc(e.value || '') + '" data-pbi="' + i + '">'
+                    + '<input type="text" class="filter-input pb-locs" style="min-width:150px" placeholder="groups (empty = all)" title="The device groups this entry applies to, comma separated. Empty means: everywhere the baseline is applied." value="' + esc((e.locs || []).join(', ')) + '" data-pbi="' + i + '">'
                     + '<button class="small red" data-bkact="pbremoveentry" data-pbi="' + i + '">remove</button></div>';
             }).join('');
         }
@@ -897,10 +903,15 @@
         function pbSyncEntries() {
             var host = $('bkPbRows');
             if (!host) { return; }
-            var pols = host.querySelectorAll('.pb-policy'), vns = host.querySelectorAll('.pb-vname'), vals = host.querySelectorAll('.pb-value');
+            var pols = host.querySelectorAll('.pb-policy'), vns = host.querySelectorAll('.pb-vname'), vals = host.querySelectorAll('.pb-value'), locs = host.querySelectorAll('.pb-locs');
             for (var i = 0; i < pols.length; i++) {
                 var idx = Number(pols[i].getAttribute('data-pbi') || i);
-                if (pbState.entries[idx]) { pbState.entries[idx].policy = pols[i].value; pbState.entries[idx].valueName = vns[i] ? vns[i].value : ''; pbState.entries[idx].value = vals[i] ? vals[i].value : ''; }
+                if (pbState.entries[idx]) {
+                    pbState.entries[idx].policy = pols[i].value;
+                    pbState.entries[idx].valueName = vns[i] ? vns[i].value : '';
+                    pbState.entries[idx].value = vals[i] ? vals[i].value : '';
+                    pbState.entries[idx].locsText = locs[i] ? locs[i].value : '';
+                }
             }
         }
 
@@ -909,17 +920,35 @@
             var b = pbState.baselines.filter(function (x) { return x.id === id; })[0] || null;
             pbState.selected = id || '';
             pbState.editing = b ? { id: b.id, name: b.name, note: b.note } : { name: '', note: '' };
-            pbState.entries = (b ? JSON.parse(JSON.stringify(b.entries)) : []).map(function (e) { return { policy: e.policy, valueName: e.valueName, value: e.value }; });
+            pbState.entries = (b ? JSON.parse(JSON.stringify(b.entries)) : []).map(function (e) {
+                return { policy: e.policy, valueName: e.valueName, value: e.value,
+                    locs: (e.locations || []).map(function (m) { return pbState.meshNames[m] || m; }) };
+            });
             pbPaint();
         }
 
-        /** @brief Save the edited baseline (entries are synced from the inputs first). */
+        /** @brief Save the edited baseline (entries are synced from the inputs first). The per-entry group names
+         *  are resolved to ids HERE, against the groups the server knows - an unknown name refuses the save. */
         function pbSaveBaseline() {
             pbSyncEntries();
             var name = (($('bkPbName') || {}).value || '').trim();
             var note = (($('bkPbNote') || {}).value || '').trim();
             if (!name) { showMsg('bkMsg', 'Name the baseline first.', false); return; }
-            var clean = pbState.entries.filter(function (e) { return String(e.policy || '').trim() !== ''; });
+            var clean = [];
+            for (var i = 0; i < pbState.entries.length; i++) {
+                var e = pbState.entries[i];
+                if (String(e.policy || '').trim() === '') { continue; }
+                var ids = [];
+                var unknown = [];
+                String(e.locsText || '').split(',').forEach(function (nm) {
+                    nm = nm.trim();
+                    if (nm === '') { return; }
+                    var hit = pbState.locs.filter(function (l) { return l.name.toLowerCase() === nm.toLowerCase(); })[0];
+                    if (hit) { if (ids.indexOf(hit.id) < 0) { ids.push(hit.id); } } else { unknown.push(nm); }
+                });
+                if (unknown.length) { showMsg('bkMsg', 'Entry ' + (i + 1) + ': unknown device group "' + unknown.join('", "') + '" - use the exact group names, or leave the field empty for all.', false); return; }
+                clean.push({ policy: e.policy, valueName: e.valueName, value: e.value, locations: ids });
+            }
             if (!clean.length) { showMsg('bkMsg', 'Add at least one entry.', false); return; }
             post('pb_save', { id: pbState.editing.id || '', name: name, note: note, entries: JSON.stringify(clean) }).then(function (d) {
                 if (d.error) { showMsg('bkMsg', d.error, false); return; }

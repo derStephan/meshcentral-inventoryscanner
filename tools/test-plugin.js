@@ -11604,6 +11604,61 @@ steps.push(function (next) {
         sentPE.length === 0);
     peSetRecord(PEW);
 
+    // 8b. v8.6.1: the limit is 100 entries, and an entry can be SCOPED to device groups
+    check('v8.6.1 a baseline may carry up to 100 entries (one run per device is split into sequential runs of 20), 101 are refused',
+        oPE.PB_MAX_ENTRIES === 100 && oPE.PB_RUN_OPS === 20 &&
+        peCall(oPE.pbSaveHandler, { name: 'too big', entries: JSON.stringify((function () { var a2 = []; for (var i = 0; i < 101; i++) { a2.push({ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }); } return a2; })()) }).error != null);
+    var scoped = oPE.peBaselineCheckEntry({ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', locations: ['mesh//grp1', 'mesh//grp1', 'not-a-mesh-id', 'mesh//grp2'] });
+    check('v8.6.1 an entry may name device groups: the ids are cleaned (duplicates and noise dropped), an entry WITHOUT a list applies everywhere',
+        scoped != null && scoped.locations.join(',') === 'mesh//grp1,mesh//grp2' &&
+        oPE.peBaselineCheckEntry({ policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0' }).locations.length === 0);
+    check('v8.6.1 peEntryInScope: no list = everywhere, a list = only inside the named groups',
+        oPE.peEntryInScope({ locations: [] }, 'mesh//x') === true && oPE.peEntryInScope({}, 'mesh//x') === true &&
+        oPE.peEntryInScope({ locations: ['mesh//grp1'] }, 'mesh//grp1') === true && oPE.peEntryInScope({ locations: ['mesh//grp1'] }, 'mesh//grp2') === false);
+    (function () {
+        // a scoped baseline on connect: the entry scoped to grp2 does NOT travel to a grp1 device
+        var sent2 = [];
+        var savedD3 = oPE.gpDispatch;
+        oPE.gpDispatch = function (nodeid, script, kind) { sent2.push(nodeid); return { started: true }; };
+        peWriteStore({ baselines: { pbsc: { name: 'scoped', note: '', created: '', createdBy: 't', entries: [
+            { policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', locations: [] },
+            { policy: 'AllowTelemetry', valueName: 'AllowTelemetry', value: '0', locations: ['mesh//grp2'] }] } },
+            connect: { baselineId: 'pbsc', meshes: ['mesh//grp1', 'mesh//grp2'], desiredOnConnect: false } });
+        oPE.policyEnforceLast = {};
+        oPE.gpPending = oPE.gpPending || {};
+        delete oPE.gpPending[PEN]; delete oPE.gpPending[PEW]; // earlier real runs must not hold the devices here
+        oPE.gpoOnConnect(PEN); // grp1: only the unscoped entry applies
+        var afterPEN = sent2.slice(); sent2.length = 0;
+        oPE.policyEnforceLast = {};
+        delete oPE.gpPending[PEW];
+        oPE.gpoOnConnect(PEW); // grp2: both entries apply
+        oPE.gpDispatch = savedD3;
+        check('v8.6.1 a per-entry location scope is honoured on connect: the grp1 device gets one value, the grp2 device gets both',
+            afterPEN.length === 1 && sent2.length === 1, 'PEN=' + afterPEN.length + ' PEW=' + sent2.length);
+    })();
+    (function () {
+        // v8.6.1: MORE than 20 values travel as sequential runs of 20, the next dispatched when the previous ANSWERED
+        var runs2 = [];
+        var savedD4 = oPE.gpDispatch;
+        oPE.gpDispatch = function (nodeid, script, kind) { runs2.push(kind); return { started: true }; };
+        var ops45 = [];
+        for (var i45 = 0; i45 < 45; i45++) { var pw = oPE.peWriteFor(PEN, 'AllowTelemetry', 'AllowTelemetry', '0'); ops45.push(pw.op); }
+        oPE.policyEnforcePending = oPE.policyEnforcePending || {};
+        oPE.policyEnforcePending[PEN] = { forceUpdate: true }; // what gpoOnConnect sets after a successful first dispatch
+        var r45 = oPE.pbChunkStart(PEN, ops45, true);
+        var firstLeft = r45.left;
+        var pendingDuringChain = oPE.policyEnforcePending != null && oPE.policyEnforcePending[PEN] != null;
+        oPE.gpoAfterApply(PEN, { results: [{ ok: true }] }); // chunk 2
+        var midLeft = (oPE.pbChunks && oPE.pbChunks[PEN]) ? oPE.pbChunks[PEN].chunks.length : -1;
+        oPE.gpoAfterApply(PEN, { results: [{ ok: true }] }); // chunk 3 (the last one, dispatched on top)
+        oPE.gpoAfterApply(PEN, { results: [{ ok: true }] }); // the verdict fires now: gpupdate after the LAST run, then the values read
+        var queueGone = oPE.pbChunks == null || oPE.pbChunks[PEN] == null;
+        oPE.gpDispatch = savedD4;
+        check('v8.6.1 a 45-value connect write travels as THREE runs of at most 20, one at a time; the gpupdate verdict waits for the LAST run; the queue is dropped when done',
+            r45.started === true && firstLeft === 2 && pendingDuringChain === true && midLeft === 1 && queueGone && runs2.join(',') === 'apply,apply,apply,update,list',
+            'firstLeft=' + firstLeft + ' midLeft=' + midLeft + ' queueGone=' + queueGone + ' runs=' + runs2.join(','));
+    })();
+    peReset();
     // 9. the module owns no channel, no state file of its own and no timer
     var peSrc = fs.readFileSync(path.join(__dirname, '..', 'lib', 'gpoeditor.js'), 'utf8');
     check('v8.6.0 the connect rule owns no channel and no timer - it reuses the group-policy session, record and log, and the baseline store',
